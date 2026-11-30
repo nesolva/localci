@@ -24,9 +24,6 @@ type Event struct {
 	Body any
 }
 
-// Known reports whether the event's type has a typed Body.
-func (e Event) Known() bool { return e.Body != nil }
-
 type Begin struct {
 	Shard int `json:"shard"`
 	Total int `json:"total"`
