@@ -17,7 +17,6 @@ type locator struct {
 	Method string // getByRole, getByLabel, getByText, getByPlaceholder, getByTitle, getByAltText, getByTestId
 	Role   string // getByRole
 	Name   string // accessible name, text, label or test id; "" when the call has none
-	Strict int    // >1: how many elements the locator resolved to
 }
 
 // near is what the aria excerpt says about a locator that found nothing (or too much).
@@ -58,7 +57,6 @@ func locate(f report.Failure) (loc *locator, n *near) {
 	if l == nil {
 		return nil, nil
 	}
-	l.Strict = strict
 	// A locator that resolved to an element failed for another reason (its text, its state); only a locator that
 	// found nothing, or too much, is a selector problem.
 	notFound := strings.Contains(msg, "element(s) not found") ||
