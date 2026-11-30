@@ -118,6 +118,8 @@ type Request struct {
 	PR   int
 	Base string
 	Head string
+	// HeadBranch is the pull request's head branch (github.head_ref).
+	HeadBranch string
 	// Snapshot is the commit of a working tree that Runner.Snapshot recorded;
 	// set it instead of PR and Head to check uncommitted work. No statuses.
 	Snapshot    string
@@ -157,7 +159,8 @@ var errSuperseded = errors.New("superseded")
 
 // Submit plans the checks of the tree in req and starts them in the
 // background; it returns once they are queued. For a pull request it also posts
-// `localci/checks`: pending when checks start, success when none applies. A pull
+// `localci/checks`: pending when checks start, success when none applies, an
+// error when nothing ran because jobs could not be decided. A pull
 // request that does not merge into its base has no merge result to test: that is
 // a *exec.MergeConflictError and nothing starts.
 func (r *Runner) Submit(ctx context.Context, req Request) (Submission, error) {
@@ -181,7 +184,7 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Submission, error) {
 		}
 		return Submission{}, err
 	}
-	ev := workflow.Event{Name: "pull_request", Repo: req.Repo, Branch: req.Base}
+	ev := workflow.Event{Name: "pull_request", Repo: req.Repo, Branch: req.Base, PR: req.PR, HeadBranch: req.HeadBranch}
 	if r.Options.PathFilters && req.Base != "" {
 		if _, err := m.FetchBranch(ctx, req.Base); err != nil {
 			return Submission{}, err
@@ -219,12 +222,18 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Submission, error) {
 			selected = append(selected, c)
 		}
 	}
+	undecided := 0
+	for _, s := range sub.Skipped {
+		if s.Undecided {
+			undecided++
+		}
+	}
 	var summary *headSummary
 	if req.PR > 0 && r.Forge != nil {
 		summary = r.headSummary(req.Repo, req.Head)
 		summary.mu.Lock()
 		defer summary.mu.Unlock()
-		summary.planned = planned
+		summary.planned, summary.undecided = planned, undecided
 		// Set before a check of this head supersedes one of an older head: from
 		// here on that one gets no summary.
 		r.newest.Store(pullKey(req), req.Head)
@@ -232,7 +241,7 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Submission, error) {
 		// With nothing planned this is the only one, and it must be posted: a
 		// required status that never arrives blocks the pull request for ever.
 		if len(starting) > 0 || len(planned) == 0 {
-			r.postSummary(req, planned, starting)
+			r.postSummary(req, planned, starting, undecided)
 		}
 	}
 	batch := newID()
@@ -242,7 +251,7 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Submission, error) {
 		if err := j.create(ctx); err != nil {
 			if summary != nil {
 				// The rest will not start: the pending one above must not wait for them.
-				r.postSummary(req, planned, nil)
+				r.postSummary(req, planned, nil, undecided)
 			}
 			return sub, err
 		}
@@ -515,10 +524,13 @@ func newID() string {
 // commit tested and what decides whether a result can be reused.
 type headInfo struct {
 	forge.Head
-	Merge     string `json:"merge,omitempty"`
-	Tree      string `json:"tree"`
-	Toolchain string `json:"toolchain,omitempty"`
-	Reuse     string `json:"reuse,omitempty"`
+	// HeadBranch is the pull request's head branch, kept so a retry plans the
+	// same github.head_ref.
+	HeadBranch string `json:"headBranch,omitempty"`
+	Merge      string `json:"merge,omitempty"`
+	Tree       string `json:"tree"`
+	Toolchain  string `json:"toolchain,omitempty"`
+	Reuse      string `json:"reuse,omitempty"`
 }
 
 func (h headInfo) json() json.RawMessage {

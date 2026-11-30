@@ -273,11 +273,20 @@ func (s *Server) retryCheck(ctx context.Context, run store.Run) (SubmitResult, e
 		return SubmitResult{}, bad("a check of a working tree cannot be retried: run `localci run --checks` again")
 	}
 	h := heads[0]
+	// The check's own record keeps the head branch, so the retry plans the
+	// same github.head_ref as the first run.
+	var rec []struct {
+		HeadBranch string `json:"headBranch"`
+	}
+	var headBranch string
+	if json.Unmarshal(run.Heads, &rec) == nil && len(rec) == 1 {
+		headBranch = rec[0].HeadBranch
+	}
 	// Only the check being retried starts, and only its status is posted. Submit still plans and names every
 	// check of the pull request first, so a name that carries a matrix suffix is found.
 	want := forge.Context(run.Suite)
-	sub, err := s.d.Checks.Submit(ctx, checks.Request{Repo: h.Repo, PR: h.PR, Base: h.Branch, Head: h.SHA, Trigger: "manual",
-		RequestedBy: requestedBy, Force: true, Only: want})
+	sub, err := s.d.Checks.Submit(ctx, checks.Request{Repo: h.Repo, PR: h.PR, Base: h.Branch, Head: h.SHA,
+		HeadBranch: headBranch, Trigger: "manual", RequestedBy: requestedBy, Force: true, Only: want})
 	var pe *checks.PullRefError
 	if errors.As(err, &pe) {
 		if pe.MergeRef() {

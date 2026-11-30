@@ -30,6 +30,9 @@ type headSummary struct {
 	// planned names the checks of the latest Submit. One with no run still keeps
 	// the summary from turning green.
 	planned []string
+	// undecided counts the jobs of the latest Submit that were left out because
+	// no one could say whether they run. Like planned it is in memory only.
+	undecided int
 }
 
 func (r *Runner) headSummary(repo, sha string) *headSummary {
@@ -47,17 +50,18 @@ func (r *Runner) checkEnded(j *job) {
 	s := r.headSummary(j.req.Repo, j.req.Head)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r.postSummary(j.req, s.planned, nil)
+	r.postSummary(j.req, s.planned, nil, s.undecided)
 }
 
 // postSummary posts the summary of req's head, unless the pull request moved to
-// a newer head, which gets its own. starting names checks about to be queued.
+// a newer head, which gets its own. starting names checks about to be queued;
+// undecided counts the jobs that could not be decided.
 // The caller holds the head's lock. Like a check's own status it is best effort:
 // one that cannot be computed or posted leaves the previous one standing.
-func (r *Runner) postSummary(req Request, planned, starting []string) {
+func (r *Runner) postSummary(req Request, planned, starting []string, undecided int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	st, err := r.summary(ctx, req.Repo, req.Head, planned, starting)
+	st, err := r.summary(ctx, req.Repo, req.Head, planned, starting, undecided)
 	if err != nil {
 		return
 	}
@@ -97,7 +101,7 @@ func verdict(run store.Run) string {
 
 // summary sums up the latest run of every check on the pull request head sha,
 // whichever Submit started it.
-func (r *Runner) summary(ctx context.Context, repo, sha string, planned, starting []string) (forge.Status, error) {
+func (r *Runner) summary(ctx context.Context, repo, sha string, planned, starting []string, undecided int) (forge.Status, error) {
 	runs, err := r.Store.Runs(ctx, 0)
 	if err != nil {
 		return forge.Status{}, err
@@ -136,6 +140,11 @@ func (r *Runner) summary(ctx context.Context, repo, sha string, planned, startin
 		return st, nil
 	}
 	if len(checks) == 0 {
+		// Nothing ran, and a job nobody could decide is not "no checks apply".
+		if undecided > 0 {
+			st.State, st.Description = forge.StateError, "no check ran: "+jobsUndecided(undecided)
+			return st, nil
+		}
 		st.Description = "no checks apply"
 		return st, nil
 	}
@@ -145,6 +154,9 @@ func (r *Runner) summary(ctx context.Context, repo, sha string, planned, startin
 			parts = append(parts, fmt.Sprintf("%d %s", n, v))
 		}
 	}
+	if undecided > 0 {
+		parts = append(parts, jobsUndecided(undecided))
+	}
 	st.Description = strings.Join(parts, ", ")
 	switch {
 	case count[checkFailed] > 0:
@@ -153,4 +165,12 @@ func (r *Runner) summary(ctx context.Context, repo, sha string, planned, startin
 		st.State = forge.StateError
 	}
 	return st, nil
+}
+
+// jobsUndecided is "2 jobs could not be decided".
+func jobsUndecided(n int) string {
+	if n == 1 {
+		return "1 job could not be decided"
+	}
+	return fmt.Sprintf("%d jobs could not be decided", n)
 }

@@ -2,7 +2,9 @@ package workflow
 
 import (
 	"fmt"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,29 +55,88 @@ func planWorkflow(repo, file string, data []byte, ev Event, sha string) ([]Check
 		return nil, []Skip{{Workflow: wfName, Reason: r}}
 	}
 
-	base := &scope{event: ev, sha: sha, env: map[string]string{}}
+	base := &scope{event: ev, sha: sha, env: map[string]string{}, rawEnv: map[string]bool{}}
 	wfBad := trig.invalidPatterns()
-	wfEnv := resolveEnv(top["env"], base, &wfBad)
+	wfEnv := resolveEnv(top["env"], base, &wfBad, base.rawEnv)
 	wfShell, wfDir := runDefaults(top["defaults"])
 
+	// A job is planned after the jobs it needs, so it knows which of them
+	// are skipped; the plan keeps the file's order.
+	jobKeys, jobs := mapPairs(top["jobs"])
+	type planned struct {
+		checks []Check
+		skips  []Skip
+	}
+	out := map[string]*planned{}
+	undecided := map[string]bool{} // jobs skipped without anyone deciding it
+	results := map[string]string{} // needs.<id>.result of every planned job
+	visiting := map[string]bool{}
+	var plan func(id string)
+	plan = func(id string) {
+		if out[id] != nil || visiting[id] {
+			return // planned, or a cycle GitHub rejects anyway
+		}
+		visiting[id] = true
+		_, j := mapPairs(jobs[id])
+		d := deps{results: map[string]string{}}
+		for _, n := range strList(j["needs"]) {
+			if jobs[n] == nil {
+				continue
+			}
+			plan(n)
+			d.results[n] = results[n]
+			if results[n] == "skipped" {
+				d.skipped = append(d.skipped, n)
+				d.undecided = d.undecided || undecided[n]
+			}
+		}
+		c, s := planJob(repo, wfName, id, jobs[id], base, wfEnv, wfShell, wfDir, wfBad, d)
+		out[id] = &planned{c, s}
+		// A planned job is taken to pass, the way success() is.
+		results[id] = "success"
+		if len(c) == 0 {
+			results[id] = "skipped"
+			undecided[id] = slices.ContainsFunc(s, func(k Skip) bool { return k.Undecided })
+		}
+	}
 	var checks []Check
 	var skips []Skip
-	jobKeys, jobs := mapPairs(top["jobs"])
 	for _, id := range jobKeys {
-		c, s := planJob(repo, wfName, id, jobs[id], base, wfEnv, wfShell, wfDir, wfBad)
-		checks = append(checks, c...)
-		skips = append(skips, s...)
+		plan(id)
+	}
+	for _, id := range jobKeys {
+		if p := out[id]; p != nil {
+			checks = append(checks, p.checks...)
+			skips = append(skips, p.skips...)
+		}
 	}
 	return checks, skips
 }
 
-func resolveEnv(n *yaml.Node, sc *scope, bad *[]string) map[string]string {
+// deps is what a job knows of the jobs it needs: their needs.<id>.result, and
+// those that are skipped.
+type deps struct {
+	results map[string]string
+	skipped []string
+	// undecided is set when one of the skipped jobs was skipped undecided.
+	undecided bool
+}
+
+// resolveEnv resolves the values of an env: block. A value written from a
+// branch or ref name that is not safe in a command is kept (the job gets it as
+// an environment variable) and recorded in raw, so that text which reads it
+// through env.<name> does not get it either. raw is nil for a step's own env:,
+// which no expression reads.
+func resolveEnv(n *yaml.Node, sc *scope, bad *[]string, raw map[string]bool) map[string]string {
 	keys, vals := mapPairs(n)
 	out := map[string]string{}
 	for _, k := range keys {
-		v, b := sc.subst(scalar(vals[k]))
+		v, b, r := sc.substEnv(scalar(vals[k]))
 		*bad = append(*bad, b...)
 		out[k] = v
+		if raw != nil {
+			raw[k] = r
+		}
 	}
 	return out
 }
@@ -97,10 +158,14 @@ func merge(a, b map[string]string) map[string]string {
 	return out
 }
 
-func planJob(repo, wf, id string, n *yaml.Node, base *scope, wfEnv map[string]string, wfShell, wfDir string, wfBad []string) ([]Check, []Skip) {
+func planJob(repo, wf, id string, n *yaml.Node, base *scope, wfEnv map[string]string, wfShell, wfDir string, wfBad []string, d deps) ([]Check, []Skip) {
 	_, j := mapPairs(n)
 
 	if u := scalar(j["uses"]); u != "" {
+		sc := &scope{event: base.event, sha: base.sha, env: wfEnv, needs: d.results}
+		if r, und := skipReason(scalar(j["if"]), sc, d); r != "" {
+			return nil, []Skip{{Workflow: wf, Job: id, Reason: r, Undecided: und}}
+		}
 		return []Check{finish(Check{Repo: repo, Workflow: wf, Job: id, Name: id, NeedsActions: true, Timeout: defaultTimeout,
 			Unsupported: "reusable workflow " + u + " is not supported"})}, nil
 	}
@@ -117,7 +182,8 @@ func planJob(repo, wf, id string, n *yaml.Node, base *scope, wfEnv map[string]st
 		return nil, []Skip{{Workflow: wf, Job: id, Reason: "strategy.matrix expands to no jobs"}}
 	}
 	for _, cb := range combos {
-		sc := &scope{event: base.event, sha: base.sha, matrix: cb.vals, typed: cb.typed, env: wfEnv}
+		sc := &scope{event: base.event, sha: base.sha, matrix: cb.vals, typed: cb.typed, env: wfEnv, needs: d.results,
+			rawEnv: maps.Clone(base.rawEnv)}
 		bad := append([]string{}, wfBad...)
 		if mxBad != "" {
 			bad = append(bad, mxBad)
@@ -142,17 +208,12 @@ func planJob(repo, wf, id string, n *yaml.Node, base *scope, wfEnv map[string]st
 			cell = cb.suffix()
 		}
 
-		if cond := scalar(j["if"]); cond != "" {
-			run, _, err := sc.condition(cond)
-			if err != nil {
-				bad = append(bad, "if: "+err.Error())
-			} else if !run {
-				skips = append(skips, Skip{Workflow: wf, Job: name, Reason: "if: " + cond + " is false"})
-				continue
-			}
+		if r, und := skipReason(scalar(j["if"]), sc, d); r != "" {
+			skips = append(skips, Skip{Workflow: wf, Job: name, Reason: r, Undecided: und})
+			continue
 		}
 
-		jobEnv := resolveEnv(j["env"], sc, &bad)
+		jobEnv := resolveEnv(j["env"], sc, &bad, sc.rawEnv)
 		env := merge(wfEnv, jobEnv)
 		sc.env = env
 		shell, dir := wfShell, wfDir
@@ -195,6 +256,32 @@ func planJob(repo, wf, id string, n *yaml.Node, base *scope, wfEnv map[string]st
 		checks = append(checks, finish(c))
 	}
 	return checks, skips
+}
+
+// skipReason says why GitHub would not run a job with this if: and these
+// needs, or "" when it would. undecided is set when nobody decided: the if:
+// cannot be evaluated here, or the job needs one skipped for that.
+func skipReason(cond string, sc *scope, d deps) (reason string, undecided bool) {
+	// Without a status function GitHub adds success() to a job's if:, which
+	// is false once a job it needs is skipped.
+	if len(d.skipped) > 0 && !usesStatus(cond) {
+		return "needs " + d.skipped[0] + ", which is skipped", d.undecided
+	}
+	if cond == "" {
+		return "", false
+	}
+	jsc := *sc
+	jsc.needSkipped = len(d.skipped) > 0
+	run, _, err := jsc.condition(cond)
+	switch {
+	case err != nil:
+		// A job GitHub may not run (a deploy behind a secret or a variable)
+		// is not run here either.
+		return "if: " + cond + " cannot be decided before the job runs (" + err.Error() + ")", true
+	case !run:
+		return "if: " + cond + " is false", false
+	}
+	return "", false
 }
 
 func planStep(c *Check, n *yaml.Node, sc *scope, shell, dir string, bad *[]string) {
@@ -275,7 +362,7 @@ func planStep(c *Check, n *yaml.Node, sc *scope, shell, dir string, bad *[]strin
 			st.WorkingDirectory = sub(v)
 		}
 	}
-	st.Env = nonEmpty(resolveEnv(s["env"], sc, bad))
+	st.Env = nonEmpty(resolveEnv(s["env"], sc, bad, nil))
 	c.Steps = append(c.Steps, st)
 }
 
