@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -55,6 +56,10 @@ type val struct {
 	obj   map[string]val // kindObject: the entries `matrix.a.b` reads
 	why   string
 	known truth
+	// list is set, when isList, on `needs.*.result` with every result known.
+	// The value stays unknown (why is set): only contains() reads the items.
+	list   []val
+	isList bool
 }
 
 // truth is a truth value that may be unknown at plan time.
@@ -125,7 +130,7 @@ func (v val) truthy() bool {
 	case kindNumber:
 		return v.n != 0 && !math.IsNaN(v.n)
 	}
-	return v.s != ""
+	return v.kind == kindObject || v.s != ""
 }
 
 func (v val) String() string {
@@ -541,7 +546,7 @@ func (p *parser) parsePrimary() (val, error) {
 				return val{}, unsupported("missing ]")
 			}
 		}
-		if v.why == "" {
+		if v.why == "" || v.isList {
 			v = unknownVal("index access on " + word)
 		}
 	}
@@ -599,13 +604,18 @@ func (p *parser) call(name string) (val, error) {
 		if len(args) != 2 {
 			return val{}, unsupported("%s() takes two arguments", name)
 		}
+		// On an array GitHub's contains() looks for an equal item, ignoring
+		// case, not for a substring.
+		if name == "contains" && args[0].isList && args[1].why == "" {
+			return boolVal(slices.ContainsFunc(args[0].list, func(item val) bool { return looseEqual(item, args[1]) })), nil
+		}
 		for _, a := range args {
 			if a.why != "" {
 				return unknownVal(a.why), nil
 			}
 		}
-		// GitHub casts both to strings and ignores case. contains() on an
-		// array needs fromJSON or a filter, which are unknown here.
+		// GitHub casts both to strings and ignores case. Any other array
+		// needs fromJSON or a filter, which are unknown here.
 		s, sub := strings.ToLower(args[0].String()), strings.ToLower(args[1].String())
 		switch name {
 		case "startsWith":
@@ -720,6 +730,9 @@ func (p *parser) ident(word string) val {
 		}
 		return unknownVal("env." + k + " is not set in the workflow or job")
 	}
+	if word == "needs.*.result" {
+		return p.sc.allNeedsResults(word)
+	}
 	if rest, ok := strings.CutPrefix(word, "needs."); ok {
 		if id, field, _ := strings.Cut(rest, "."); field == "result" && p.sc.needs[id] != "" {
 			return strVal(p.sc.needs[id])
@@ -732,4 +745,21 @@ func (p *parser) ident(word string) val {
 	// secrets, vars, steps, needs, runner, inputs, job, strategy, the rest of
 	// github, and names GitHub does not know.
 	return unknownVal(word)
+}
+
+// allNeedsResults is `needs.*.result`: the results of the job's own needs, the
+// ones needs.<id>.result reads. It is unknown when one of them is, and outside a
+// job.
+func (sc *scope) allNeedsResults(word string) val {
+	if sc.needs == nil {
+		return unknownVal(word)
+	}
+	items := make([]val, 0, len(sc.needs))
+	for _, result := range sc.needs {
+		if result == "" {
+			return unknownVal(word)
+		}
+		items = append(items, strVal(result))
+	}
+	return val{why: word, list: items, isList: true}
 }

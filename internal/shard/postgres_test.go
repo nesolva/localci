@@ -29,14 +29,21 @@ func TestPostgresTemplateCloneDrop(t *testing.T) {
 	}
 
 	shard := ShardName(testInstance, "acme", "r1", 0)
-	start := time.Now()
 	if err := pg.Clone(ctx, tpl, shard); err != nil {
 		t.Fatal(err)
 	}
-	if took := time.Since(start); took > time.Second {
-		t.Fatalf("cloning took %v, want under 1s", took)
+	// A clone is cheap because it copies the template instead of seeding again, with the server's fast copy. How long
+	// that takes is the machine's business.
+	if builds != 1 {
+		t.Fatalf("cloning must not run the seed again: builds=%d", builds)
+	}
+	if !pg.fileCopy(ctx) {
+		t.Fatal("postgres 17 must be cloned with file_copy")
 	}
 	if err := pg.Exec(ctx, shard, "do $$ begin if (select count(*) from blob) <> 50000 then raise exception 'clone is missing rows'; end if; end $$"); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.Exec(ctx, shard, "do $$ begin if (select count(*) from blob where v = repeat('x', 1000)) <> 50000 then raise exception 'clone has different rows'; end if; end $$"); err != nil {
 		t.Fatal(err)
 	}
 	if err := pg.Drop(ctx, shard); err != nil {

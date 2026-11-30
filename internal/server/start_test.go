@@ -27,6 +27,8 @@ func TestStartTightensAnOldDataDirAndServesTheSocket(t *testing.T) {
 	os.WriteFile(filepath.Join(data, "token"), []byte("old\n"), 0o644)
 	os.WriteFile(filepath.Join(data, "localci.db"), nil, 0o644)
 
+	// Not this machine's config: with no explicit path, the default file is looked up under XDG_CONFIG_HOME.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	m := capacity.Machine{CPUs: 2}
 	eff, err := config.Load(config.Options{Machine: m, Env: func(string) string { return "" }})
 	if err != nil {
