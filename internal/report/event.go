@@ -170,7 +170,10 @@ const (
 	maxList    = 20
 )
 
-func clip(s string, n int) string {
+func clip(s string, n int) string { return Clip(s, n) }
+
+// Clip cuts s to at most n bytes on a rune boundary and marks the cut with "…".
+func Clip(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}

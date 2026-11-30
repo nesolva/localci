@@ -172,16 +172,8 @@ func usable(f *report.Failure) report.Failure {
 // cutText reports whether s ends with the mark Sanitize leaves where it cut a text.
 func cutText(s string) bool { return strings.HasSuffix(s, "…") }
 
-func clip(s string, n int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && s[n]&0xC0 == 0x80 {
-		n--
-	}
-	return s[:n] + "…"
-}
+// clip is report.Clip of s on one line.
+func clip(s string, n int) string { return report.Clip(strings.Join(strings.Fields(s), " "), n) }
 
 func firstLine(s string) string {
 	for _, l := range strings.Split(s, "\n") {
