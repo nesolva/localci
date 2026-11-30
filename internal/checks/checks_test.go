@@ -434,3 +434,34 @@ jobs:
 		t.Fatalf("ran %s, want build,release-notes (skipped: %+v)", got, sub.Skipped)
 	}
 }
+
+// A gate job whose step reads the results of its needs does not pass over a
+// need that failed.
+func TestAGateOnAFailedNeedDoesNotPass(t *testing.T) {
+	fx := newFixture(t, `name: CI
+on: [pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+  gate:
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - if: contains(needs.*.result, 'failure')
+        run: exit 1
+      - run: echo ok
+`)
+	sub := fx.submit(fx.request(1, fx.pull("1", map[string]string{"a": "1"})))
+	for _, r := range sub.Runs {
+		if r.Name == "gate" {
+			if st := fx.run(r.RunID).State; st == store.StatePassed {
+				t.Fatalf("gate %s over a failed need\n%s", st, fx.runLog(r.RunID))
+			}
+			return
+		}
+	}
+	t.Fatalf("gate not run: %+v", sub)
+}

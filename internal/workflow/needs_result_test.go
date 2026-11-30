@@ -119,8 +119,9 @@ jobs:
 	t.Errorf("b was decided: planned %+v, skipped %+v", res.Checks, res.Skipped)
 }
 
-// Step text reads the same results needs.<id>.result gives it; the list itself
-// has no text form, and outside a job there is no list.
+// Step text reads needs.<id>.result, but needs.*.result is known only in a
+// job's own if:, so in a step it stays unresolved, like the list itself and
+// the list outside a job.
 func TestAllNeedsResultsInText(t *testing.T) {
 	const wf = `on: pull_request
 env:
@@ -142,7 +143,7 @@ jobs:
 		t.Fatalf("planned %+v, skipped %+v", res.Checks, res.Skipped)
 	}
 	c := res.Checks[1]
-	if got := c.Steps[0].Run; got != "echo success true" {
+	if got := c.Steps[0].Run; got != "echo success ${{ contains(needs.*.result, 'success') }}" {
 		t.Errorf("step 0: %q", got)
 	}
 	if got := c.Steps[1].Run; got != "echo ${{ needs.*.result }}" {
@@ -150,5 +151,42 @@ jobs:
 	}
 	if got := c.Env["TOP"]; !strings.Contains(got, "${{") {
 		t.Errorf("TOP = %q, want it unresolved: a workflow has no needs", got)
+	}
+}
+
+// A gate job reads its needs' results in a step's if:. They are not known when
+// the plan is made, so the step stays and the check is marked unsupported:
+// planning it away would make the gate pass over a failed need.
+func TestGateStepOnNeedsResultsIsKept(t *testing.T) {
+	const wf = `on: pull_request
+jobs:
+  test:
+    runs-on: x
+    steps: [{run: exit 1}]
+  gate:
+    needs: test
+    if: always()
+    runs-on: x
+    steps:
+      - if: contains(needs.*.result, 'failure')
+        run: exit 1
+      - run: echo ok
+`
+	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "acme/shop", Branch: "main"},
+		map[string][]byte{".github/workflows/ci.yml": []byte(wf)})
+	var gate *Check
+	for i := range res.Checks {
+		if res.Checks[i].Job == "gate" {
+			gate = &res.Checks[i]
+		}
+	}
+	if gate == nil {
+		t.Fatalf("gate is not planned: %+v", res.Skipped)
+	}
+	if len(gate.Steps) != 2 || gate.Steps[0].Run != "exit 1" {
+		t.Errorf("steps %+v, want the failing step kept", gate.Steps)
+	}
+	if !strings.Contains(gate.Unsupported, "needs.*.result") {
+		t.Errorf("Unsupported = %q, want it to name needs.*.result", gate.Unsupported)
 	}
 }

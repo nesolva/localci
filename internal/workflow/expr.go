@@ -25,6 +25,9 @@ type scope struct {
 	// false.
 	needs       map[string]string
 	needSkipped bool
+	// jobIf is set on the copy that evaluates a job's own if:, the only place
+	// needs.*.result is known: anywhere else it stays unknown.
+	jobIf bool
 	// rawEnv names the env values (workflow or job level) written from a branch
 	// or ref name that is not safe in a command: they reach the job's
 	// environment as they are, but not the text of a step.
@@ -748,10 +751,10 @@ func (p *parser) ident(word string) val {
 }
 
 // allNeedsResults is `needs.*.result`: the results of the job's own needs, the
-// ones needs.<id>.result reads. It is unknown when one of them is, and outside a
-// job.
+// ones needs.<id>.result reads. It is unknown when one of them is, and
+// anywhere but a job's own if:.
 func (sc *scope) allNeedsResults(word string) val {
-	if sc.needs == nil {
+	if !sc.jobIf || sc.needs == nil {
 		return unknownVal(word)
 	}
 	items := make([]val, 0, len(sc.needs))
