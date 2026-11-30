@@ -66,29 +66,24 @@ func (s *Service) Hook(w http.ResponseWriter, req *http.Request, hr suite.HookRu
 	req.Body = http.MaxBytesReader(w, req.Body, maxBody)
 	switch action {
 	case "lookup":
-		var in lookupReq
-		if !decode(w, req, &in) {
-			return
-		}
-		out, err := s.lookup(req.Context(), hr, in)
-		reply(w, out, err)
+		handle(w, req, hr, s.lookup)
 	case "save":
-		var in saveReq
-		if !decode(w, req, &in) {
-			return
-		}
-		out, err := s.save(req.Context(), hr, in)
-		reply(w, out, err)
+		handle(w, req, hr, s.save)
 	case "restore":
-		var in restoreReq
-		if !decode(w, req, &in) {
-			return
-		}
-		out, err := s.restore(req.Context(), hr, in)
-		reply(w, out, err)
+		handle(w, req, hr, s.restore)
 	default:
 		fail(w, http.StatusNotFound, "no such flow hook %q (lookup, save, restore)", action)
 	}
+}
+
+// handle decodes a hook's body, runs f on it and replies with what f returns.
+func handle[In, Out any](w http.ResponseWriter, req *http.Request, hr suite.HookRun, f func(context.Context, suite.HookRun, In) (Out, error)) {
+	var in In
+	if !decode(w, req, &in) {
+		return
+	}
+	out, err := f(req.Context(), hr, in)
+	reply(w, out, err)
 }
 
 type lookupReq struct {
