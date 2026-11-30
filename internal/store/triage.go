@@ -21,23 +21,14 @@ type FlakyTest struct {
 // Flaky lists the tests classed flaky in runs created at or after since (unix ms), most frequent first. Fork runs
 // are left out: their report is written by code nobody reviewed.
 func (s *Store) Flaky(ctx context.Context, since int64) ([]FlakyTest, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT t.test, MAX(t.title), MAX(t.file), COUNT(DISTINCT t.run), MAX(r.created)
+	return queryAll(ctx, s.r, `SELECT t.test, MAX(t.title), MAX(t.file), COUNT(DISTINCT t.run), MAX(r.created)
 		FROM tests t JOIN runs r ON r.id=t.run
 		WHERE t.class='flaky' AND r.fork=0 AND r.infra='' AND r.created>=?
-		GROUP BY t.test ORDER BY COUNT(DISTINCT t.run) DESC, MAX(r.created) DESC, t.test`, since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []FlakyTest
-	for rows.Next() {
-		var f FlakyTest
-		if err := rows.Scan(&f.Test, &f.Title, &f.File, &f.Runs, &f.Last); err != nil {
-			return nil, err
-		}
-		out = append(out, f)
-	}
-	return out, rows.Err()
+		GROUP BY t.test ORDER BY COUNT(DISTINCT t.run) DESC, MAX(r.created) DESC, t.test`,
+		[]any{since}, func(sc scanner) (f FlakyTest, err error) {
+			err = sc.Scan(&f.Test, &f.Title, &f.File, &f.Runs, &f.Last)
+			return f, err
+		})
 }
 
 // StepCounts is how many steps each test of a run recorded; a test with none has no entry.

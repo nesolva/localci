@@ -154,20 +154,11 @@ func (s *Store) RevokeWorker(ctx context.Context, name string) error {
 
 // Workers lists every registered worker, revoked ones included, by name.
 func (s *Store) Workers(ctx context.Context) ([]WorkerRow, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT name, capacity, created, revoked, last_seen FROM workers ORDER BY name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []WorkerRow
-	for rows.Next() {
-		var w WorkerRow
-		var revoked int
-		if err := rows.Scan(&w.Name, &w.Capacity, &w.Created, &revoked, &w.LastSeen); err != nil {
-			return nil, err
-		}
-		w.Revoked = revoked == 1
-		out = append(out, w)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, s.r, `SELECT name, capacity, created, revoked, last_seen FROM workers ORDER BY name`,
+		nil, func(sc scanner) (w WorkerRow, err error) {
+			var revoked int
+			err = sc.Scan(&w.Name, &w.Capacity, &w.Created, &revoked, &w.LastSeen)
+			w.Revoked = revoked == 1
+			return w, err
+		})
 }
