@@ -23,6 +23,18 @@ type Finding struct {
 
 const findingCols = `id, run, suite, goal, severity, title, steps, screenshot, test, ts`
 
+func scanFinding(sc scanner) (Finding, error) {
+	var f Finding
+	var steps string
+	if err := sc.Scan(&f.ID, &f.Run, &f.Suite, &f.Goal, &f.Severity, &f.Title, &steps, &f.Screenshot, &f.Test, &f.TS); err != nil {
+		return f, err
+	}
+	if json.Unmarshal([]byte(steps), &f.Steps) != nil || f.Steps == nil {
+		f.Steps = []string{}
+	}
+	return f, nil
+}
+
 // AddFindings stores findings of one run, setting their ids and, when missing, their time.
 func (s *Store) AddFindings(ctx context.Context, fs []Finding) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
@@ -52,24 +64,11 @@ func (s *Store) Findings(ctx context.Context, after, notBefore int64, run string
 		q += ` AND run=?`
 		args = append(args, run)
 	}
-	rows, err := s.r.QueryContext(ctx, q+` ORDER BY id DESC`, args...)
-	if err != nil {
-		return nil, err
+	out, err := queryAll(ctx, s.r, q+` ORDER BY id DESC`, args, scanFinding)
+	if err == nil && out == nil {
+		out = []Finding{} // an empty list, not null, when encoded
 	}
-	defer rows.Close()
-	out := []Finding{}
-	for rows.Next() {
-		var f Finding
-		var steps string
-		if err := rows.Scan(&f.ID, &f.Run, &f.Suite, &f.Goal, &f.Severity, &f.Title, &steps, &f.Screenshot, &f.Test, &f.TS); err != nil {
-			return nil, err
-		}
-		if json.Unmarshal([]byte(steps), &f.Steps) != nil || f.Steps == nil {
-			f.Steps = []string{}
-		}
-		out = append(out, f)
-	}
-	return out, rows.Err()
+	return out, err
 }
 
 // LastFindingID is the newest finding's id, 0 when there is none: the cursor a `--since` listing ends with.

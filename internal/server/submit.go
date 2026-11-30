@@ -165,8 +165,14 @@ func (s *Server) submitChecks(ctx context.Context, req SubmitRequest) (SubmitRes
 	if err != nil {
 		return SubmitResult{}, err
 	}
-	sub, err := s.d.Checks.Submit(ctx, checks.Request{Repo: co.repo, Snapshot: snap.SHA, Trigger: "manual",
-		RequestedBy: requestedBy, Force: req.Force})
+	// The checked out branch is github.head_ref. A detached HEAD has none: git
+	// prints "HEAD" for it.
+	headBranch := co.branch
+	if headBranch == "HEAD" {
+		headBranch = ""
+	}
+	sub, err := s.d.Checks.Submit(ctx, checks.Request{Repo: co.repo, Snapshot: snap.SHA, HeadBranch: headBranch,
+		Trigger: "manual", RequestedBy: requestedBy, Force: req.Force})
 	if err != nil {
 		return SubmitResult{}, err
 	}
@@ -298,7 +304,13 @@ func (s *Server) retryCheck(ctx context.Context, run store.Run) (SubmitResult, e
 		return SubmitResult{}, err
 	}
 	if len(sub.Runs) == 0 {
-		return SubmitResult{}, conflict("%s is not among the checks of %s#%d at %s any more: the workflow changed", want, h.Repo, h.PR, shortSHA(h.SHA))
+		why := "the workflow changed"
+		if headBranch == "" {
+			// A row stored without it: h.Branch is the base, so there is nothing to plan github.head_ref with.
+			why = "the head branch was not recorded for this run (a job that depends on github.head_ref is left out) " +
+				"or the workflow changed: retry from a new push"
+		}
+		return SubmitResult{}, conflict("%s is not among the checks of %s#%d at %s any more: %s", want, h.Repo, h.PR, shortSHA(h.SHA), why)
 	}
 	res := SubmitResult{Runs: []Run{}}
 	for _, st := range sub.Runs {

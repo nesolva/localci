@@ -2,6 +2,7 @@ package explore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -101,16 +102,10 @@ func (s *Service) Schedule(ctx context.Context) {
 		switch {
 		case err == nil:
 			s.Log("explore: run %s started", id)
-		case asBusy(err, &busy):
+		case errors.As(err, &busy):
 			s.Log("explore: not started, %v", err)
 		default:
 			s.Log("explore: not started: %v", err)
 		}
 	}
-}
-
-func asBusy(err error, out *ErrBusy) bool {
-	b, ok := err.(ErrBusy)
-	*out = b
-	return ok
 }

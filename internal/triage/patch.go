@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -92,12 +93,7 @@ func splitLocation(loc string) (file string, line int, ok bool) {
 
 // generated says a path is a dependency or a build output: a copy of a test file there is not the suite's test.
 func generated(rel string) bool {
-	for _, seg := range strings.Split(rel, "/") {
-		if seg == "node_modules" || seg == "dist" {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(strings.Split(rel, "/"), func(seg string) bool { return seg == "node_modules" || seg == "dist" })
 }
 
 // tracked says git tracks rel (relative to the checkout root dir) and it is not a dependency or build output.

@@ -50,8 +50,12 @@ func Check(ctx context.Context, dir string, p PatchInfo, fork bool) (diff []byte
 		return nil, "", Refusal("cannot read this checkout's head")
 	}
 	if !slices.Contains(p.Shas, head) {
+		tested := make([]string, len(p.Shas))
+		for i, s := range p.Shas {
+			tested[i] = short(s)
+		}
 		return nil, "", Refusal(fmt.Sprintf("this checkout is at %s, the run tested %s: check out that commit or run again",
-			short(head), strings.Join(shorts(p.Shas), " or ")))
+			short(head), strings.Join(tested, " or ")))
 	}
 	if _, err := gitOut(ctx, root, diff, "apply", "--check", "-"); err != nil {
 		return nil, "", Refusal("the patch does not apply to this working tree: " + err.Error())
@@ -100,20 +104,7 @@ func onlyChanges(diff, file string) error {
 	return nil
 }
 
-func short(sha string) string {
-	if len(sha) > 8 {
-		return sha[:8]
-	}
-	return sha
-}
-
-func shorts(shas []string) []string {
-	out := make([]string, len(shas))
-	for i, s := range shas {
-		out[i] = short(s)
-	}
-	return out
-}
+func short(sha string) string { return sha[:min(8, len(sha))] }
 
 // gitOut runs git in dir, feeding stdin when given, and returns its trimmed output.
 func gitOut(ctx context.Context, dir string, stdin []byte, args ...string) (string, error) {

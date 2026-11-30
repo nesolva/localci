@@ -96,10 +96,10 @@ func TestUnknownTypesAreKeptAndGarbageIsSkipped(t *testing.T) {
 	if len(c.evs) != 3 || c.bad != 1 {
 		t.Fatalf("events=%d bad=%d, want 3 and 1", len(c.evs), c.bad)
 	}
-	if u := c.evs[0]; u.Known() || u.Type != "future.thing" || string(u.Raw) != `{"v":1,"t":"future.thing","ts":5,"x":[1,2]}` {
+	if u := c.evs[0]; u.Body != nil || u.Type != "future.thing" || string(u.Raw) != `{"v":1,"t":"future.thing","ts":5,"x":[1,2]}` {
 		t.Errorf("unknown event not kept as written: %+v", u)
 	}
-	if c.evs[1].Known() {
+	if c.evs[1].Body != nil {
 		t.Error("an event of another protocol version must not be decoded as v1")
 	}
 	if e := c.evs[2].Body.(*End); e.Status != "failed" {
@@ -127,13 +127,16 @@ func TestTailRestartsWhenTheFileIsReplaced(t *testing.T) {
 // testdata/sample.ndjson is a real run of examples/acme-shop with ACME_BREAK=1
 // (packages/playwright: npm run sample:record).
 func TestGoldenSampleRunParsesIntoTypedEvents(t *testing.T) {
-	evs, err := ReadFile("testdata/sample.ndjson")
-	if err != nil {
+	c := &collector{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // one final read gets the whole file
+	if err := (&Tailer{Path: "testdata/sample.ndjson", OnEvent: c.event}).Run(ctx); err != nil {
 		t.Fatal(err)
 	}
+	evs := c.evs
 	counts := map[string]int{}
 	for _, e := range evs {
-		if !e.Known() {
+		if e.Body == nil {
 			t.Fatalf("event %q has no typed body", e.Type)
 		}
 		counts[e.Type]++

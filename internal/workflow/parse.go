@@ -272,6 +272,7 @@ func skipReason(cond string, sc *scope, d deps) (reason string, undecided bool) 
 	}
 	jsc := *sc
 	jsc.needSkipped = len(d.skipped) > 0
+	jsc.jobIf = true
 	run, _, err := jsc.condition(cond)
 	switch {
 	case err != nil:

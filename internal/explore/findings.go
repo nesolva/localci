@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -79,11 +80,9 @@ func ReadFindings(path, outDir, run, suite string) (Parsed, error) {
 		}
 	}
 	for i := range p.Findings {
-		fd := &p.Findings[i]
-		if fd.Test == "" {
-			continue
+		if fd := &p.Findings[i]; fd.Test != "" {
+			fd.Test = saveDraft(outDir, i+1, fd.Test)
 		}
-		fd.Test = saveDraft(outDir, i+1, fd.Test)
 	}
 	return p, nil
 }
@@ -112,32 +111,23 @@ func (p *Parsed) parseLine(line []byte, tooLong bool, outDir string) (store.Find
 	if tooLong || json.Unmarshal(line, &rf) != nil {
 		return store.Finding{}, false
 	}
-	title := Text(rf.Title, MaxTitle)
+	title := report.Line(rf.Title, MaxTitle)
 	if title == "" {
 		return store.Finding{}, false
 	}
-	fd := store.Finding{Title: title, Goal: Text(rf.Goal, MaxGoalText), Severity: severity(rf.Severity), Steps: steps(rf.Steps)}
+	fd := store.Finding{Title: title, Goal: report.Line(rf.Goal, MaxGoalText), Severity: severity(rf.Severity), Steps: steps(rf.Steps)}
 	fd.Screenshot = ConfinedImage(outDir, rf.Screenshot)
-	if t := strings.TrimSpace(rf.Test); t != "" {
+	if strings.TrimSpace(rf.Test) != "" {
 		fd.Test = rf.Test // saved after the list is complete, so the draft's number is the finding's
 	}
 	return fd, true
 }
 
 func severity(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	for _, v := range Severities {
-		if s == v {
-			return v
-		}
+	if s = strings.ToLower(strings.TrimSpace(s)); slices.Contains(Severities, s) {
+		return s
 	}
 	return "low"
-}
-
-// Text makes one line of untrusted text printable (no escape sequence survives, controls and bidirectional
-// overrides are gone) and at most max characters.
-func Text(s string, max int) string {
-	return report.Line(s, max)
 }
 
 func steps(v any) []string {
@@ -154,7 +144,7 @@ func steps(v any) []string {
 	}
 	out := []string{}
 	for _, s := range raw {
-		if s = Text(s, MaxStep); s != "" {
+		if s = report.Line(s, MaxStep); s != "" {
 			out = append(out, s)
 		}
 		if len(out) == MaxSteps {

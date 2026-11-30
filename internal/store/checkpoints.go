@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 )
 
 // Checkpoint is a flow's saved result: its files live in the data directory, Database is the name of the
@@ -17,6 +18,11 @@ type Checkpoint struct {
 	Bytes    int64  `json:"bytes"`
 	Created  int64  `json:"created"`
 	Used     int64  `json:"used"`
+}
+
+func scanCheckpoint(sc scanner) (c Checkpoint, err error) {
+	err = sc.Scan(&c.Suite, &c.Key, &c.Flow, &c.Database, &c.Bytes, &c.Created, &c.Used)
+	return c, err
 }
 
 // PutCheckpoint records a finished checkpoint (Created and Used default to now).
@@ -35,9 +41,8 @@ func (s *Store) PutCheckpoint(ctx context.Context, c Checkpoint) error {
 
 // Checkpoint returns one checkpoint, ErrNotFound when there is none.
 func (s *Store) Checkpoint(ctx context.Context, suite, key string) (Checkpoint, error) {
-	var c Checkpoint
-	err := s.r.QueryRowContext(ctx, `SELECT suite,key,flow,db,bytes,created,used FROM checkpoints WHERE suite=? AND key=?`,
-		suite, key).Scan(&c.Suite, &c.Key, &c.Flow, &c.Database, &c.Bytes, &c.Created, &c.Used)
+	c, err := scanCheckpoint(s.r.QueryRowContext(ctx,
+		`SELECT suite,key,flow,db,bytes,created,used FROM checkpoints WHERE suite=? AND key=?`, suite, key))
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -52,20 +57,8 @@ func (s *Store) UseCheckpoint(ctx context.Context, suite, key string) error {
 
 // Checkpoints lists a suite's checkpoints, least recently used first.
 func (s *Store) Checkpoints(ctx context.Context, suite string) ([]Checkpoint, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT suite,key,flow,db,bytes,created,used FROM checkpoints WHERE suite=? ORDER BY used, created, key`, suite)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Checkpoint
-	for rows.Next() {
-		var c Checkpoint
-		if err := rows.Scan(&c.Suite, &c.Key, &c.Flow, &c.Database, &c.Bytes, &c.Created, &c.Used); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, s.r, `SELECT suite,key,flow,db,bytes,created,used FROM checkpoints WHERE suite=? ORDER BY used, created, key`,
+		[]any{suite}, scanCheckpoint)
 }
 
 // DeleteCheckpoint forgets a checkpoint.
@@ -81,18 +74,10 @@ func (s *Store) KindEvents(ctx context.Context, limit int, kinds ...string) ([]E
 		return nil, nil
 	}
 	q := `SELECT seq,ts,run,shard,kind,test,step,data FROM (SELECT * FROM events WHERE kind IN (?` +
-		repeatComma(len(kinds)-1) + `) AND run NOT IN (SELECT id FROM runs WHERE fork=1) ORDER BY seq DESC LIMIT ?) ORDER BY seq`
+		strings.Repeat(",?", len(kinds)-1) + `) AND run NOT IN (SELECT id FROM runs WHERE fork=1) ORDER BY seq DESC LIMIT ?) ORDER BY seq`
 	args := make([]any, 0, len(kinds)+1)
 	for _, k := range kinds {
 		args = append(args, k)
 	}
 	return s.queryEvents(ctx, q, append(args, limit)...)
-}
-
-func repeatComma(n int) string {
-	out := ""
-	for range n {
-		out += ",?"
-	}
-	return out
 }
