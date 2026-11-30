@@ -130,7 +130,7 @@ func (v val) truthy() bool {
 	case kindNumber:
 		return v.n != 0 && !math.IsNaN(v.n)
 	}
-	return v.s != ""
+	return v.kind == kindObject || v.s != ""
 }
 
 func (v val) String() string {
