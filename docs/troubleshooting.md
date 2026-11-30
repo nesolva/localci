@@ -13,6 +13,10 @@ it running at login (`localci service status` checks it). The exit code is 3.
 `localci run` finds the repository by the checkout's `origin` remote and matches it with the suite's `repos`. Check
 `git remote get-url origin`, and that `owner/name` is in the suite's `repos`.
 
+A checkout with no `origin`, or one whose `origin` does not name the repository, is mapped by hand: give its entry under
+`repos:` a `path` (`path: ~/code/shop`, with `checks: false` when it has no pull requests on GitHub). See the
+[suites page](suites.md).
+
 ## A run ends `infrastructure: …`
 
 The run broke before its tests could say anything: a stack process exited, a service never became ready, the tenant
@@ -56,6 +60,10 @@ The dashboard uses 7357 and the worker listener 7358. Change `server.port` or `s
 variable or another job's outputs. localci does not have those when it plans, so it skips the job rather than guess.
 To run it locally, gate it on what is known when the pull request is planned: the event, the branch, the ref or the
 repository.
+## Which status to require in branch protection
+
+Require `localci/checks`: it is green only when every check of the pull request's head has passed, or none applies. If it
+stays pending after a server restart, push again, or retry the checks that show an error: a restart does not repost it.
 
 ## Where the files are
 
