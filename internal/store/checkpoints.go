@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 )
 
 // Checkpoint is a flow's saved result: its files live in the data directory, Database is the name of the
@@ -81,18 +82,10 @@ func (s *Store) KindEvents(ctx context.Context, limit int, kinds ...string) ([]E
 		return nil, nil
 	}
 	q := `SELECT seq,ts,run,shard,kind,test,step,data FROM (SELECT * FROM events WHERE kind IN (?` +
-		repeatComma(len(kinds)-1) + `) AND run NOT IN (SELECT id FROM runs WHERE fork=1) ORDER BY seq DESC LIMIT ?) ORDER BY seq`
+		strings.Repeat(",?", len(kinds)-1) + `) AND run NOT IN (SELECT id FROM runs WHERE fork=1) ORDER BY seq DESC LIMIT ?) ORDER BY seq`
 	args := make([]any, 0, len(kinds)+1)
 	for _, k := range kinds {
 		args = append(args, k)
 	}
 	return s.queryEvents(ctx, q, append(args, limit)...)
-}
-
-func repeatComma(n int) string {
-	out := ""
-	for range n {
-		out += ",?"
-	}
-	return out
 }
