@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"sync"
 
 	"github.com/nesolva/localci/internal/shard"
@@ -195,7 +196,7 @@ func (s *Service) forget(ctx context.Context, hr suite.HookRun, c store.Checkpoi
 		_ = hr.DB.Drop(context.WithoutCancel(ctx), c.Database)
 	}
 	if path, err := s.file(hr.Suite, c.Key); err == nil {
-		removeFile(path)
+		_ = os.Remove(path)
 	}
 	_ = s.Store.DeleteCheckpoint(context.WithoutCancel(ctx), hr.Suite, c.Key)
 }
@@ -253,7 +254,7 @@ func (s *Service) save(ctx context.Context, hr suite.HookRun, in saveReq) (saveR
 	}
 	c := store.Checkpoint{Suite: hr.Suite, Key: in.Key, Flow: in.Flow}
 	undo := func() {
-		removeFile(path)
+		_ = os.Remove(path)
 		if c.Database != "" {
 			_ = hr.DB.Drop(context.WithoutCancel(ctx), c.Database)
 		}
