@@ -53,22 +53,12 @@ func (s *Store) LastSeq(ctx context.Context) (int64, error) {
 }
 
 func (s *Store) queryEvents(ctx context.Context, q string, args ...any) ([]Event, error) {
-	rows, err := s.r.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Event
-	for rows.Next() {
-		var e Event
+	return queryAll(ctx, s.r, q, args, func(sc scanner) (e Event, err error) {
 		var data sql.NullString
-		if err := rows.Scan(&e.Seq, &e.TS, &e.Run, &e.Shard, &e.Kind, &e.Test, &e.Step, &data); err != nil {
-			return nil, err
-		}
+		err = sc.Scan(&e.Seq, &e.TS, &e.Run, &e.Shard, &e.Kind, &e.Test, &e.Step, &data)
 		if data.Valid {
 			e.Data = []byte(data.String)
 		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+		return e, err
+	})
 }

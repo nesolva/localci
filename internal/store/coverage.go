@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"slices"
 )
 
 // CoverageEntry is what one test touched: repo-qualified files ("owner/name:path") and the commit of every repo
@@ -70,7 +69,7 @@ func (s *Store) PutCoverage(ctx context.Context, suite string, entries []Coverag
 					var commits map[string]string
 					json.Unmarshal([]byte(oldFiles), &have)
 					json.Unmarshal([]byte(oldCommits), &commits)
-					e.Files = unionSorted(have, e.Files)
+					e.Files = union(have, e.Files)
 					e.Commits, e.TS = commits, oldTS
 				}
 			}
@@ -115,20 +114,4 @@ func (s *Store) PutCoverage(ctx context.Context, suite string, entries []Coverag
 		}
 		return nil
 	})
-}
-
-func unionSorted(a, b []string) []string {
-	set := map[string]bool{}
-	for _, f := range a {
-		set[f] = true
-	}
-	for _, f := range b {
-		set[f] = true
-	}
-	out := make([]string, 0, len(set))
-	for f := range set {
-		out = append(out, f)
-	}
-	slices.Sort(out)
-	return out
 }

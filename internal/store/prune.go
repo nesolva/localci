@@ -6,10 +6,9 @@ import (
 )
 
 // Prune keeps the newest `keep` runs and deletes older finished ones with their shards, tests, steps, artifacts and
-// events. A run that is still queued or active is never deleted. It returns how many runs were dropped.
-func (s *Store) Prune(ctx context.Context, keep int) (int, error) {
-	var dropped int
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+// events. A run that is still queued or active is never deleted.
+func (s *Store) Prune(ctx context.Context, keep int) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT id FROM (
 				SELECT id, state, ROW_NUMBER() OVER (ORDER BY created DESC, rowid DESC) AS rn FROM runs)
 			WHERE rn > ? AND state IN (?,?,?,?)`, keep, StatePassed, StateFailed, StateCancelled, StateReused)
@@ -39,10 +38,8 @@ func (s *Store) Prune(ctx context.Context, keep int) (int, error) {
 				}
 			}
 		}
-		dropped = len(ids)
 		return nil
 	})
-	return dropped, err
 }
 
 // pruneIfOver applies Retention, cheaply when the run count is within it.
@@ -54,6 +51,5 @@ func (s *Store) pruneIfOver(ctx context.Context) error {
 	if n <= Retention {
 		return nil
 	}
-	_, err := s.Prune(ctx, Retention)
-	return err
+	return s.Prune(ctx, Retention)
 }

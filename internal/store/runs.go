@@ -15,6 +15,24 @@ const runCols = `id, suite, kind, heads, "trigger", requested_by, state, reason,
 
 type scanner interface{ Scan(...any) error }
 
+// queryAll runs q and reads every row with scan. With no rows the slice is nil.
+func queryAll[T any](ctx context.Context, db *sql.DB, q string, args []any, scan func(scanner) (T, error)) ([]T, error) {
+	rows, err := db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []T
+	for rows.Next() {
+		v, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
 func scanRun(sc scanner) (Run, error) {
 	var r Run
 	var heads sql.NullString
@@ -98,20 +116,7 @@ func (s *Store) Runs(ctx context.Context, since int64) ([]Run, error) {
 		q += ` WHERE id IN (SELECT DISTINCT run FROM events WHERE seq > ?)`
 		args = append(args, since)
 	}
-	rows, err := s.r.QueryContext(ctx, q+` ORDER BY created DESC, rowid DESC`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Run
-	for rows.Next() {
-		r, err := scanRun(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, s.r, q+` ORDER BY created DESC, rowid DESC`, args, scanRun)
 }
 
 // RecoverStale marks runs a crash left preparing or running as queued again and returns them. Call it once at
@@ -154,20 +159,11 @@ func (s *Store) PutShard(ctx context.Context, sh Shard) error {
 
 // Shards returns a run's shards in order.
 func (s *Store) Shards(ctx context.Context, run string) ([]Shard, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT run,n,state,worker,log_path,cost_cpu,cost_mem FROM shards WHERE run=? ORDER BY n`, run)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Shard
-	for rows.Next() {
-		var sh Shard
-		if err := rows.Scan(&sh.Run, &sh.N, &sh.State, &sh.Worker, &sh.LogPath, &sh.CostCPU, &sh.CostMem); err != nil {
-			return nil, err
-		}
-		out = append(out, sh)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, s.r, `SELECT run,n,state,worker,log_path,cost_cpu,cost_mem FROM shards WHERE run=? ORDER BY n`,
+		[]any{run}, func(sc scanner) (sh Shard, err error) {
+			err = sc.Scan(&sh.Run, &sh.N, &sh.State, &sh.Worker, &sh.LogPath, &sh.CostCPU, &sh.CostMem)
+			return sh, err
+		})
 }
 
 // PutTest inserts or replaces one attempt of a test (keyed by run, test id and retry).
@@ -184,31 +180,10 @@ func (s *Store) PutTest(ctx context.Context, t Test) error {
 
 // Failures returns the tests whose last attempt in the run did not pass (a test that passed on a retry is not one).
 func (s *Store) Failures(ctx context.Context, run string) ([]Test, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT run,shard,test,file,title,line,status,ms,retry,failure,class,evidence
+	return queryAll(ctx, s.r, `SELECT `+testCols+`
 		FROM tests t WHERE run=? AND status IN ('failed','timedOut','interrupted')
 		AND NOT EXISTS (SELECT 1 FROM tests t2 WHERE t2.run=t.run AND t2.test=t.test AND t2.retry>t.retry)
-		ORDER BY shard, rowid`, run)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Test
-	for rows.Next() {
-		var t Test
-		var failure, evidence sql.NullString
-		if err := rows.Scan(&t.Run, &t.Shard, &t.ID, &t.File, &t.Title, &t.Line, &t.Status, &t.MS, &t.Retry,
-			&failure, &t.Class, &evidence); err != nil {
-			return nil, err
-		}
-		if failure.Valid {
-			t.Failure = []byte(failure.String)
-		}
-		if evidence.Valid {
-			t.Evidence = []byte(evidence.String)
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+		ORDER BY shard, rowid`, []any{run}, scanTest)
 }
 
 // PutStep inserts or replaces a step (typically at step.begin, with OK nil).
@@ -246,20 +221,11 @@ func (s *Store) PutArtifact(ctx context.Context, a Artifact) error {
 
 // Artifacts returns a run's artifacts in the order they were recorded.
 func (s *Store) Artifacts(ctx context.Context, run string) ([]Artifact, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT run,test,kind,path FROM artifacts WHERE run=? ORDER BY id`, run)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Artifact
-	for rows.Next() {
-		var a Artifact
-		if err := rows.Scan(&a.Run, &a.Test, &a.Kind, &a.Path); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, s.r, `SELECT run,test,kind,path FROM artifacts WHERE run=? ORDER BY id`,
+		[]any{run}, func(sc scanner) (a Artifact, err error) {
+			err = sc.Scan(&a.Run, &a.Test, &a.Kind, &a.Path)
+			return a, err
+		})
 }
 
 // Timeline returns the run's steps grouped by shard lane (ascending), each lane in start order. Offsets are
@@ -394,22 +360,13 @@ func (s *Store) RemoveSerial(ctx context.Context, suite, test string) error {
 
 // Serial returns the suite's serial group, oldest first.
 func (s *Store) Serial(ctx context.Context, suite string) ([]SerialEntry, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT suite,test,evidence,since FROM serial WHERE suite=? ORDER BY since, test`, suite)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []SerialEntry
-	for rows.Next() {
-		var e SerialEntry
-		var ev sql.NullString
-		if err := rows.Scan(&e.Suite, &e.Test, &ev, &e.Since); err != nil {
-			return nil, err
-		}
-		if ev.Valid {
-			e.Evidence = []byte(ev.String)
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, s.r, `SELECT suite,test,evidence,since FROM serial WHERE suite=? ORDER BY since, test`,
+		[]any{suite}, func(sc scanner) (e SerialEntry, err error) {
+			var ev sql.NullString
+			err = sc.Scan(&e.Suite, &e.Test, &ev, &e.Since)
+			if ev.Valid {
+				e.Evidence = []byte(ev.String)
+			}
+			return e, err
+		})
 }

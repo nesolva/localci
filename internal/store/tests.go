@@ -26,22 +26,9 @@ func scanTest(sc scanner) (Test, error) {
 
 // RunTests returns the last attempt of every test in the run, in the order they were recorded.
 func (s *Store) RunTests(ctx context.Context, run string) ([]Test, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT `+testCols+` FROM tests t WHERE run=?
+	return queryAll(ctx, s.r, `SELECT `+testCols+` FROM tests t WHERE run=?
 		AND NOT EXISTS (SELECT 1 FROM tests t2 WHERE t2.run=t.run AND t2.test=t.test AND t2.retry>t.retry)
-		ORDER BY shard, rowid`, run)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Test
-	for rows.Next() {
-		t, err := scanTest(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+		ORDER BY shard, rowid`, []any{run}, scanTest)
 }
 
 // RunTest returns the last attempt of one test in a run, or ErrNotFound.
