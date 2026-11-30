@@ -2,25 +2,6 @@ package store
 
 import "context"
 
-// Attempts returns every attempt of every test of a run, oldest first within a test: what triage reads to tell a
-// test that failed and then passed from one that failed every time.
-func (s *Store) Attempts(ctx context.Context, run string) ([]Test, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT `+testCols+` FROM tests WHERE run=? ORDER BY shard, rowid, retry`, run)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Test
-	for rows.Next() {
-		t, err := scanTest(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
 // SetClass records what triage made of the last attempt of a test: its class and the evidence behind it.
 func (s *Store) SetClass(ctx context.Context, run, test, class string, evidence []byte) error {
 	_, err := s.w.ExecContext(ctx, `UPDATE tests SET class=?, evidence=? WHERE run=? AND test=?
