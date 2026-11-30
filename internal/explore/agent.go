@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nesolva/localci/internal/exec"
+	"github.com/nesolva/localci/internal/report"
 	"github.com/nesolva/localci/internal/store"
 	"github.com/nesolva/localci/internal/suite"
 )
@@ -166,7 +167,7 @@ func tailOf(path string, n int64) []byte {
 func lastLine(path string) string {
 	lines := strings.Split(strings.TrimSpace(string(tailOf(path, 8<<10))), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
-		if l := Text(lines[i], 200); l != "" {
+		if l := report.Line(lines[i], 200); l != "" {
 			return l
 		}
 	}

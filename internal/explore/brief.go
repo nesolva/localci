@@ -6,13 +6,14 @@ import (
 	"strings"
 
 	"github.com/nesolva/localci/internal/flow"
+	"github.com/nesolva/localci/internal/report"
 )
 
 // FlowLines is `localci flows` for the brief: one line per flow, with what it takes and returns.
 func FlowLines(fs []flow.Summary) []string {
 	var out []string
 	for _, f := range fs {
-		out = append(out, fmt.Sprintf("%s (in: %s; out: %s)", Text(f.Name, 80), keys(f.Inputs), keys(f.Outputs)))
+		out = append(out, fmt.Sprintf("%s (in: %s; out: %s)", report.Line(f.Name, 80), keys(f.Inputs), keys(f.Outputs)))
 		if len(out) == 20 {
 			break
 		}
@@ -26,7 +27,7 @@ func keys(m map[string]any) string {
 	}
 	var ks []string
 	for k := range m {
-		ks = append(ks, Text(k, 40))
+		ks = append(ks, report.Line(k, 40))
 	}
 	slices.Sort(ks)
 	return strings.Join(ks, ", ")
