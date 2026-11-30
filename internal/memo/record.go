@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -184,13 +185,9 @@ func Save(dir string, learned map[string][]string) error {
 		return err
 	}
 	_, werr := tmp.Write(b)
-	cerr := tmp.Close()
-	if werr != nil || cerr != nil {
+	if err := errors.Join(werr, tmp.Close()); err != nil {
 		os.Remove(tmp.Name())
-		if werr != nil {
-			return werr
-		}
-		return cerr
+		return err
 	}
 	return os.Rename(tmp.Name(), filepath.Join(dir, fileName))
 }
