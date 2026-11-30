@@ -2,6 +2,7 @@ package explore
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nesolva/localci/internal/flow"
@@ -27,7 +28,7 @@ func keys(m map[string]any) string {
 	for k := range m {
 		ks = append(ks, Text(k, 40))
 	}
-	sortStrings(ks)
+	slices.Sort(ks)
 	return strings.Join(ks, ", ")
 }
 

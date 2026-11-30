@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -17,8 +16,6 @@ import (
 	"github.com/nesolva/localci/internal/store"
 	"github.com/nesolva/localci/internal/suite"
 )
-
-func sortStrings(s []string) { sort.Strings(s) }
 
 // Explorer runs the agent against one shard and stores what it reports.
 type Explorer struct {
