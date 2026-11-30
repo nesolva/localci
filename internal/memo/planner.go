@@ -110,19 +110,6 @@ func (p *Planner) release(shard int) {
 	p.signal()
 }
 
-// Left lists the tests never handed out.
-func (p *Planner) Left() []string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var out []string
-	for _, id := range p.order {
-		if p.pending[id] {
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
 // Try hands the shard its next batch, or says to wait or that it is done. It never blocks.
 func (p *Planner) Try(shard int) Work {
 	p.mu.Lock()
@@ -155,12 +142,7 @@ func (p *Planner) try(shard int) Work {
 	// the ready split below, so one shard does not take the whole group. The group that unlocks the most tests
 	// starts first.
 	if leaf, ok := p.owner(); ok {
-		var tests []string
-		for _, id := range p.order {
-			if p.pending[id] && p.leaf(id) == leaf {
-				tests = append(tests, id)
-			}
-		}
+		tests := p.pendingWhere(func(id string) bool { return p.leaf(id) == leaf })
 		b := &batch{}
 		for _, n := range p.path[tests[0]] {
 			if p.state[n] == free {
@@ -170,22 +152,12 @@ func (p *Planner) try(shard int) Work {
 		}
 		return p.take(shard, tests[:1], b)
 	}
-	var ready []string
-	for _, id := range p.order {
-		if p.pending[id] && p.ready(id) {
-			ready = append(ready, id)
-		}
-	}
+	ready := p.pendingWhere(p.ready)
 	if len(ready) > 0 {
 		n := (len(ready) + p.shards - 1) / p.shards
 		return p.take(shard, ready[:n], &batch{})
 	}
-	var left []string
-	for _, id := range p.order {
-		if p.pending[id] {
-			left = append(left, id)
-		}
-	}
+	left := p.pendingWhere(func(string) bool { return true })
 	switch {
 	case len(left) == 0:
 		return Work{Done: true}
@@ -193,6 +165,17 @@ func (p *Planner) try(shard int) Work {
 		return p.take(shard, left, &batch{})
 	}
 	return Work{Wait: true}
+}
+
+// pendingWhere lists, in order, the tests never handed out that match.
+func (p *Planner) pendingWhere(match func(id string) bool) []string {
+	var out []string
+	for _, id := range p.order {
+		if p.pending[id] && match(id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 func (p *Planner) take(shard int, tests []string, b *batch) Work {
