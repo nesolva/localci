@@ -2,7 +2,9 @@ package workflow
 
 import (
 	"fmt"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,9 +55,9 @@ func planWorkflow(repo, file string, data []byte, ev Event, sha string) ([]Check
 		return nil, []Skip{{Workflow: wfName, Reason: r}}
 	}
 
-	base := &scope{event: ev, sha: sha, env: map[string]string{}}
+	base := &scope{event: ev, sha: sha, env: map[string]string{}, rawEnv: map[string]bool{}}
 	wfBad := trig.invalidPatterns()
-	wfEnv := resolveEnv(top["env"], base, &wfBad)
+	wfEnv := resolveEnv(top["env"], base, &wfBad, base.rawEnv)
 	wfShell, wfDir := runDefaults(top["defaults"])
 
 	// A job is planned after the jobs it needs, so it knows which of them
@@ -66,6 +68,7 @@ func planWorkflow(repo, file string, data []byte, ev Event, sha string) ([]Check
 		skips  []Skip
 	}
 	out := map[string]*planned{}
+	undecided := map[string]bool{} // jobs skipped without anyone deciding it
 	results := map[string]string{} // needs.<id>.result of every planned job
 	visiting := map[string]bool{}
 	var plan func(id string)
@@ -84,6 +87,7 @@ func planWorkflow(repo, file string, data []byte, ev Event, sha string) ([]Check
 			d.results[n] = results[n]
 			if results[n] == "skipped" {
 				d.skipped = append(d.skipped, n)
+				d.undecided = d.undecided || undecided[n]
 			}
 		}
 		c, s := planJob(repo, wfName, id, jobs[id], base, wfEnv, wfShell, wfDir, wfBad, d)
@@ -92,6 +96,7 @@ func planWorkflow(repo, file string, data []byte, ev Event, sha string) ([]Check
 		results[id] = "success"
 		if len(c) == 0 {
 			results[id] = "skipped"
+			undecided[id] = slices.ContainsFunc(s, func(k Skip) bool { return k.Undecided })
 		}
 	}
 	var checks []Check
@@ -113,15 +118,25 @@ func planWorkflow(repo, file string, data []byte, ev Event, sha string) ([]Check
 type deps struct {
 	results map[string]string
 	skipped []string
+	// undecided is set when one of the skipped jobs was skipped undecided.
+	undecided bool
 }
 
-func resolveEnv(n *yaml.Node, sc *scope, bad *[]string) map[string]string {
+// resolveEnv resolves the values of an env: block. A value written from a
+// branch or ref name that is not safe in a command is kept (the job gets it as
+// an environment variable) and recorded in raw, so that text which reads it
+// through env.<name> does not get it either. raw is nil for a step's own env:,
+// which no expression reads.
+func resolveEnv(n *yaml.Node, sc *scope, bad *[]string, raw map[string]bool) map[string]string {
 	keys, vals := mapPairs(n)
 	out := map[string]string{}
 	for _, k := range keys {
-		v, b := sc.subst(scalar(vals[k]))
+		v, b, r := sc.substEnv(scalar(vals[k]))
 		*bad = append(*bad, b...)
 		out[k] = v
+		if raw != nil {
+			raw[k] = r
+		}
 	}
 	return out
 }
@@ -148,8 +163,8 @@ func planJob(repo, wf, id string, n *yaml.Node, base *scope, wfEnv map[string]st
 
 	if u := scalar(j["uses"]); u != "" {
 		sc := &scope{event: base.event, sha: base.sha, env: wfEnv, needs: d.results}
-		if r := skipReason(scalar(j["if"]), sc, d); r != "" {
-			return nil, []Skip{{Workflow: wf, Job: id, Reason: r}}
+		if r, und := skipReason(scalar(j["if"]), sc, d); r != "" {
+			return nil, []Skip{{Workflow: wf, Job: id, Reason: r, Undecided: und}}
 		}
 		return []Check{finish(Check{Repo: repo, Workflow: wf, Job: id, Name: id, NeedsActions: true, Timeout: defaultTimeout,
 			Unsupported: "reusable workflow " + u + " is not supported"})}, nil
@@ -167,7 +182,8 @@ func planJob(repo, wf, id string, n *yaml.Node, base *scope, wfEnv map[string]st
 		return nil, []Skip{{Workflow: wf, Job: id, Reason: "strategy.matrix expands to no jobs"}}
 	}
 	for _, cb := range combos {
-		sc := &scope{event: base.event, sha: base.sha, matrix: cb.vals, typed: cb.typed, env: wfEnv, needs: d.results}
+		sc := &scope{event: base.event, sha: base.sha, matrix: cb.vals, typed: cb.typed, env: wfEnv, needs: d.results,
+			rawEnv: maps.Clone(base.rawEnv)}
 		bad := append([]string{}, wfBad...)
 		if mxBad != "" {
 			bad = append(bad, mxBad)
@@ -192,12 +208,12 @@ func planJob(repo, wf, id string, n *yaml.Node, base *scope, wfEnv map[string]st
 			cell = cb.suffix()
 		}
 
-		if r := skipReason(scalar(j["if"]), sc, d); r != "" {
-			skips = append(skips, Skip{Workflow: wf, Job: name, Reason: r})
+		if r, und := skipReason(scalar(j["if"]), sc, d); r != "" {
+			skips = append(skips, Skip{Workflow: wf, Job: name, Reason: r, Undecided: und})
 			continue
 		}
 
-		jobEnv := resolveEnv(j["env"], sc, &bad)
+		jobEnv := resolveEnv(j["env"], sc, &bad, sc.rawEnv)
 		env := merge(wfEnv, jobEnv)
 		sc.env = env
 		shell, dir := wfShell, wfDir
@@ -243,15 +259,16 @@ func planJob(repo, wf, id string, n *yaml.Node, base *scope, wfEnv map[string]st
 }
 
 // skipReason says why GitHub would not run a job with this if: and these
-// needs, or "" when it would.
-func skipReason(cond string, sc *scope, d deps) string {
+// needs, or "" when it would. undecided is set when nobody decided: the if:
+// cannot be evaluated here, or the job needs one skipped for that.
+func skipReason(cond string, sc *scope, d deps) (reason string, undecided bool) {
 	// Without a status function GitHub adds success() to a job's if:, which
 	// is false once a job it needs is skipped.
 	if len(d.skipped) > 0 && !usesStatus(cond) {
-		return "needs " + d.skipped[0] + ", which is skipped"
+		return "needs " + d.skipped[0] + ", which is skipped", d.undecided
 	}
 	if cond == "" {
-		return ""
+		return "", false
 	}
 	jsc := *sc
 	jsc.needSkipped = len(d.skipped) > 0
@@ -260,11 +277,11 @@ func skipReason(cond string, sc *scope, d deps) string {
 	case err != nil:
 		// A job GitHub may not run (a deploy behind a secret or a variable)
 		// is not run here either.
-		return "if: " + cond + " cannot be decided before the job runs (" + err.Error() + ")"
+		return "if: " + cond + " cannot be decided before the job runs (" + err.Error() + ")", true
 	case !run:
-		return "if: " + cond + " is false"
+		return "if: " + cond + " is false", false
 	}
-	return ""
+	return "", false
 }
 
 func planStep(c *Check, n *yaml.Node, sc *scope, shell, dir string, bad *[]string) {
@@ -345,7 +362,7 @@ func planStep(c *Check, n *yaml.Node, sc *scope, shell, dir string, bad *[]strin
 			st.WorkingDirectory = sub(v)
 		}
 	}
-	st.Env = nonEmpty(resolveEnv(s["env"], sc, bad))
+	st.Env = nonEmpty(resolveEnv(s["env"], sc, bad, nil))
 	c.Steps = append(c.Steps, st)
 }
 

@@ -107,6 +107,11 @@ type Skip struct {
 	// Job is empty when the whole workflow is skipped.
 	Job    string `json:"job,omitempty"`
 	Reason string `json:"reason"`
+	// Undecided is set when the job was left out because nobody could say
+	// whether it runs (its if: depends on something known only at run time, or
+	// it needs such a job), not because a decision was made. A summary that
+	// counts only what ran must still say so. Not part of the plan's JSON.
+	Undecided bool `json:"-"`
 }
 
 // Result is the full outcome of planning: what runs and what does not.

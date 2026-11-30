@@ -159,7 +159,8 @@ var errSuperseded = errors.New("superseded")
 
 // Submit plans the checks of the tree in req and starts them in the
 // background; it returns once they are queued. For a pull request it also posts
-// `localci/checks`: pending when checks start, success when none applies. A pull
+// `localci/checks`: pending when checks start, success when none applies, an
+// error when nothing ran because jobs could not be decided. A pull
 // request that does not merge into its base has no merge result to test: that is
 // a *exec.MergeConflictError and nothing starts.
 func (r *Runner) Submit(ctx context.Context, req Request) (Submission, error) {
@@ -221,12 +222,18 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Submission, error) {
 			selected = append(selected, c)
 		}
 	}
+	undecided := 0
+	for _, s := range sub.Skipped {
+		if s.Undecided {
+			undecided++
+		}
+	}
 	var summary *headSummary
 	if req.PR > 0 && r.Forge != nil {
 		summary = r.headSummary(req.Repo, req.Head)
 		summary.mu.Lock()
 		defer summary.mu.Unlock()
-		summary.planned = planned
+		summary.planned, summary.undecided = planned, undecided
 		// Set before a check of this head supersedes one of an older head: from
 		// here on that one gets no summary.
 		r.newest.Store(pullKey(req), req.Head)
@@ -234,7 +241,7 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Submission, error) {
 		// With nothing planned this is the only one, and it must be posted: a
 		// required status that never arrives blocks the pull request for ever.
 		if len(starting) > 0 || len(planned) == 0 {
-			r.postSummary(req, planned, starting)
+			r.postSummary(req, planned, starting, undecided)
 		}
 	}
 	batch := newID()
@@ -244,7 +251,7 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Submission, error) {
 		if err := j.create(ctx); err != nil {
 			if summary != nil {
 				// The rest will not start: the pending one above must not wait for them.
-				r.postSummary(req, planned, nil)
+				r.postSummary(req, planned, nil, undecided)
 			}
 			return sub, err
 		}

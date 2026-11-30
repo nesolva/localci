@@ -294,3 +294,35 @@ func TestChecksSummaryNothingApplies(t *testing.T) {
 		wantPendingThen(t, summaries(fx), "success: 1 passed")
 	})
 }
+
+// A job whose if: cannot be decided is skipped, but a summary must not look
+// green because of it: nothing ran, or something was not looked at.
+func TestChecksSummaryCountsUndecidedJobs(t *testing.T) {
+	const undecided = "    if: vars.DEPLOY_ENABLED == 'true'\n"
+	const wf = "name: CI\non: [pull_request]\njobs:\n" +
+		"  deploy:\n" + undecided + "    runs-on: ubuntu-latest\n    steps:\n      - run: 'true'\n" +
+		"  notify:\n    needs: deploy\n    runs-on: ubuntu-latest\n    steps:\n      - run: 'true'\n"
+	t.Run("nothing else runs", func(t *testing.T) {
+		fx := newFixture(t, wf)
+		if sub := fx.submit(fx.request(1, fx.pull("1", map[string]string{"a": "1"}))); len(sub.Runs) != 0 {
+			t.Fatalf("runs = %+v, want none", sub.Runs)
+		}
+		if got := summaries(fx); len(got) != 1 || got[0] != "error: no check ran: 2 jobs could not be decided" {
+			t.Fatalf("localci/checks = %q", got)
+		}
+	})
+	t.Run("other jobs ran", func(t *testing.T) {
+		fx := newFixture(t, wf+jobs("ok", "true")[len("name: CI\non: [pull_request]\njobs:\n"):])
+		req := fx.request(1, fx.pull("1", map[string]string{"a": "1"}))
+		fx.submit(req)
+		fx.runner.Wait()
+		wantPendingThen(t, summaries(fx), "success: 1 passed, 2 jobs could not be decided")
+
+		// A retry of one check plans the same file again and keeps the count.
+		before := len(summaries(fx))
+		req.Only, req.Force = "localci/CI/ok", true
+		fx.submit(req)
+		fx.runner.Wait()
+		wantPendingThen(t, summaries(fx)[before:], "success: 1 passed, 2 jobs could not be decided")
+	})
+}

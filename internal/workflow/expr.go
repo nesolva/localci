@@ -24,6 +24,10 @@ type scope struct {
 	// false.
 	needs       map[string]string
 	needSkipped bool
+	// rawEnv names the env values (workflow or job level) written from a branch
+	// or ref name that is not safe in a command: they reach the job's
+	// environment as they are, but not the text of a step.
+	rawEnv map[string]bool
 }
 
 type valKind uint8
@@ -246,13 +250,27 @@ var exprRe = regexp.MustCompile(`\$\{\{(.*?)\}\}`)
 // subst replaces every ${{ expr }} in s. Expressions it cannot resolve are
 // left as they are and reported.
 func (sc *scope) subst(s string) (string, []string) {
+	out, bad, _ := sc.substAs(s, useText)
+	return out, bad
+}
+
+// substEnv is subst for the value of an env: entry, which the job gets as an
+// environment variable, where a branch name is just data. raw reports that
+// the value carries one that is not safe in a command.
+func (sc *scope) substEnv(s string) (out string, bad []string, raw bool) {
+	return sc.substAs(s, useEnv)
+}
+
+func (sc *scope) substAs(s string, use exprUse) (string, []string, bool) {
 	if !strings.Contains(s, "${{") {
-		return s, nil
+		return s, nil, false
 	}
 	var bad []string
+	raw := false
 	out := exprRe.ReplaceAllStringFunc(s, func(m string) string {
 		inner := strings.TrimSpace(m[3 : len(m)-2])
-		v, _, err := sc.evaluate(inner, false)
+		v, _, r, err := sc.evaluateAs(inner, false, use)
+		raw = raw || r
 		if err == nil && v.why != "" {
 			err = unsupported("%s", v.why)
 		}
@@ -262,7 +280,7 @@ func (sc *scope) subst(s string) (string, []string) {
 		}
 		return v.String()
 	})
-	return out, bad
+	return out, bad, raw
 }
 
 // trimExpr removes the ${{ }} around a whole if: expression.
@@ -305,16 +323,34 @@ func (sc *scope) condition(expr string) (run, always bool, err error) {
 // as for a job that is still passing: success() and always() are true,
 // failure() and cancelled() are false.
 func (sc *scope) evaluate(expr string, status bool) (val, bool, error) {
-	p := &parser{src: expr, sc: sc, status: status}
-	v, err := p.parseOr()
+	v, always, _, err := sc.evaluateAs(expr, status, useCond)
+	return v, always, err
+}
+
+// exprUse is where an expression's value goes. A condition sees the real branch
+// and ref names. Text that ends up in a command line (step text, act and
+// container arguments) only gets one that is safe there, and otherwise the
+// expression stays unresolved as an unknown value does. An environment variable
+// takes it as it is.
+type exprUse uint8
+
+const (
+	useCond exprUse = iota
+	useText
+	useEnv
+)
+
+func (sc *scope) evaluateAs(expr string, status bool, use exprUse) (v val, always, raw bool, err error) {
+	p := &parser{src: expr, sc: sc, status: status, use: use}
+	v, err = p.parseOr()
 	if err != nil {
-		return val{}, false, err
+		return val{}, false, false, err
 	}
 	p.skipSpace()
 	if p.pos != len(p.src) {
-		return val{}, false, unsupported("unexpected %q", p.src[p.pos:])
+		return val{}, false, false, unsupported("unexpected %q", p.src[p.pos:])
 	}
-	return v, p.sawAlways, nil
+	return v, p.sawAlways, p.sawRaw, nil
 }
 
 type parser struct {
@@ -324,6 +360,27 @@ type parser struct {
 	status    bool
 	sawAlways bool
 	sawStatus bool
+	use       exprUse
+	// sawRaw is set when a value that is not safe in a command was read in an
+	// environment value.
+	sawRaw bool
+}
+
+// safeRefText is what a branch or ref name may be to appear in text that reaches
+// a command line: no shell syntax, and not an option.
+var safeRefText = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+
+// guard returns v, the value of word, unless it would put unsafe text in a
+// command line. The value is not quoted: that would change what the author wrote.
+func (p *parser) guard(word string, v val) val {
+	if p.use == useCond || v.s == "" || (safeRefText.MatchString(v.s) && v.s[0] != '-') {
+		return v
+	}
+	if p.use == useEnv {
+		p.sawRaw = true
+		return v
+	}
+	return unknownVal(word + " has characters that are not safe in a command")
 }
 
 func (p *parser) skipSpace() {
@@ -604,7 +661,7 @@ func (p *parser) ident(word string) val {
 		if p.sc.event.Branch == "" {
 			return unknownVal("github.base_ref")
 		}
-		return strVal(p.sc.event.Branch)
+		return p.guard(word, strVal(p.sc.event.Branch))
 	case "github.head_ref":
 		if p.sc.event.Name != "pull_request" {
 			return strVal("")
@@ -612,9 +669,9 @@ func (p *parser) ident(word string) val {
 		if p.sc.event.HeadBranch == "" {
 			return unknownVal("github.head_ref")
 		}
-		return strVal(p.sc.event.HeadBranch)
+		return p.guard(word, strVal(p.sc.event.HeadBranch))
 	case "github.ref", "github.ref_name":
-		return p.ref(word)
+		return p.guard(word, p.ref(word))
 	case "github.ref_type":
 		return strVal("branch") // a pull request or a branch push; tags are not planned
 	case "github.repository", "github.repository_owner":
@@ -656,6 +713,9 @@ func (p *parser) ident(word string) val {
 	}
 	if k, ok := strings.CutPrefix(word, "env."); ok {
 		if v, ok := p.sc.env[k]; ok {
+			if p.sc.rawEnv[k] {
+				return p.guard(word, strVal(v))
+			}
 			return strVal(v)
 		}
 		return unknownVal("env." + k + " is not set in the workflow or job")

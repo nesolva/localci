@@ -60,9 +60,18 @@ The dashboard uses 7357 and the worker listener 7358. Change `server.port` or `s
 variable or another job's outputs. localci does not have those when it plans, so it skips the job rather than guess.
 To run it locally, gate it on what is known when the pull request is planned: the event, the branch, the ref or the
 repository.
+
+A step that writes the pull request's branch name into its command (`run: echo ${{ github.head_ref }}`) is reported
+unsupported when the name holds anything but letters, digits, `.`, `_`, `/` and `-`, or starts with `-`: the name is
+never put into a command as it is. Read it from an environment variable instead (`env: BRANCH: ${{ github.head_ref }}`
+and `"$BRANCH"` in the command).
+
+When no check runs only because jobs could not be decided, `localci/checks` shows an error ("no check ran: 2 jobs could
+not be decided"), not a pass. When other checks pass, its description also says how many jobs were left out.
+
 ## Which status to require in branch protection
 
-Require `localci/checks`: it is green only when every check of the pull request's head has passed, or none applies. If it
+Require `localci/checks`: it is green only when every check of the pull request's head has passed, or none applies at all. If it
 stays pending after a server restart, push again, or retry the checks that show an error: a restart does not repost it.
 
 ## Where the files are
