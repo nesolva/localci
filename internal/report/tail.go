@@ -106,17 +106,3 @@ func (t *Tailer) line(b []byte) {
 		t.OnEvent(ev)
 	}
 }
-
-// ReadFile parses a whole report file. Lines that are not events are skipped.
-func ReadFile(path string) ([]Event, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var out []Event
-	t := Tailer{OnEvent: func(e Event) { out = append(out, e) }}
-	for _, l := range bytes.Split(b, []byte("\n")) {
-		t.line(l)
-	}
-	return out, nil
-}

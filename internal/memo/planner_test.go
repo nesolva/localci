@@ -124,8 +124,8 @@ func TestEveryTestIsHandedOutOnceAndNeverUnderAnUnbuiltNode(t *testing.T) {
 				t.Fatalf("seed %d: %s handed out %d times", seed, id, handed[id])
 			}
 		}
-		if left := p.Left(); len(left) != 0 {
-			t.Fatalf("seed %d: %v left", seed, left)
+		if len(p.pending) != 0 {
+			t.Fatalf("seed %d: %v left", seed, p.pending)
 		}
 	}
 }

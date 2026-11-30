@@ -72,8 +72,6 @@ type Verdict struct {
 	Note string
 	// Fix is set for a test bug whose broken locator has one obvious replacement.
 	Fix *Fix
-	// Locator is the failing locator as the test wrote it, when the failure named one.
-	Locator string
 }
 
 // Classify judges a test with at least one failed attempt. ok is false for a test that never failed.
@@ -117,16 +115,12 @@ func Classify(in Input) (v Verdict, ok bool) {
 	}
 	loc, near := locate(f)
 	if near != nil && near.found {
-		v := Verdict{Class: TestBug, Lines: near.lines, Locator: loc.Text}
-		if near.fix != nil {
-			v.Fix = near.fix
-		}
-		return v, true
+		return Verdict{Class: TestBug, Lines: near.lines, Fix: near.fix}, true
 	}
 	if loc != nil && near != nil && !near.found {
 		// The target is gone and nothing on the page looks like it: the product may have dropped it.
 		if page := touchedPage(in.Changed, f); page != "" {
-			return Verdict{Class: ProductBug, Locator: loc.Text, Lines: []string{
+			return Verdict{Class: ProductBug, Lines: []string{
 				"target " + clip(loc.Text, 100) + " is gone from the page",
 				"the change touches that page: " + page,
 			}}, true
@@ -172,16 +166,8 @@ func usable(f *report.Failure) report.Failure {
 // cutText reports whether s ends with the mark Sanitize leaves where it cut a text.
 func cutText(s string) bool { return strings.HasSuffix(s, "…") }
 
-func clip(s string, n int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && s[n]&0xC0 == 0x80 {
-		n--
-	}
-	return s[:n] + "…"
-}
+// clip is report.Clip of s on one line.
+func clip(s string, n int) string { return report.Clip(strings.Join(strings.Fields(s), " "), n) }
 
 func firstLine(s string) string {
 	for _, l := range strings.Split(s, "\n") {

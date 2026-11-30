@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"sync"
 
 	"github.com/nesolva/localci/internal/shard"
@@ -66,29 +67,24 @@ func (s *Service) Hook(w http.ResponseWriter, req *http.Request, hr suite.HookRu
 	req.Body = http.MaxBytesReader(w, req.Body, maxBody)
 	switch action {
 	case "lookup":
-		var in lookupReq
-		if !decode(w, req, &in) {
-			return
-		}
-		out, err := s.lookup(req.Context(), hr, in)
-		reply(w, out, err)
+		handle(w, req, hr, s.lookup)
 	case "save":
-		var in saveReq
-		if !decode(w, req, &in) {
-			return
-		}
-		out, err := s.save(req.Context(), hr, in)
-		reply(w, out, err)
+		handle(w, req, hr, s.save)
 	case "restore":
-		var in restoreReq
-		if !decode(w, req, &in) {
-			return
-		}
-		out, err := s.restore(req.Context(), hr, in)
-		reply(w, out, err)
+		handle(w, req, hr, s.restore)
 	default:
 		fail(w, http.StatusNotFound, "no such flow hook %q (lookup, save, restore)", action)
 	}
+}
+
+// handle decodes a hook's body, runs f on it and replies with what f returns.
+func handle[In, Out any](w http.ResponseWriter, req *http.Request, hr suite.HookRun, f func(context.Context, suite.HookRun, In) (Out, error)) {
+	var in In
+	if !decode(w, req, &in) {
+		return
+	}
+	out, err := f(req.Context(), hr, in)
+	reply(w, out, err)
 }
 
 type lookupReq struct {
@@ -200,7 +196,7 @@ func (s *Service) forget(ctx context.Context, hr suite.HookRun, c store.Checkpoi
 		_ = hr.DB.Drop(context.WithoutCancel(ctx), c.Database)
 	}
 	if path, err := s.file(hr.Suite, c.Key); err == nil {
-		removeFile(path)
+		_ = os.Remove(path)
 	}
 	_ = s.Store.DeleteCheckpoint(context.WithoutCancel(ctx), hr.Suite, c.Key)
 }
@@ -258,7 +254,7 @@ func (s *Service) save(ctx context.Context, hr suite.HookRun, in saveReq) (saveR
 	}
 	c := store.Checkpoint{Suite: hr.Suite, Key: in.Key, Flow: in.Flow}
 	undo := func() {
-		removeFile(path)
+		_ = os.Remove(path)
 		if c.Database != "" {
 			_ = hr.DB.Drop(context.WithoutCancel(ctx), c.Database)
 		}
@@ -279,7 +275,7 @@ func (s *Service) save(ctx context.Context, hr suite.HookRun, in saveReq) (saveR
 		}
 		c.Bytes += shard.SizeOf(ctx, hr.DB, c.Database)
 	}
-	limit := s.maxSize(hr)
+	limit := maxSizeOf(hr.Config)
 	if c.Bytes > limit {
 		undo()
 		return saveResp{Reason: fmt.Sprintf("the checkpoint (%s) is larger than checkpoints.max_size (%s)", size(c.Bytes), size(limit))}, nil
@@ -385,8 +381,10 @@ func (s *Service) start(ctx context.Context, hr suite.HookRun, parent string) (b
 		from = ""
 		if ValidKey(parent) {
 			defer s.lock(hr.Suite, parent)() // the parent's snapshot is cloned below: no eviction meanwhile
-			if c, err := s.Store.Checkpoint(ctx, hr.Suite, parent); err == nil && c.Database != "" && usable(s.unusable(ctx, hr, c)) {
-				from = c.Database
+			if c, err := s.Store.Checkpoint(ctx, hr.Suite, parent); err == nil && c.Database != "" {
+				if why, _ := s.unusable(ctx, hr, c); why == "" {
+					from = c.Database
+				}
 			}
 		}
 	}
@@ -395,8 +393,3 @@ func (s *Service) start(ctx context.Context, hr suite.HookRun, parent string) (b
 	}
 	return true, s.recreate(ctx, hr, from)
 }
-
-// maxSize is the suite's suites.<name>.checkpoints.max_size.
-func (s *Service) maxSize(hr suite.HookRun) int64 { return maxSizeOf(hr.Config) }
-
-func usable(why string, _ bool) bool { return why == "" }

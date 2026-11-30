@@ -2,7 +2,6 @@ package flow
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,10 +75,4 @@ func readFile(path string) (payload, error) {
 		return p, fmt.Errorf("checkpoint file %s: %w", filepath.Base(path), err)
 	}
 	return p, nil
-}
-
-func removeFile(path string) {
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return
-	}
 }
