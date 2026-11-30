@@ -275,7 +275,7 @@ func (s *Service) save(ctx context.Context, hr suite.HookRun, in saveReq) (saveR
 		}
 		c.Bytes += shard.SizeOf(ctx, hr.DB, c.Database)
 	}
-	limit := s.maxSize(hr)
+	limit := maxSizeOf(hr.Config)
 	if c.Bytes > limit {
 		undo()
 		return saveResp{Reason: fmt.Sprintf("the checkpoint (%s) is larger than checkpoints.max_size (%s)", size(c.Bytes), size(limit))}, nil
@@ -381,8 +381,10 @@ func (s *Service) start(ctx context.Context, hr suite.HookRun, parent string) (b
 		from = ""
 		if ValidKey(parent) {
 			defer s.lock(hr.Suite, parent)() // the parent's snapshot is cloned below: no eviction meanwhile
-			if c, err := s.Store.Checkpoint(ctx, hr.Suite, parent); err == nil && c.Database != "" && usable(s.unusable(ctx, hr, c)) {
-				from = c.Database
+			if c, err := s.Store.Checkpoint(ctx, hr.Suite, parent); err == nil && c.Database != "" {
+				if why, _ := s.unusable(ctx, hr, c); why == "" {
+					from = c.Database
+				}
 			}
 		}
 	}
@@ -391,8 +393,3 @@ func (s *Service) start(ctx context.Context, hr suite.HookRun, parent string) (b
 	}
 	return true, s.recreate(ctx, hr, from)
 }
-
-// maxSize is the suite's suites.<name>.checkpoints.max_size.
-func (s *Service) maxSize(hr suite.HookRun) int64 { return maxSizeOf(hr.Config) }
-
-func usable(why string, _ bool) bool { return why == "" }
