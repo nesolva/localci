@@ -158,15 +158,20 @@ func (l *loader) set(f *Field, src Source, auto bool) {
 	}
 }
 
-// resolveAuto fills "auto" values from the machine. Slots follow the effective
-// CPU and memory budgets, including ones the user set by hand.
+// resolveAuto fills "auto" values from the machine. Memory is the total minus
+// the reserve, not what was free at startup. Slots follow the effective CPU and
+// memory budgets, including ones the user set by hand.
 func (l *loader) resolveAuto() {
 	m, c := l.o.Machine, &l.cfg
 	if l.auto["capacity.cpus"] {
 		c.Capacity.CPUs = m.CPUs
 	}
+	if l.auto["capacity.reserve"] {
+		c.Capacity.Reserve = capacity.Reserve(m.TotalMemory)
+	}
 	if l.auto["capacity.memory"] {
-		c.Capacity.Memory = m.FreeMemory
+		// Unknown stays 0, and 0 is not "unlimited": see capacity.Slots.
+		c.Capacity.Memory = capacity.UsableMemory(m.TotalMemory, c.Capacity.Reserve)
 	}
 	if l.auto["capacity.docker_memory"] {
 		c.Capacity.DockerMemory = m.DockerMemory

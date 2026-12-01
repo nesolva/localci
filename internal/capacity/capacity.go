@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nesolva/localci/internal/machine"
 )
 
 const (
@@ -19,12 +21,18 @@ const (
 	memPerCheck       = gib * 3 / 2
 	dockerMemPerCheck = 2 * gib
 	maxSlots          = 32
+
+	// The memory kept for the rest of the machine is a sixth of its RAM, never
+	// under minReserve or over maxReserve.
+	minReserve = gib
+	maxReserve = 4 * gib
 )
 
 // Machine is a snapshot of what the host offers.
 type Machine struct {
 	CPUs         int    // logical CPUs
-	FreeMemory   uint64 // bytes available without swapping
+	TotalMemory  uint64 // bytes of RAM the machine has (0 when it cannot be read)
+	FreeMemory   uint64 // bytes available without swapping, measured once at detection
 	Docker       bool   // the Docker daemon answers
 	DockerMemory uint64 // bytes the Docker daemon can use (0 when Docker is not running)
 	Mise         bool   // mise is on PATH
@@ -34,6 +42,9 @@ type Machine struct {
 // rather than failing: a machine we cannot measure still gets a safe minimum.
 func Detect(ctx context.Context) Machine {
 	m := Machine{CPUs: runtime.NumCPU()}
+	// The probe reads the kernel's own counters: no child process.
+	s, _ := machine.New(machine.SystemClock).Read(ctx) // a partial sample is fine: a missing figure stays 0
+	m.TotalMemory, _ = s.MemTotal.Get()
 	m.FreeMemory, _ = freeMemory(ctx)
 	m.DockerMemory, m.Docker = dockerMemory(ctx)
 	_, err := exec.LookPath("mise")
@@ -41,16 +52,37 @@ func Detect(ctx context.Context) Machine {
 	return m
 }
 
-// Slots returns how many checks and jobs may run at once. A budget of zero
-// means "unknown" and does not limit; the result is always at least one.
+// Reserve is the memory `capacity.reserve: auto` keeps for the rest of the
+// machine: a sixth of total, between 1 and 4 GiB. Zero when total is unknown.
+func Reserve(total uint64) uint64 {
+	if total == 0 {
+		return 0
+	}
+	return min(max(total/6, minReserve), maxReserve)
+}
+
+// UsableMemory is the memory `capacity.memory: auto` offers: the machine's RAM
+// minus the reserve. Zero means unknown, which is not "unlimited": it is also
+// what a reserve as large as the whole machine leaves.
+func UsableMemory(total, reserve uint64) uint64 {
+	if total <= reserve {
+		return 0
+	}
+	return total - reserve
+}
+
+// Slots returns how many checks and jobs may run at once. Unknown memory (zero)
+// is not "unlimited": it gives one slot of each. An unknown CPU count or Docker
+// budget does not limit. The result is always at least one.
 func Slots(cpus int, memory, dockerMemory uint64) (check, job int) {
+	if memory == 0 {
+		return 1, 1
+	}
 	check = maxSlots
 	if cpus > 0 {
 		check = min(check, cpus)
 	}
-	if memory > 0 {
-		check = min(check, int(memory/memPerCheck))
-	}
+	check = min(check, int(memory/memPerCheck))
 	if dockerMemory > 0 {
 		check = min(check, int(dockerMemory/dockerMemPerCheck))
 	}

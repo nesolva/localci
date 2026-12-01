@@ -20,7 +20,11 @@ func (e *Effective) Lines() []Line {
 	lines := make([]Line, 0, len(Fields))
 	for i := range Fields {
 		f := &Fields[i]
-		lines = append(lines, Line{Key: f.Key, Value: display(f.ref(&c)), Source: e.Sources[f.Key]})
+		v := display(f.ref(&c))
+		if f.Key == "capacity.memory" && c.Capacity.Memory == 0 {
+			v = "unknown" // not "none": nothing is unlimited
+		}
+		lines = append(lines, Line{Key: f.Key, Value: v, Source: e.Sources[f.Key]})
 	}
 	return lines
 }
@@ -59,6 +63,8 @@ func display(v any) string {
 		return string(b)
 	case *int:
 		return fmt.Sprint(*p)
+	case *float64:
+		return formatFloat(*p)
 	case *bool:
 		return fmt.Sprint(*p)
 	case *string:
@@ -86,6 +92,8 @@ func jsonValue(v any) any {
 	case *map[string]any:
 		return *p
 	case *int:
+		return *p
+	case *float64:
 		return *p
 	case *bool:
 		return *p
