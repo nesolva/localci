@@ -18,5 +18,5 @@ require (
 
 require (
 	github.com/bmatcuk/doublestar/v4 v4.10.4
-	modernc.org/sqlite v1.62.0
+	modernc.org/sqlite v1.63.0
 )
