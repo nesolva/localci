@@ -2,17 +2,43 @@
 // (CPUs and memory) and wait in one first-in-first-out line, so total admitted work never exceeds capacity and a
 // large request is never starved by a stream of small ones. An exclusive request waits for everything running to
 // finish and holds back all later work while it runs.
+//
+// A scheduler given a machine (WithMachine) also asks the machine before it admits: a request starts only when it
+// fits the memory that is free now, and not while the machine is overloaded or swapping. Without one it works from
+// the capacity it was given and reads nothing.
 package sched
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync"
 )
 
 // Cost is what a piece of work needs while it runs.
 type Cost struct {
-	CPUs   int
-	Memory uint64 // bytes
+	CPUs      int    // whole CPUs
+	MilliCPUs int    // thousandths of a CPU; used instead of CPUs when above 0
+	Memory    uint64 // bytes
+	Docker    uint64 // bytes of the Docker VM's memory; checked against the machine only, when it is read
+}
+
+// milli is the CPU cost in thousandths of a CPU.
+func (c Cost) milli() int {
+	if c.MilliCPUs > 0 {
+		return c.MilliCPUs
+	}
+	return max(c.CPUs, 0) * 1000
+}
+
+// Request is a piece of work that asks to run.
+type Request struct {
+	Cost
+	// Label says what the work is, for the queue view.
+	Label string
+	// Exclusive waits for everything running to finish and holds back all later work: it takes the whole machine.
+	// Cost is ignored.
+	Exclusive bool
 }
 
 // Admitter is what runners code against; *Scheduler implements it.
@@ -28,19 +54,37 @@ type Scheduler struct {
 	memory uint64 // capacity in bytes; 0 = not limited
 	docker uint64 // memory of the Docker VM in bytes; 0 = unknown or no Docker. Not admitted against: it only informs shard counts
 
-	usedCPUs   int
+	usedMilli  int // thousandths of a CPU
 	usedMemory uint64
-	running    int
-	exclusive  bool
+	usedDocker uint64
+	grants     []*waiter // what runs
+	alone      bool      // what runs holds the whole machine
 	queue      []*waiter
-	peakCPUs   int
+	peakMilli  int
+
+	live *live // nil without a machine
 }
 
 type waiter struct {
-	cost      Cost
-	exclusive bool
-	granted   bool
-	ready     chan struct{}
+	req     Request
+	milli   int    // what it holds while it runs, in thousandths of a CPU
+	memory  uint64 // bytes
+	docker  uint64 // bytes
+	granted bool
+	alone   bool // it was granted the whole machine
+	ready   chan struct{}
+
+	why    Why // while it waits
+	detail string
+
+	note    string // what the grant says about itself
+	warning string // in ModeWarn, what the machine would have said
+
+	// What the grant has been seen to use, against what it reserved: memory it has reserved and not used yet is
+	// memory that others cannot count on.
+	observed uint64
+	pending  uint64 // observed when the reading in progress began
+	counted  uint64 // what the last reading includes
 }
 
 // New returns a scheduler for a machine with cpus logical CPUs and memory bytes available (0 = unknown, not
@@ -59,87 +103,175 @@ func (s *Scheduler) WithDockerMemory(bytes uint64) *Scheduler {
 // DockerMemory is the Docker VM's memory in bytes, 0 when unknown.
 func (s *Scheduler) DockerMemory() uint64 { return s.docker }
 
-// Capacity is the total the scheduler hands out.
-func (s *Scheduler) Capacity() Cost { return Cost{CPUs: s.cpus, Memory: s.memory} }
+// Capacity is the total the scheduler hands out, in whole CPUs. With a machine the memory is what the machine had
+// when it was last read, less the reserve; until it is read, and without one, what New was given.
+func (s *Scheduler) Capacity() Cost {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.capacity()
+}
+
+func (s *Scheduler) capacity() Cost {
+	c := Cost{CPUs: s.cpus, Memory: s.memory}
+	if s.gating() {
+		if l := s.limits(); l.memCeilKnown {
+			c.Memory = l.memCeil
+		}
+	}
+	return c
+}
+
+// Waiter is a request in the line, with why it is not running.
+type Waiter struct {
+	Label  string
+	Why    Why
+	Detail string // the figures behind Why
+}
 
 // Stats is a snapshot for the queue view and for tests.
 type Stats struct {
 	Capacity   Cost
-	UsedCPUs   int
+	UsedCPUs   int // whole CPUs, rounded up
 	UsedMemory uint64
 	Running    int
 	Waiting    int
 	PeakCPUs   int // highest UsedCPUs seen
+	Gate       Gate
+	Queue      []Waiter // oldest first
 }
 
 // Stats returns the current usage.
 func (s *Scheduler) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Stats{Capacity: s.Capacity(), UsedCPUs: s.usedCPUs, UsedMemory: s.usedMemory, Running: s.running,
-		Waiting: len(s.queue), PeakCPUs: s.peakCPUs}
+	st := Stats{Capacity: s.capacity(), UsedCPUs: wholeCPUs(s.usedMilli), UsedMemory: s.usedMemory, Running: len(s.grants),
+		Waiting: len(s.queue), PeakCPUs: wholeCPUs(s.peakMilli), Gate: Gate{State: GateOff}}
+	if m := s.live; m != nil {
+		st.Gate = Gate{State: GateOpen, Since: m.gate.since}
+		if m.gate.closed {
+			st.Gate.State, st.Gate.Reason = GateClosed, m.gate.detail
+		}
+	}
+	for _, w := range s.queue {
+		st.Queue = append(st.Queue, Waiter{Label: w.req.Label, Why: w.why, Detail: w.detail})
+	}
+	return st
 }
 
-// Admit waits in line until c fits. A cost larger than the machine is cut to the machine, so it runs alone
-// instead of waiting for ever. Cancelling ctx leaves the line.
+func wholeCPUs(milli int) int { return (milli + 999) / 1000 }
+
+// Grant is capacity that was admitted. Give it back with Release.
+type Grant struct {
+	s    *Scheduler
+	w    *waiter
+	once sync.Once
+}
+
+// Observe tells the scheduler how much memory the work holds now. What a grant has reserved and not used yet is held
+// back from others; what it has used is already in what the machine reports. A grant that never observes stays
+// reserved in full.
+func (g *Grant) Observe(rss uint64) {
+	g.s.mu.Lock()
+	defer g.s.mu.Unlock()
+	w := g.w
+	// An observation counts from the next reading on, for the readings made so far did not see this memory yet. A
+	// smaller one counts at once: that memory is free.
+	w.observed, w.pending, w.counted = rss, min(w.pending, rss), min(w.counted, rss)
+}
+
+// Note is what the scheduler has to say about this grant: "runs alone: ..." when it took the whole machine because it
+// is exclusive or larger than the machine. Empty otherwise.
+func (g *Grant) Note() string { return g.w.note }
+
+// Warning is, in ModeWarn, what the machine would have made the request wait for. Empty when it would not have.
+func (g *Grant) Warning() string { return g.w.warning }
+
+// Release gives the capacity back. Only the first call does anything.
+func (g *Grant) Release() {
+	g.once.Do(func() { g.s.release(g.w) })
+}
+
+// Admit waits in line until c fits. Without a machine a cost larger than the machine is cut to the machine, so it
+// runs alone instead of waiting for ever; with one it runs alone too, but only when the machine is calm. Cancelling
+// ctx leaves the line.
 func (s *Scheduler) Admit(ctx context.Context, c Cost) (func(), error) {
-	return s.admit(ctx, &waiter{cost: c})
+	g, err := s.AdmitGrant(ctx, Request{Cost: c})
+	if err != nil {
+		return nil, err
+	}
+	return g.Release, nil
 }
 
 // AdmitExclusive waits until nothing else is running, then holds the whole machine: later requests wait until
 // the returned release is called.
 func (s *Scheduler) AdmitExclusive(ctx context.Context) (func(), error) {
-	return s.admit(ctx, &waiter{cost: s.Capacity(), exclusive: true})
+	g, err := s.AdmitGrant(ctx, Request{Exclusive: true})
+	if err != nil {
+		return nil, err
+	}
+	return g.Release, nil
 }
 
-func (s *Scheduler) admit(ctx context.Context, w *waiter) (func(), error) {
+// AdmitGrant is Admit with a label for the queue view, and a grant that can be told what the work uses.
+func (s *Scheduler) AdmitGrant(ctx context.Context, r Request) (*Grant, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	w.cost.CPUs = min(max(w.cost.CPUs, 0), s.cpus)
-	if s.memory > 0 {
-		w.cost.Memory = min(w.cost.Memory, s.memory)
+	w := &waiter{req: r, milli: r.milli(), memory: r.Memory, docker: r.Docker, ready: make(chan struct{}), why: WhyQueued}
+	if !s.gating() {
+		// A request larger than the machine is cut to it. With a machine this is decided when it runs, against the
+		// machine as it is then.
+		if r.Exclusive {
+			w.milli, w.memory = s.cpus*1000, s.memory
+		} else {
+			w.milli = min(w.milli, s.cpus*1000)
+			if s.memory > 0 {
+				w.memory = min(w.memory, s.memory)
+			}
+		}
 	}
-	w.ready = make(chan struct{})
 
 	s.mu.Lock()
 	s.queue = append(s.queue, w)
-	s.dispatch()
 	s.mu.Unlock()
+	s.pump(false)
 
+	g := &Grant{s: s, w: w}
 	select {
 	case <-w.ready:
-		return s.releaser(w), nil
+		return g, nil
 	case <-ctx.Done():
 		s.mu.Lock()
 		granted := w.granted
 		if !granted {
 			s.remove(w)
-			s.dispatch() // the line may have been blocked behind this one
 		}
 		s.mu.Unlock()
 		if granted {
-			s.releaser(w)()
+			g.Release()
+		} else {
+			s.pump(false) // the line may have been blocked behind this one
 		}
 		return nil, ctx.Err()
 	}
 }
 
-func (s *Scheduler) releaser(w *waiter) func() {
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			s.usedCPUs -= w.cost.CPUs
-			s.usedMemory -= w.cost.Memory
-			s.running--
-			if w.exclusive {
-				s.exclusive = false
-			}
-			s.dispatch()
-		})
+func (s *Scheduler) release(w *waiter) {
+	s.mu.Lock()
+	s.usedMilli -= w.milli
+	s.usedMemory -= w.memory
+	s.usedDocker -= w.docker
+	for i, g := range s.grants {
+		if g == w {
+			s.grants = append(s.grants[:i], s.grants[i+1:]...)
+			break
+		}
 	}
+	if w.alone {
+		s.alone = false
+	}
+	s.mu.Unlock()
+	s.pump(false)
 }
 
 func (s *Scheduler) remove(w *waiter) {
@@ -151,25 +283,225 @@ func (s *Scheduler) remove(w *waiter) {
 	}
 }
 
+// pump brings the line up to date: reads the machine if the decision needs a newer reading, grants what fits and
+// keeps the loop alive exactly while there is something to watch. An admission, a cancel and a release only read
+// when someone waits; the loop (tick) also reads while work runs, so that a reading is never old when the next
+// request arrives.
+func (s *Scheduler) pump(tick bool) {
+	if s.live != nil {
+		s.mu.Lock()
+		read := len(s.queue) > 0 || (tick && len(s.grants) > 0)
+		s.mu.Unlock()
+		if read {
+			s.refresh()
+		}
+	}
+	s.mu.Lock()
+	s.dispatch()
+	s.watch()
+	s.mu.Unlock()
+}
+
+// hold is what keeps a request from starting; the zero hold lets it start.
+type hold struct {
+	why    Why
+	detail string
+}
+
+func (h hold) ok() bool { return h.why == "" }
+
 // dispatch grants the head of the line while it fits. Strict order is what keeps a large request from starving.
 // The caller holds mu.
 func (s *Scheduler) dispatch() {
-	for len(s.queue) > 0 && !s.exclusive {
+	m := s.live
+	var head hold
+	for len(s.queue) > 0 {
+		if s.alone {
+			head = hold{WhyQueued, "waiting for work that runs alone"}
+			break
+		}
+		if m != nil && !m.fresh(s.wantsDocker()) {
+			return // the reading is old: whoever reads next dispatches again, and the loop does within a second
+		}
 		w := s.queue[0]
-		if w.exclusive {
-			if s.running > 0 {
-				return
+		var (
+			held  hold
+			alone = w.req.Exclusive
+			note  string
+		)
+		switch {
+		case s.gating():
+			v := s.decide(w)
+			held, alone, note = v.hold, v.alone, v.note
+			if held.ok() && alone {
+				s.cut(w, v.lim)
 			}
-		} else if s.usedCPUs+w.cost.CPUs > s.cpus || (s.memory > 0 && s.usedMemory+w.cost.Memory > s.memory) {
-			return
+		default:
+			if m != nil {
+				// Said again at every look: what the machine would say now, not what it said while the line was long.
+				w.warning = ""
+				if would := s.decide(w); !would.ok() {
+					w.warning = fmt.Sprintf("the machine would have made this wait (%s): %s", would.why, would.detail)
+				}
+			}
+			held = s.staticHold(w)
+		}
+		if !held.ok() {
+			head = held
+			break
 		}
 		s.queue = s.queue[1:]
-		s.usedCPUs += w.cost.CPUs
-		s.usedMemory += w.cost.Memory
-		s.running++
-		s.exclusive = w.exclusive
-		s.peakCPUs = max(s.peakCPUs, s.usedCPUs)
-		w.granted = true
+		s.usedMilli += w.milli
+		s.usedMemory += w.memory
+		s.usedDocker += w.docker
+		s.grants = append(s.grants, w)
+		s.alone = s.alone || alone
+		s.peakMilli = max(s.peakMilli, s.usedMilli)
+		w.alone, w.note, w.granted = alone, note, true
 		close(w.ready)
 	}
+	for i, w := range s.queue {
+		if i == 0 && !head.ok() {
+			w.why, w.detail = head.why, head.detail
+		} else {
+			w.why, w.detail = WhyQueued, ""
+		}
+	}
+}
+
+// staticHold is the rule without a machine: what was given to New is the whole capacity.
+func (s *Scheduler) staticHold(w *waiter) hold {
+	if w.req.Exclusive {
+		if len(s.grants) > 0 {
+			return hold{WhyAlone, "runs alone: exclusive"}
+		}
+		return hold{}
+	}
+	if s.usedMilli+w.milli > s.cpus*1000 {
+		return hold{WhyQueued, "waiting for CPUs"}
+	}
+	if s.memory > 0 && s.usedMemory+w.memory > s.memory {
+		return hold{WhyMemory, "waiting for memory"}
+	}
+	return hold{}
+}
+
+type verdict struct {
+	hold
+	alone bool   // the request takes the whole machine
+	note  string // and says so
+	lim   limits
+}
+
+// decide says whether the request may start now, by the machine's last reading. It starts when all of these hold:
+// the CPUs fit; memory fits under the ceiling (the machine's RAM less the reserve); the memory that is free now,
+// less the reserve and less what running work has reserved and not yet used, covers it; the same for the Docker VM
+// when it asks for Docker; the gate is open; and, if the last reading failed, nothing is running. A request that
+// does not fit the machine at all, or is exclusive, skips the fit and the memory conditions but starts only alone,
+// on an open gate and with the reserve free. The caller holds mu.
+func (s *Scheduler) decide(w *waiter) verdict {
+	m := s.live
+	lim := s.limits()
+	v := verdict{lim: lim}
+	v.alone, v.note = s.runsAlone(w, lim)
+	switch {
+	case m.gate.closed:
+		v.hold = hold{m.gate.why, m.gate.detail}
+	case m.failed && len(s.grants) > 0:
+		first, _, _ := strings.Cut(m.err.Error(), "\n")
+		v.hold = hold{WhyProbe, "the machine could not be read, so work starts one at a time: " + first}
+	case v.alone:
+		switch {
+		case len(s.grants) > 0:
+			v.hold = hold{WhyAlone, v.note}
+		case lim.availKnown && lim.avail < lim.reserve:
+			v.hold = hold{WhyMemory, fmt.Sprintf("%s free, %s must stay free", gib(lim.avail), gib(lim.reserve))}
+		}
+	default:
+		v.hold = s.fit(w, lim)
+	}
+	return v
+}
+
+// runsAlone says whether w takes the whole machine, and why.
+func (s *Scheduler) runsAlone(w *waiter, lim limits) (bool, string) {
+	switch {
+	case w.req.Exclusive:
+		return true, "runs alone: exclusive"
+	case w.milli > s.cpus*1000:
+		return true, fmt.Sprintf("runs alone: needs %s, machine has %s", cpuText(w.milli), cpuText(s.cpus*1000))
+	case lim.memCeilKnown && w.memory > lim.memCeil:
+		return true, fmt.Sprintf("runs alone: needs %s of memory, machine has %s", gib(w.memory), gib(lim.memCeil))
+	case w.docker > 0 && lim.dockerOK && w.docker > lim.dockerCeil:
+		return true, fmt.Sprintf("runs alone: needs %s of Docker memory, Docker has %s", gib(w.docker), gib(lim.dockerCeil))
+	}
+	return false, ""
+}
+
+// fit is the CPU, memory and Docker conditions for a request that fits the machine.
+func (s *Scheduler) fit(w *waiter, lim limits) hold {
+	if s.usedMilli+w.milli > s.cpus*1000 {
+		return hold{WhyQueued, "waiting for CPUs"}
+	}
+	if lim.memCeilKnown && s.usedMemory+w.memory > lim.memCeil {
+		return hold{WhyMemory, fmt.Sprintf("needs %s, localci holds %s of the %s it may use", gib(w.memory), gib(s.usedMemory), gib(lim.memCeil))}
+	}
+	if lim.availKnown {
+		var unused uint64 // reserved by running work and not used yet
+		for _, g := range s.grants {
+			unused += satSub(g.memory, g.counted)
+		}
+		if w.memory+lim.reserve+unused > lim.avail {
+			return hold{WhyMemory, fmt.Sprintf("needs %s, %s is free less %s kept back and %s that running work has yet to use",
+				gib(w.memory), gib(lim.avail), gib(lim.reserve), gib(unused))}
+		}
+	}
+	if w.docker > 0 && lim.dockerOK {
+		if s.usedDocker+w.docker > lim.dockerCeil {
+			return hold{WhyMemory, fmt.Sprintf("needs %s of Docker memory, localci holds %s of the %s it may use", gib(w.docker), gib(s.usedDocker), gib(lim.dockerCeil))}
+		}
+		// What runs has no way to report its Docker memory, so all that it reserved counts as not yet used.
+		if w.docker+lim.dockerReserve+s.usedDocker > lim.dockerFree {
+			return hold{WhyMemory, fmt.Sprintf("needs %s of Docker memory, %s is free less %s kept back and %s that running work has yet to use",
+				gib(w.docker), gib(lim.dockerFree), gib(lim.dockerReserve), gib(s.usedDocker))}
+		}
+	}
+	return hold{}
+}
+
+// cut makes a request that runs alone hold what the machine has, no more. The caller holds mu.
+func (s *Scheduler) cut(w *waiter, lim limits) {
+	if w.req.Exclusive {
+		w.milli, w.memory, w.docker = s.cpus*1000, s.memory, 0
+		if lim.memCeilKnown {
+			w.memory = lim.memCeil
+		}
+		return
+	}
+	w.milli = min(w.milli, s.cpus*1000)
+	if lim.memCeilKnown {
+		w.memory = min(w.memory, lim.memCeil)
+	}
+	if lim.dockerOK {
+		w.docker = min(w.docker, lim.dockerCeil)
+	}
+}
+
+// wantsDocker reports whether anyone in the line needs the Docker figures.
+func (s *Scheduler) wantsDocker() bool {
+	for _, w := range s.queue {
+		if w.docker > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func gib(n uint64) string { return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30)) }
+
+func cpuText(milli int) string {
+	if milli%1000 == 0 {
+		return fmt.Sprintf("%d CPUs", milli/1000)
+	}
+	return fmt.Sprintf("%.1f CPUs", float64(milli)/1000)
 }
