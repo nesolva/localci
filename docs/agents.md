@@ -25,7 +25,7 @@ localci run --failed 42 --wait      # only the tests that failed in run 42
 ```
 
 Exit codes: 0 passed, 1 tests failed, 2 wrong usage or configuration, 3 infrastructure (the server is down, or the
-run broke before its tests did), 4 timeout. When `wait` follows several runs, it exits with the highest of their codes.
+run broke before or around its tests), 4 timeout. When `wait` follows several runs, it exits with the highest of their codes.
 
 A run that ran nothing you asked for never exits 0:
 
