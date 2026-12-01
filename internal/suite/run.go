@@ -78,7 +78,8 @@ type execution struct {
 	explainOnly bool
 	selected    *selection // the listed and the run tests, once the run got that far
 
-	badLines atomic.Int64 // report lines nobody could read
+	badLines atomic.Int64   // report lines nobody could read
+	badEnds  map[int]string // by shard: how its test command ended badly with no failed test to explain it (mu)
 
 	// The suite's timeout runs only while the run holds capacity: time queued behind other runs is not the
 	// suite's, or a busy machine would fail runs that never got to start a test.
@@ -209,13 +210,22 @@ func (ex *execution) outcome(err error) (string, string, string) {
 	ex.mu.Lock()
 	total := len(ex.tests)
 	ex.mu.Unlock()
+	badEnd := ex.badEndReason()
 	switch {
 	case len(failures) > 0:
 		reason := fmt.Sprintf("%d of %d tests failed", len(failures), total)
+		if badEnd != "" {
+			reason += "; " + badEnd
+		}
 		if note != "" {
 			reason += "; " + note
 		}
 		return store.StateFailed, reason, ""
+	case badEnd != "":
+		if note != "" {
+			badEnd += "; " + note
+		}
+		return store.StateFailed, trim(badEnd, 600), ""
 	case ex.explainOnly:
 		return store.StatePassed, "explain only: no test ran", ""
 	case total == 0 && ex.j.req.Affected != nil:

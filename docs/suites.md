@@ -49,6 +49,16 @@ never polled). `localci doctor` lists each `path` and whether it is a git checko
 | `timeout` | Longest a run may take, such as `10m`; 60 minutes when not set, `0` turns it off. Time spent queued behind other runs does not count. A run it stops ends failed with `timed out after <d>`, and `wait` exits 4. |
 | `exclusive` | `true` stops other work while the suite runs. |
 
+## How a run ends
+
+A run fails when a test fails, and also when a shard's test command ends badly with no failed test to explain it: it
+exits with a code that is not 0, or its report ends `failed`. A global teardown that throws and a coverage threshold
+that is not reached are the usual reasons. The run's reason names the shard: `shard 1: no test failed, but the test
+command exited with code 1`.
+
+A failed test explains a bad end by itself, so a test that fails in its shard and passes alone does not fail the run.
+Reruns of failed tests are not checked: a threshold meant for the whole suite does not fit a few tests alone.
+
 ## The environment of a run
 
 A run gets the server's environment: that of the `localci serve` process (the service's, when it was installed with

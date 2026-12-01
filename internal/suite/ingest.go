@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -53,6 +55,8 @@ type ingest struct {
 	cur      map[string]*begun
 	reported map[string]bool
 	ended    bool
+	end      string // the status of the report's end
+	failed   bool   // a test failed, or was not reported, in this invocation
 
 	badOnce sync.Once
 	// versionErr is set when the report says it speaks another protocol version; read after the tail is done.
@@ -201,7 +205,7 @@ func (i *ingest) handle(ev report.Event) {
 		test = b.Test
 		i.reportedWrites(b)
 	case *report.End:
-		i.ended = true
+		i.ended, i.end = true, b.Status
 	}
 	// The type is the report's own text and becomes an event kind: anything but a plain word, or a word that would
 	// pass for one of localci's own events, keeps its raw line as data under a fixed kind.
@@ -259,8 +263,10 @@ func (i *ingest) testEnd(ev report.Event, b *report.TestEnd) {
 	if c.ts == 0 {
 		start = tsOf(ev).Add(-time.Duration(b.MS) * time.Millisecond)
 	}
+	a := attempt{id: b.Test, lane: row.Shard, mode: i.mode, start: start, end: tsOf(ev), row: row}
+	i.failed = i.failed || a.failed()
 	ex.mu.Lock()
-	ex.results = append(ex.results, attempt{id: b.Test, lane: row.Shard, mode: i.mode, start: start, end: tsOf(ev), row: row})
+	ex.results = append(ex.results, a)
 	ex.mu.Unlock()
 }
 
@@ -284,6 +290,7 @@ func (i *ingest) finish(res exec.Result, ids []shard.TestID) (crashed bool) {
 		if i.reported[test] {
 			continue
 		}
+		i.failed = true
 		failure, _ := json.Marshal(map[string]any{"step": "", "message": why})
 		row := store.Test{Run: ex.id, Shard: i.laneFor(test), ID: test, Status: "interrupted", Failure: failure,
 			Retry: ex.nextAttempt(test)}
@@ -295,13 +302,65 @@ func (i *ingest) finish(res exec.Result, ids []shard.TestID) (crashed bool) {
 		ex.mu.Unlock()
 		ex.r.d.Store.PutTest(ex.bg, row)
 	}
+	i.checkEnd(res.ExitCode)
 	return crashed
 }
 
-// laneFailed reports whether any test of the parallel shard n has a failing last attempt.
+// checkEnd notes a command that finished its report but ended badly although no test of it failed: a global teardown
+// or a coverage threshold. A failed test explains a bad end. A rerun is not checked: it is a few tests alone, which a
+// threshold for the whole suite does not fit.
+func (i *ingest) checkEnd(code int) {
+	if !i.ended || i.failed || (i.mode != modeParallel && i.mode != modeSerial) {
+		return
+	}
+	var why string
+	switch {
+	case code != 0:
+		why = fmt.Sprintf("the test command exited with code %d", code)
+	case i.end == "passed":
+		return
+	case i.end == "failed" || i.end == "timedout" || i.end == "interrupted":
+		why = "the test command reported its end as " + i.end
+	default: // the report's own text, which is not repeated in the run's reason
+		why = "the test command did not report its end as passed"
+	}
+	where := fmt.Sprintf("shard %d", i.n)
+	if i.mode == modeSerial {
+		where = "serial group"
+	}
+	i.ex.mu.Lock()
+	defer i.ex.mu.Unlock()
+	if i.ex.badEnds == nil {
+		i.ex.badEnds = map[int]string{}
+	}
+	i.ex.badEnds[i.n] = where + ": no test failed, but " + why
+}
+
+// badEndReason says which shards ended badly with no failed test to explain it, "" when none did.
+func (ex *execution) badEndReason() string {
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	var out []string
+	for _, n := range slices.Sorted(maps.Keys(ex.badEnds)) {
+		out = append(out, ex.badEnds[n])
+	}
+	return strings.Join(out, "; ")
+}
+
+// endedBadly reports whether shard n's test command ended badly with no failed test to explain it.
+func (ex *execution) endedBadly(n int) bool {
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	return ex.badEnds[n] != ""
+}
+
+// laneFailed reports whether the parallel shard n ended badly or any test of it has a failing last attempt.
 func (ex *execution) laneFailed(n int) bool {
 	ex.mu.Lock()
 	defer ex.mu.Unlock()
+	if ex.badEnds[n] != "" {
+		return true
+	}
 	for _, a := range ex.results {
 		if a.mode == modeParallel && a.lane == n && a.failed() {
 			return true

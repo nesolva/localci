@@ -199,7 +199,11 @@ func fakeRun() {
 		hook("end", id)
 	}
 	if os.Getenv("FAKE_NO_END") == "" {
-		emit("end", map[string]any{"status": "passed"})
+		status := os.Getenv("FAKE_END") // what a framework reports when something after its tests failed
+		if status == "" {
+			status = "passed"
+		}
+		emit("end", map[string]any{"status": status})
 	}
 }
 

@@ -163,6 +163,9 @@ func (ex *execution) runRemoteShard(n int, ids []shard.TestID) error {
 				runErr = errors.New(crashReason(n, exec.Result{ExitCode: res.ExitCode}))
 			}
 			pending = nil
+		case errors.Is(err, ErrWorkerLost) && ing.ended && len(ing.unreported(pending)) == 0:
+			ing.checkEnd(0) // only its exit code was lost with the worker
+			pending = nil
 		case errors.Is(err, ErrWorkerLost) || errors.Is(err, ErrNoWorker):
 			pending = ing.abandon(pending)
 			ex.emit(n, "shard.requeued", "", "", map[string]any{"reason": err.Error(), "tests": len(pending)})
@@ -212,14 +215,25 @@ func (ex *execution) runRequeued(n int, ids []shard.TestID, gen int) (cost sched
 	return cost, cpu, false, nil
 }
 
-// abandon gives back the tests of ids the lost worker never finished: it returns them, and takes back the attempt
-// number of every test that had begun, so the rerun is attempt 0 again and not a retry.
-func (i *ingest) abandon(ids []shard.TestID) []shard.TestID {
+// unreported is the tests of ids the invocation never finished.
+func (i *ingest) unreported(ids []shard.TestID) []shard.TestID {
 	var left []shard.TestID
 	for _, id := range ids {
 		if !i.reported[string(id)] {
 			left = append(left, id)
 		}
+	}
+	return left
+}
+
+// abandon gives back the tests of ids the lost worker never finished: it returns them, and takes back the attempt
+// number of every test that had begun, so the rerun is attempt 0 again and not a retry. When it finished them all and
+// none failed, but nobody knows how its command ended, it gives all of them back and forgets their results.
+func (i *ingest) abandon(ids []shard.TestID) []shard.TestID {
+	left := i.unreported(ids)
+	if len(left) == 0 && !i.ended && !i.failed {
+		left = slices.Clone(ids)
+		i.forget(left)
 	}
 	i.ex.mu.Lock()
 	for test := range i.cur {
@@ -229,6 +243,20 @@ func (i *ingest) abandon(ids []shard.TestID) []shard.TestID {
 	}
 	i.ex.mu.Unlock()
 	return left
+}
+
+// forget takes back the results and attempt numbers of tests this invocation reported.
+func (i *ingest) forget(ids []shard.TestID) {
+	i.ex.mu.Lock()
+	defer i.ex.mu.Unlock()
+	for _, id := range ids {
+		if i.ex.attempts[string(id)] > 0 {
+			i.ex.attempts[string(id)]--
+		}
+	}
+	i.ex.results = slices.DeleteFunc(i.ex.results, func(a attempt) bool {
+		return a.mode == modeParallel && slices.Contains(ids, shard.TestID(a.id))
+	})
 }
 
 func idStrings(ids []shard.TestID) []string {
