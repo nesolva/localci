@@ -170,13 +170,14 @@ func (l *loader) resolveAuto() {
 		c.Capacity.Reserve = capacity.Reserve(m.TotalMemory)
 	}
 	if l.auto["capacity.memory"] {
-		// Unknown stays 0, and 0 is not "unlimited": see capacity.Slots.
+		// Memory that cannot be worked out is unknown, which is not a hand-set 0 ("no limit").
 		c.Capacity.Memory = capacity.UsableMemory(m.TotalMemory, c.Capacity.Reserve)
+		c.Capacity.MemoryUnknown = c.Capacity.Memory == 0
 	}
 	if l.auto["capacity.docker_memory"] {
 		c.Capacity.DockerMemory = m.DockerMemory
 	}
-	check, _ := capacity.Slots(c.Capacity.CPUs, c.Capacity.Memory, c.Capacity.DockerMemory)
+	check, _ := capacity.SlotsFor(c.Capacity.CPUs, c.Capacity.Memory, c.Capacity.DockerMemory, c.Capacity.MemoryUnknown)
 	if l.auto["capacity.check_slots"] {
 		c.Capacity.CheckSlots = check
 	}

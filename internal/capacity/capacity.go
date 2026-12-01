@@ -62,8 +62,9 @@ func Reserve(total uint64) uint64 {
 }
 
 // UsableMemory is the memory `capacity.memory: auto` offers: the machine's RAM
-// minus the reserve. Zero means unknown, which is not "unlimited": it is also
-// what a reserve as large as the whole machine leaves.
+// minus the reserve. Zero means it could not be worked out (unknown total, or a
+// reserve as large as the whole machine): the caller must treat that as
+// unknown, not as "unlimited".
 func UsableMemory(total, reserve uint64) uint64 {
 	if total <= reserve {
 		return 0
@@ -71,23 +72,33 @@ func UsableMemory(total, reserve uint64) uint64 {
 	return total - reserve
 }
 
-// Slots returns how many checks and jobs may run at once. Unknown memory (zero)
-// is not "unlimited": it gives one slot of each. An unknown CPU count or Docker
-// budget does not limit. The result is always at least one.
+// Slots returns how many checks and jobs may run at once. A budget of zero
+// means "no limit from that budget" (a memory of 0 set by hand is "no memory
+// limit"); the result is always at least one. Memory that could not be worked
+// out is not zero: see SlotsFor.
 func Slots(cpus int, memory, dockerMemory uint64) (check, job int) {
-	if memory == 0 {
-		return 1, 1
-	}
 	check = maxSlots
 	if cpus > 0 {
 		check = min(check, cpus)
 	}
-	check = min(check, int(memory/memPerCheck))
+	if memory > 0 {
+		check = min(check, int(memory/memPerCheck))
+	}
 	if dockerMemory > 0 {
 		check = min(check, int(dockerMemory/dockerMemPerCheck))
 	}
 	check = max(check, 1)
 	return check, JobSlots(check)
+}
+
+// SlotsFor is Slots for a budget that may be unknown: when memoryUnknown is
+// set (`auto` memory that could not be worked out) it gives one check slot and
+// one job slot, whatever the other budgets say. Unknown is not "unlimited".
+func SlotsFor(cpus int, memory, dockerMemory uint64, memoryUnknown bool) (check, job int) {
+	if memoryUnknown {
+		return 1, 1
+	}
+	return Slots(cpus, memory, dockerMemory)
 }
 
 func dockerMemory(ctx context.Context) (uint64, bool) {

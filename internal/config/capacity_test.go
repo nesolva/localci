@@ -37,8 +37,8 @@ func TestReserveByHandMovesAutoMemory(t *testing.T) {
 	}
 	// A reserve as big as the machine leaves memory unknown, not unlimited.
 	e = load(t, Options{Path: writeFile(t, "capacity:\n  reserve: 16GiB\n")})
-	if e.Capacity.Memory != 0 || e.Capacity.CheckSlots != 1 {
-		t.Errorf("memory=%d slots=%d", e.Capacity.Memory, e.Capacity.CheckSlots)
+	if e.Capacity.Memory != 0 || !e.Capacity.MemoryUnknown || e.Capacity.CheckSlots != 1 {
+		t.Errorf("memory=%d unknown=%v slots=%d", e.Capacity.Memory, e.Capacity.MemoryUnknown, e.Capacity.CheckSlots)
 	}
 }
 
@@ -116,12 +116,17 @@ capacity:
 	if c.Gate != "on" || c.MaxLoad != 1.5 || e.Sources["capacity.gate"] != SourceDefault {
 		t.Errorf("new keys: gate=%q max_load=%v", c.Gate, c.MaxLoad)
 	}
+	// `memory: 0` in an old file still means no memory limit.
+	e = load(t, Options{Path: writeFile(t, "capacity:\n  cpus: 4\n  memory: 0\n")})
+	if e.Capacity.Memory != 0 || e.Capacity.MemoryUnknown || e.Capacity.CheckSlots != 4 {
+		t.Errorf("old memory: 0: memory=%d unknown=%v slots=%d", e.Capacity.Memory, e.Capacity.MemoryUnknown, e.Capacity.CheckSlots)
+	}
 }
 
 func TestUnknownMemoryIsNotUnlimited(t *testing.T) {
 	m := capacity.Machine{CPUs: 16, FreeMemory: 32 * gib, DockerMemory: 32 * gib} // free memory is no stand-in for the total
 	e := load(t, Options{Path: writeFile(t, ""), Machine: m})
-	if e.Capacity.Memory != 0 || e.Capacity.Reserve != 0 || e.Capacity.CheckSlots != 1 || e.Capacity.JobSlots != 1 {
+	if e.Capacity.Memory != 0 || !e.Capacity.MemoryUnknown || e.Capacity.Reserve != 0 || e.Capacity.CheckSlots != 1 || e.Capacity.JobSlots != 1 {
 		t.Errorf("memory=%d reserve=%d slots=%d/%d", e.Capacity.Memory, e.Capacity.Reserve, e.Capacity.CheckSlots, e.Capacity.JobSlots)
 	}
 	for _, l := range e.Lines() {
@@ -131,7 +136,35 @@ func TestUnknownMemoryIsNotUnlimited(t *testing.T) {
 	}
 	// A hand-set memory is used as given, even when the machine's memory is unknown.
 	e = load(t, Options{Path: writeFile(t, "capacity:\n  memory: 12GiB\n"), Machine: m})
-	if e.Capacity.Memory != 12*gib || e.Capacity.CheckSlots != 8 {
+	if e.Capacity.Memory != 12*gib || e.Capacity.MemoryUnknown || e.Capacity.CheckSlots != 8 {
 		t.Errorf("hand-set: memory=%d slots=%d", e.Capacity.Memory, e.Capacity.CheckSlots)
+	}
+}
+
+// A hand-set 0 (file, env var or flag) is "no memory limit", as it always was: it
+// is not the unknown that `auto` leaves, and it prints as "none".
+func TestHandSetZeroMemoryIsNoLimitNotUnknown(t *testing.T) {
+	for name, o := range map[string]Options{
+		"file": {Path: writeFile(t, "capacity:\n  memory: 0\n")},
+		"env": {Path: writeFile(t, ""), Env: func(k string) string {
+			if k == "LOCALCI_CAPACITY_MEMORY" {
+				return "0"
+			}
+			return ""
+		}},
+		"flag": {Path: writeFile(t, ""), Flags: map[string]string{"capacity.memory": "0"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o.Machine = capacity.Machine{CPUs: 8, TotalMemory: 16 * gib} // the total is known; the user's 0 still wins
+			e := load(t, o)
+			if e.Capacity.Memory != 0 || e.Capacity.MemoryUnknown || e.Capacity.CheckSlots != 8 {
+				t.Errorf("memory=%d unknown=%v slots=%d, want 0, false, 8", e.Capacity.Memory, e.Capacity.MemoryUnknown, e.Capacity.CheckSlots)
+			}
+			for _, l := range e.Lines() {
+				if l.Key == "capacity.memory" && l.Value != "none" {
+					t.Errorf("capacity.memory shown as %q, want none", l.Value)
+				}
+			}
+		})
 	}
 }

@@ -17,6 +17,7 @@ func TestSlots(t *testing.T) {
 		{"memory bound", 16, 6 * gib, 0, 4, 2},
 		{"docker bound", 16, 64 * gib, 8 * gib, 4, 2},
 		{"unknown docker and cpus do not limit, capped", 64, 128 * gib, 0, 32, 16},
+		{"memory set to 0 by hand is no memory limit", 64, 0, 0, 32, 16},
 		{"tiny machine still runs one", 1, gib / 2, gib / 2, 1, 1},
 		{"no docker means no docker limit", 8, 32 * gib, 0, 8, 4},
 	}
@@ -84,12 +85,16 @@ func TestUsableMemoryIsTotalMinusReserve(t *testing.T) {
 }
 
 func TestUnknownMemoryIsOneSlotNotUnlimited(t *testing.T) {
-	check, job := Slots(64, 0, 0)
+	check, job := SlotsFor(64, 0, 0, true)
 	if check != 1 || job != 1 {
-		t.Errorf("Slots with unknown memory = %d, %d; want 1, 1", check, job)
+		t.Errorf("SlotsFor with unknown memory = %d, %d; want 1, 1", check, job)
 	}
 	// Even a roomy Docker VM does not make up for memory nobody knows.
-	if check, job = Slots(64, 0, 64*gib); check != 1 || job != 1 {
-		t.Errorf("Slots with unknown memory and Docker = %d, %d; want 1, 1", check, job)
+	if check, job = SlotsFor(64, 0, 64*gib, true); check != 1 || job != 1 {
+		t.Errorf("SlotsFor with unknown memory and Docker = %d, %d; want 1, 1", check, job)
+	}
+	// A memory of 0 that is not unknown is the user's "no limit".
+	if check, job = SlotsFor(64, 0, 0, false); check != 32 || job != 16 {
+		t.Errorf("SlotsFor with memory 0 set by hand = %d, %d; want 32, 16", check, job)
 	}
 }

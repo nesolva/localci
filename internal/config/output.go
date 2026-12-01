@@ -21,8 +21,8 @@ func (e *Effective) Lines() []Line {
 	for i := range Fields {
 		f := &Fields[i]
 		v := display(f.ref(&c))
-		if f.Key == "capacity.memory" && c.Capacity.Memory == 0 {
-			v = "unknown" // not "none": nothing is unlimited
+		if f.Key == "capacity.memory" && c.Capacity.MemoryUnknown {
+			v = "unknown" // not "none", which is a hand-set 0: no limit
 		}
 		lines = append(lines, Line{Key: f.Key, Value: v, Source: e.Sources[f.Key]})
 	}

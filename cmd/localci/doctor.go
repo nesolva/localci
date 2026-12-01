@@ -22,7 +22,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 	c := eff.Capacity
 	fmt.Fprintf(stdout, "capacity  %d check slots, %d job slots (%d CPUs, %s, Docker %s)\n\n",
-		c.CheckSlots, c.JobSlots, c.CPUs, memoryLabel(c.Memory, c.Reserve), dockerLabel(c.DockerMemory))
+		c.CheckSlots, c.JobSlots, c.CPUs, memoryLabel(c.Memory, c.Reserve, c.MemoryUnknown), dockerLabel(c.DockerMemory))
 
 	in := doctor.Input{
 		Port:    eff.Server.Port,
@@ -58,9 +58,12 @@ func dockerLabel(mem uint64) string {
 
 // memoryLabel says what localci may use and what it keeps back. Unknown memory
 // is said as such: it is not "no limit", and the slot numbers above are 1.
-func memoryLabel(mem, reserve uint64) string {
-	if mem == 0 {
+func memoryLabel(mem, reserve uint64, unknown bool) string {
+	switch {
+	case unknown:
 		return "memory unknown"
+	case mem == 0:
+		return config.FormatSize(0) + " memory" // set to 0 by hand: no limit, as it always printed
 	}
 	return fmt.Sprintf("%s memory, %s kept free", config.FormatSize(mem), config.FormatSize(reserve))
 }

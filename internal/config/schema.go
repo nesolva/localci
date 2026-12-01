@@ -34,14 +34,17 @@ type Config struct {
 		Forks  string
 	}
 	Capacity struct {
-		CPUs         int
-		Memory       uint64 // bytes; 0 = unknown (one check at a time), never "unlimited"
-		Reserve      uint64 // bytes kept for the rest of the machine
-		DockerMemory uint64 // bytes, 0 = no Docker
-		CheckSlots   int
-		JobSlots     int
-		MaxLoad      float64 // load average per CPU above which no new work starts
-		Gate         string  // on | warn | off
+		CPUs   int
+		Memory uint64 // bytes; 0 = no memory limit, unless MemoryUnknown
+		// MemoryUnknown is set when `auto` memory could not be worked out. It is not "no limit":
+		// a caller admits one check at a time. A hand-set 0 leaves it false and means no limit.
+		MemoryUnknown bool
+		Reserve       uint64 // bytes kept for the rest of the machine
+		DockerMemory  uint64 // bytes, 0 = no Docker
+		CheckSlots    int
+		JobSlots      int
+		MaxLoad       float64 // load average per CPU above which no new work starts
+		Gate          string  // on | warn | off
 	}
 	Fidelity struct {
 		MergeRef    bool
@@ -126,7 +129,7 @@ var Fields = []Field{
 		Doc: "CPUs localci may use. `auto` is the machine's logical CPUs.",
 		ref: func(c *Config) any { return &c.Capacity.CPUs }},
 	{Key: "capacity.memory", Kind: kSize, Default: "auto", Auto: true,
-		Doc: "Memory localci may use, such as `8GiB`. `auto` is the machine's total memory minus `capacity.reserve`, so it does not change with what happens to be free. A value you set is an upper limit: what the machine has free right now still applies. If the machine's memory cannot be read, `auto` stays unset and checks run one at a time.",
+		Doc: "Memory localci may use, such as `8GiB`. `auto` is the machine's total memory minus `capacity.reserve`, so it does not change with what happens to be free. A value you set is an upper limit: what the machine has free right now still applies. If the machine's memory cannot be read, `auto` stays unset and checks run one at a time. `0` set by hand means no memory limit, as before.",
 		ref: func(c *Config) any { return &c.Capacity.Memory }},
 	{Key: "capacity.reserve", Kind: kSize, Default: "auto", Auto: true,
 		Doc: "Memory kept for everything else on the machine, such as `2GiB`. `auto` is a sixth of the machine's memory, between 1 GiB and 4 GiB.",
