@@ -74,6 +74,8 @@ type Sample struct {
 	Docker      DockerState
 	DockerTotal Value[uint64] // memory the Docker daemon can use
 	DockerUsed  Value[uint64] // memory its running containers use now, without reclaimable file cache
+	// DockerLocalci is the part of DockerUsed that belongs to containers carrying localci's label.
+	DockerLocalci Value[uint64]
 }
 
 // Pressure is the kernel's own view of how short of memory it is. Each platform has one of the two.
@@ -149,7 +151,7 @@ func (h *Host) Read(ctx context.Context) (Sample, error) {
 		return s, hostErr
 	}
 	d := h.docker.read(ctx)
-	s.Docker, s.DockerTotal, s.DockerUsed = d.state, d.total, d.used
+	s.Docker, s.DockerTotal, s.DockerUsed, s.DockerLocalci = d.state, d.total, d.used, d.ours
 	return s, errors.Join(hostErr, d.err)
 }
 

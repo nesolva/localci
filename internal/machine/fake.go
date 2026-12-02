@@ -60,7 +60,7 @@ func (f *Fake) Read(ctx context.Context) (Sample, error) {
 	s := f.sample
 	s.At = f.swapAt
 	if !wantsDocker(ctx) {
-		s.Docker, s.DockerTotal, s.DockerUsed = DockerUnknown, Value[uint64]{}, Value[uint64]{}
+		s.Docker, s.DockerTotal, s.DockerUsed, s.DockerLocalci = DockerUnknown, Value[uint64]{}, Value[uint64]{}, Value[uint64]{}
 	}
 	return s, f.err
 }

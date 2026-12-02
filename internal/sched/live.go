@@ -75,7 +75,8 @@ func (m *live) take(now time.Time, smp machine.Sample, err error, asked bool, cp
 		// Nothing was read for a while, so what the gate remembers says nothing about now.
 		m.gate, m.swap = gate{}, nil
 	}
-	m.at, m.last, m.asked, m.failed, m.err = now, smp, asked, err != nil, err
+	// Docker not answering is told apart from the host not answering: only work that needs Docker pays for the former.
+	m.at, m.last, m.asked, m.failed, m.err = now, smp, asked, err != nil && !machine.DockerOnly(err), err
 
 	var rate float64
 	var known bool
@@ -182,6 +183,8 @@ type limits struct {
 	dockerReserve uint64
 	dockerCeil    uint64
 	dockerFree    uint64
+	dockerLocalci uint64 // of what the VM's containers use, what localci's own use
+	dockerDown    bool   // Docker was asked for and did not answer
 }
 
 // limits reads the last sample. The caller holds mu.
@@ -211,8 +214,12 @@ func (s *Scheduler) limits() limits {
 			l.dockerReserve = derivedReserve(dtotal)
 			l.dockerCeil = satSub(dtotal, l.dockerReserve)
 			l.dockerFree = satSub(dtotal, used)
+			if ours, ok := m.last.DockerLocalci.Get(); ok {
+				l.dockerLocalci = min(ours, used)
+			}
 		}
 	}
+	l.dockerDown = m.asked && m.last.Docker == machine.DockerUnknown
 	return l
 }
 

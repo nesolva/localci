@@ -92,11 +92,11 @@ func hostWith(clock Clock, sockets ...string) *Host {
 // readDocker returns only the Docker part of a read; the host figures come from the machine running the test.
 func readDocker(ctx context.Context, h *Host) (Sample, error) {
 	s, err := h.Read(WithDocker(ctx))
-	return Sample{Docker: s.Docker, DockerTotal: s.DockerTotal, DockerUsed: s.DockerUsed}, err
+	return Sample{Docker: s.Docker, DockerTotal: s.DockerTotal, DockerUsed: s.DockerUsed, DockerLocalci: s.DockerLocalci}, err
 }
 
 func dockerOK(total, used uint64) Sample {
-	return Sample{Docker: DockerOK, DockerTotal: Known(total), DockerUsed: Known(used)}
+	return Sample{Docker: DockerOK, DockerTotal: Known(total), DockerUsed: Known(used), DockerLocalci: Known(uint64(0))}
 }
 
 const readAt = `"read":"2026-01-02T03:04:05Z",`
@@ -131,6 +131,32 @@ func TestDockerSumsWhatContainersUseWithoutFileCache(t *testing.T) {
 	}
 	if want := "/containers/v2/stats?stream=false&one-shot=true"; !slices.Contains(daemon.asked(), want) {
 		t.Errorf("without one-shot the daemon takes a second per container; asked %v", daemon.asked())
+	}
+}
+
+// What localci's own containers use is told apart from the rest, so that the scheduler does not count a running stack
+// twice: once as used and once as reserved.
+func TestDockerCountsLabelledContainersApart(t *testing.T) {
+	replies := twoContainers()
+	replies["/containers/json"] = reply{body: `[{"Id":"v2","Labels":{"localci":"1"}},{"Id":"v1","Labels":{"localci":"0","other":"1"}}]`}
+	daemon := startDaemon(t, replies)
+
+	got, err := readDocker(context.Background(), hostWith(SystemClock, daemon.socket))
+	if want := (Sample{Docker: DockerOK, DockerTotal: Known(uint64(8000)), DockerUsed: Known(uint64(750)), DockerLocalci: Known(uint64(700))}); err != nil || got != want {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
+// A Docker failure is told from a host failure, for a broken socket must not make work that needs no Docker wait.
+func TestDockerOnlyTellsDockerFailuresFromHostOnes(t *testing.T) {
+	d, host := &DockerError{errors.New("socket")}, errors.New("sysctl")
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{{d, true}, {errors.Join(nil, d), true}, {errors.Join(host, d), false}, {host, false}, {nil, false}} {
+		if got := DockerOnly(c.err); got != c.want {
+			t.Errorf("DockerOnly(%v) = %v, want %v", c.err, got, c.want)
+		}
 	}
 }
 
