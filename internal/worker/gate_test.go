@@ -201,9 +201,33 @@ func TestGateProbeErrorTakesOneShardAtATime(t *testing.T) {
 	}
 }
 
+// On a machine with room the gate does not serialise: a second shard is claimed while the first still runs. This is
+// what makes the probe-error test above mean "fail closed" and not "always one at a time".
+func TestGateCalmMachineTakesTwoShardsAtOnce(t *testing.T) {
+	started, finish := make(chan struct{}, 2), make(chan struct{})
+	t.Cleanup(func() { close(finish) })
+	shard := func(ctx context.Context, j *suite.RemoteJob) {
+		started <- struct{}{}
+		<-finish
+	}
+	g := startGated(t, 2, shard, func(*machine.Fake) {})
+	g.p.jobs <- suite.RemoteJob{Run: "r", Shard: 1}
+	g.p.jobs <- suite.RemoteJob{Run: "r", Shard: 2}
+	for i := range 2 {
+		if !g.claimsWithin(10 * time.Second) {
+			t.Fatalf("shard %d was not claimed on a calm machine", i+1)
+		}
+		<-started
+	}
+}
+
 // A worker that waits for its machine is not lost: its heartbeats go on.
 func TestGateHeartbeatContinuesWhileGated(t *testing.T) {
 	g := startGated(t, 1, nil, busy)
+	g.pass(2 * time.Second) // the worker is waiting for its machine now
+	for len(g.p.heartbeats) > 0 {
+		<-g.p.heartbeats // those were sent before it waited
+	}
 	for range 3 {
 		select {
 		case <-g.p.heartbeats:
