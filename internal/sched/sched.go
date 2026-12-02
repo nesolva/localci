@@ -410,6 +410,8 @@ func (s *Scheduler) decide(w *waiter) verdict {
 	case m.failed && len(s.grants) > 0:
 		first, _, _ := strings.Cut(m.err.Error(), "\n")
 		v.hold = hold{WhyProbe, "the machine could not be read, so work starts one at a time: " + first}
+	case m.memoryUnknown && !lim.memoryKnown && len(s.grants) > 0:
+		v.hold = hold{WhyProbe, "the machine's memory is unknown, so work starts one at a time"}
 	case v.alone:
 		switch {
 		case len(s.grants) > 0:
