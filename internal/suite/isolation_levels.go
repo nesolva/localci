@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nesolva/localci/internal/capacity"
 	"github.com/nesolva/localci/internal/report"
 	"github.com/nesolva/localci/internal/shard"
 	"github.com/nesolva/localci/internal/store"
@@ -86,6 +85,9 @@ func checkIsolationKeys(s *Suite) error {
 	}
 	if err := shard.CheckLogSchema(writesSchema(s)); err != nil {
 		return fmt.Errorf("writes.schema: %w", err)
+	}
+	if _, err := readCostKey(s); err != nil {
+		return err
 	}
 	if s.Isolation == shard.LevelSharedDB && s.Database == nil {
 		return errors.New("isolation: shared-db needs a database section")
@@ -395,13 +397,14 @@ func (ex *execution) applyLevel(ids []shard.TestID, medians map[shard.TestID]tim
 				parallel = append(parallel, id)
 			}
 		}
-		c := ex.r.d.Sched.Capacity()
-		per := ex.shardCost()
+		per, _ := ex.shardCost()
 		ch := shard.Choose(shard.AutoInput{
-			Machine: capacity.Machine{CPUs: c.CPUs, FreeMemory: c.Memory, DockerMemory: ex.r.d.Sched.DockerMemory()},
-			Cost:    shard.Cost{CPUs: per.CPUs, Memory: per.Memory}, Tests: parallel, Known: iso.known, Trusted: iso.trusted,
-			Measured: measurable, Fixed: s.Shards, Tenant: tenantAvailable(s)})
+			Machine: ex.liveMachine(), Cost: per, Tests: parallel, Known: iso.known, Trusted: iso.trusted,
+			Measured: measurable, Fixed: s.Shards, Tenant: tenantAvailable(s), MemoryUnknown: ex.r.d.Sched.MemoryUnknown()})
 		level, n = ch.Level, ch.Shards
+		if ch.LimitedBy != shard.LimitFixed {
+			ex.limitedBy = ch.LimitedBy
+		}
 	}
 	var sharedShards, isolatedShards int
 	switch {
