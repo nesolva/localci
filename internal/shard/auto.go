@@ -23,13 +23,19 @@ type AutoInput struct {
 	// Tenant says the suite declares a tenant flow and a stack, so tenant isolation is possible; it needs no
 	// write sets.
 	Tenant bool
+	// MemoryUnknown says the machine's memory is not known and runs start one at a time (see Ask).
+	MemoryUnknown bool
 }
 
 // Choice is the level and shard count `auto` picked.
 type Choice struct {
-	Level  string
-	Shards int
+	Level     string
+	Shards    int
+	LimitedBy string // what bounded the count (Fit.LimitedBy); `shards: N` shows as LimitFixed
 }
+
+// LimitFixed is Choice.LimitedBy when the suite's own `shards: N` was what held the count down.
+const LimitFixed = "fixed"
 
 // Choose picks the level with the most shards that fit the machine among those whose preconditions hold; a tie
 // goes to isolated, the safest. With isolated every shard has its own database, so a shard costs its stack and its
@@ -37,13 +43,15 @@ type Choice struct {
 // count, and there are never more shards than conflict components; with tenant the stack is paid once and write sets
 // do not matter, so it needs only a declared tenant flow.
 func Choose(in AutoInput) Choice {
-	capTo := func(n int) int {
-		if in.Fixed > 0 {
-			n = min(n, in.Fixed)
+	capTo := func(f Fit) (int, string) {
+		if in.Fixed > 0 && in.Fixed < f.Shards {
+			return in.Fixed, LimitFixed
 		}
-		return max(n, 1)
+		return max(f.Shards, 1), f.LimitedBy
 	}
-	iso := Choice{Level: LevelIsolated, Shards: capTo(Count(in.Machine, in.Cost, len(in.Tests)))}
+	ask := Ask{Per: in.Cost, Tests: len(in.Tests), MemoryUnknown: in.MemoryUnknown}
+	n, by := capTo(PlanMachine(in.Machine, ask))
+	iso := Choice{LevelIsolated, n, by}
 	if len(in.Tests) == 0 {
 		return iso
 	}
@@ -52,16 +60,19 @@ func Choose(in AutoInput) Choice {
 		m := in.Machine
 		m.DockerMemory = 0
 		ids := knownIDs(in)
-		shared := Count(m, in.Cost, len(in.Tests))
-		shared = capTo(min(shared, len(Components(ids, in.Known))+len(in.Tests)-len(ids)))
-		if shared > best.Shards {
-			best = Choice{Level: LevelSharedDB, Shards: shared}
+		f := PlanMachine(m, ask)
+		if c := len(Components(ids, in.Known)) + len(in.Tests) - len(ids); c < f.Shards {
+			f = Fit{c, LimitTests}
+		}
+		if n, by := capTo(f); n > best.Shards {
+			best = Choice{LevelSharedDB, n, by}
 		}
 	}
 	// Tenant wins only when it fits more shards than both of the others.
 	if in.Tenant {
-		if t := capTo(TenantCount(in.Machine, in.Cost, len(in.Tests))); t > best.Shards {
-			best = Choice{Level: LevelTenant, Shards: t}
+		ask.Tenant = true
+		if n, by := capTo(PlanMachine(in.Machine, ask)); n > best.Shards {
+			best = Choice{LevelTenant, n, by}
 		}
 	}
 	return best
