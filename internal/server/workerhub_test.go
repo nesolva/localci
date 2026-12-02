@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nesolva/localci/internal/store"
@@ -118,4 +120,83 @@ func TestRevokedWorkerHeartbeatCreatesNothing(t *testing.T) {
 	if present {
 		t.Fatal("live entry exists for a revoked worker")
 	}
+}
+
+// A worker that takes a shard at the very end of the claim wait keeps it: the primary must not also answer that nobody
+// took it, or the shard runs here and on the worker.
+func TestAShardClaimedAsTheClaimWaitEndsRunsOnlyOnTheWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := NewWorkerHub(time.Minute)
+		h.beat("w1", 1)
+		type end struct {
+			res suite.RemoteResult
+			err error
+		}
+		ended := make(chan end, 1)
+		go func() {
+			res, err := h.RunShard(context.Background(), suite.RemoteJob{Run: "1", Shard: 1, Gen: 1}, nil)
+			ended <- end{res, err}
+		}()
+		synctest.Wait()
+
+		// The claim reads the clock with the hub locked, before it takes the shard. It stays there until the claim
+		// wait ends, and then lets RunShard go on to whatever it does about it.
+		h.mu.Lock()
+		h.now = func() time.Time {
+			h.now = time.Now
+			time.Sleep(h.ClaimWait)
+			for range 1000 {
+				runtime.Gosched()
+			}
+			return time.Now()
+		}
+		h.mu.Unlock()
+		if h.claim(context.Background(), "w1", time.Second) == nil {
+			t.Fatal("the worker was given no shard")
+		}
+		synctest.Wait()
+
+		a := h.assignmentOf("w1", "1", 1, 1)
+		if a == nil {
+			t.Fatalf("the worker was given the shard, but RunShard answered %v", (<-ended).err)
+		}
+		h.finish(a, suite.RemoteResult{ExitCode: 3}, nil)
+		if e := <-ended; e.err != nil || e.res.ExitCode != 3 {
+			t.Fatalf("RunShard = %+v, %v, want the worker's result", e.res, e.err)
+		}
+	})
+}
+
+// A worker's end that reached the primary before the worker was given up for lost counts: it was told the end was
+// taken, so its result must not be dropped and the shard run again.
+func TestAnEndThatArrivedBeforeTheWorkerWasLostIsKept(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := NewWorkerHub(time.Minute)
+		h.beat("w1", 1)
+		type end struct {
+			res suite.RemoteResult
+			err error
+		}
+		ended := make(chan end, 1)
+		go func() {
+			res, err := h.RunShard(context.Background(), suite.RemoteJob{Run: "1", Shard: 1, Gen: 1}, nil)
+			ended <- end{res, err}
+		}()
+		if h.claim(context.Background(), "w1", time.Second) == nil {
+			t.Fatal("the worker was given no shard")
+		}
+		synctest.Wait()
+
+		// RunShard's next check of the worker reads the clock: the end arrives then, and the worker's time is over.
+		a := h.assignmentOf("w1", "1", 1, 1)
+		h.mu.Lock()
+		h.now = func() time.Time {
+			h.finish(a, suite.RemoteResult{ExitCode: 3}, nil)
+			return time.Now().Add(h.LostAfter)
+		}
+		h.mu.Unlock()
+		if e := <-ended; e.err != nil || e.res.ExitCode != 3 {
+			t.Fatalf("RunShard = %+v, %v, want the worker's result", e.res, e.err)
+		}
+	})
 }

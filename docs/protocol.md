@@ -53,7 +53,7 @@ localci treats an id as an opaque string. Both packages compute it the same way:
 | `flow.end` | `step`, `outputs`, `checkpoint`, `ms?`, `reason?` | `checkpoint`: `saved`, `restored`, `none`; `outputs` are redacted; `ms` is how long the call took; `reason` says in a sentence why the flow ran although a checkpoint was possible, or why none was saved |
 | `coverage` | `test`, `files`, `incomplete?` | files the test exercised, for affected-test selection. `incomplete: true` says some source it ran could not be attributed to a file: the test then has no known coverage and is always selected |
 | `writes` | `test`, `tables` | tables the test wrote; used only when the suite sets `writes: report` (engines the core cannot measure), otherwise stored and ignored: the core measures write sets itself |
-| `end` | `status` | the process is done: `passed`, `failed`, `timedout`, `interrupted` |
+| `end` | `status` | the process is done: `passed`, `failed`, `timedout`, `interrupted`. Anything but `passed`, or an exit code that is not 0, fails the run unless a test of the process failed (see [suites](suites.md#how-a-run-ends)) |
 
 Step ids are unique inside a run. Only steps a reader can show are sent: `test.step` blocks, hooks and
 `expect` calls, not every low-level browser action.
