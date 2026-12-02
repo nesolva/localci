@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -199,4 +200,62 @@ func TestAnEndThatArrivedBeforeTheWorkerWasLostIsKept(t *testing.T) {
 			t.Fatalf("RunShard = %+v, %v, want the worker's result", e.res, e.err)
 		}
 	})
+}
+
+// readFunc is a request body that does something when the primary reads it.
+type readFunc func([]byte) (int, error)
+
+func (f readFunc) Read(p []byte) (int, error) { return f(p) }
+
+// The primary finds the shard before it reads the end the worker sends. The shard can be given up in between, and then
+// the worker must not be told its end was taken: a 204 means RunShard returns that result.
+func TestShardOutNeverAnswersTakenForAnEndItDrops(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		giveUp func(h *WorkerHub, cancel context.CancelFunc)
+	}{
+		{"the worker was revoked", func(h *WorkerHub, _ context.CancelFunc) { h.dropWorker("w1") }},
+		{"the worker went silent", func(h *WorkerHub, _ context.CancelFunc) { time.Sleep(2 * h.LostAfter); synctest.Wait() }},
+		{"the run was cancelled", func(_ *WorkerHub, cancel context.CancelFunc) { cancel(); synctest.Wait() }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := NewWorkerHub(time.Minute)
+				h.beat("w1", 1)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				type end struct {
+					res suite.RemoteResult
+					err error
+				}
+				ended := make(chan end, 1)
+				go func() {
+					res, err := h.RunShard(ctx, suite.RemoteJob{Run: "1", Shard: 1, Gen: 1}, nil)
+					ended <- end{res, err}
+				}()
+				if h.claim(context.Background(), "w1", time.Second) == nil {
+					t.Fatal("the worker was given no shard")
+				}
+				synctest.Wait()
+
+				body := io.MultiReader(readFunc(func([]byte) (int, error) {
+					c.giveUp(h, cancel)
+					return 0, io.EOF
+				}), strings.NewReader(`{"exit":3}`))
+				req := httptest.NewRequest("POST", "/", body)
+				for k, v := range map[string]string{"run": "1", "shard": "1", "gen": "1", "what": "done"} {
+					req.SetPathValue(k, v)
+				}
+				req = req.WithContext(context.WithValue(req.Context(), workerCtxKey{}, "w1"))
+				rec := httptest.NewRecorder()
+				(&Server{hub: h}).workerShardOut(rec, req)
+
+				e := <-ended
+				taken, got := rec.Code == http.StatusNoContent, e.err == nil && e.res.ExitCode == 3
+				if taken != got {
+					t.Fatalf("the worker was answered %d, and RunShard = %+v, %v", rec.Code, e.res, e.err)
+				}
+			})
+		})
+	}
 }
