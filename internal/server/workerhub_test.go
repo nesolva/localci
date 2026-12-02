@@ -207,16 +207,18 @@ type readFunc func([]byte) (int, error)
 
 func (f readFunc) Read(p []byte) (int, error) { return f(p) }
 
-// The primary finds the shard before it reads the end the worker sends. The shard can be given up in between, and then
-// the worker must not be told its end was taken: a 204 means RunShard returns that result.
+// A 204 to a worker's end means RunShard returns that result. The primary finds the shard before it reads the end,
+// and the shard can be given up in between: then the worker must not be told its end was taken.
 func TestShardOutNeverAnswersTakenForAnEndItDrops(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		giveUp func(h *WorkerHub, cancel context.CancelFunc)
+		taken  bool
 	}{
-		{"the worker was revoked", func(h *WorkerHub, _ context.CancelFunc) { h.dropWorker("w1") }},
-		{"the worker went silent", func(h *WorkerHub, _ context.CancelFunc) { time.Sleep(2 * h.LostAfter); synctest.Wait() }},
-		{"the run was cancelled", func(_ *WorkerHub, cancel context.CancelFunc) { cancel(); synctest.Wait() }},
+		{"nothing happens", func(*WorkerHub, context.CancelFunc) {}, true},
+		{"the worker was revoked", func(h *WorkerHub, _ context.CancelFunc) { h.dropWorker("w1") }, false},
+		{"the worker went silent", func(h *WorkerHub, _ context.CancelFunc) { time.Sleep(2 * h.LostAfter); synctest.Wait() }, false},
+		{"the run was cancelled", func(_ *WorkerHub, cancel context.CancelFunc) { cancel(); synctest.Wait() }, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -252,7 +254,7 @@ func TestShardOutNeverAnswersTakenForAnEndItDrops(t *testing.T) {
 
 				e := <-ended
 				taken, got := rec.Code == http.StatusNoContent, e.err == nil && e.res.ExitCode == 3
-				if taken != got {
+				if taken != c.taken || got != c.taken {
 					t.Fatalf("the worker was answered %d, and RunShard = %+v, %v", rec.Code, e.res, e.err)
 				}
 			})
