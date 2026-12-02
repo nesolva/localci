@@ -1,0 +1,1 @@
+{"suite":"e2e","configured":true,"tests":[{"id":"t1","file":"tests/cart.spec.ts","title":"checkout › pays with saved card","measured":true,"files":["src/cart.ts","src/pay.ts"]},{"id":"t3","file":"tests/refund.spec.ts","title":"refund › returns the full amount","measured":false,"files":[]}]}

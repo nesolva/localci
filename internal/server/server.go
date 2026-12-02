@@ -119,6 +119,7 @@ func New(d Deps) *Server {
 		mux.Handle("POST /runs/{run}/hooks/", d.Suites.Handler())
 	}
 	mux.Handle("GET /api/flows", flow.APIHandler(d.Store))
+	mux.HandleFunc("GET /api/map", s.testMap)
 	s.handler = s.guard(mux, true)
 	s.sock = s.guard(mux, false)
 	return s
