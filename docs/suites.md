@@ -48,6 +48,7 @@ never polled). `localci doctor` lists each `path` and whether it is a git checko
 | `isolation` | `isolated` (default), `shared-db`, `tenant` or `auto`; see [isolation levels](isolation.md). |
 | `timeout` | Longest a run may take, such as `10m`; 60 minutes when not set, `0` turns it off. Time spent queued behind other runs does not count. A run it stops ends failed with `timed out after <d>`, and `wait` exits 4. |
 | `exclusive` | `true` stops other work while the suite runs. |
+| `coverage` | Optional. How a stack service reports which of its files a test ran; see [coverage](#coverage). |
 
 ## How a run ends
 
@@ -58,6 +59,40 @@ command exited with code 1`.
 
 A failed test explains a bad end by itself, so a test that fails in its shard and passes alone does not fail the run.
 Reruns of failed tests are not checked: a threshold meant for the whole suite does not fit a few tests alone.
+
+## Coverage
+
+localci stores, per test, which files it reached the last time that was measured. `localci run --affected` chooses
+tests from it, and `localci map` shows it. It comes from two places, which add up:
+
+- **The runner's `coverage` event** (see [the report protocol](protocol.md)). The Playwright package sends it for the
+  browser code a test ran; nothing is needed here.
+- **The suite's `coverage` backends**, for services of its `stack`:
+
+```yaml
+    coverage:
+      - stack: api                 # a service of this suite's stack
+        reset: curl -s -X POST 'localhost:{{port "api"}}/__coverage/reset'        # before every test
+        dump: curl -s 'localhost:{{port "api"}}/__coverage' > "$LOCALCI_COVERAGE_FILE"   # after every test
+        format: lcov               # files, lcov, jacoco-xml or v8
+```
+
+`dump` and `format` are required. The dump leaves its report in `$LOCALCI_COVERAGE_FILE`, or prints it.
+
+Only a test that passed teaches anything, and a run of a pull request from a fork teaches nothing. A run on the default
+branch replaces what was stored for a test; any other run only adds to it. A test whose files cannot all be placed in
+the suite's repositories teaches nothing, and a run on the default branch drops what was stored for it. `--affected`
+always runs a test that has no coverage.
+
+Tests run on [workers](workers.md): coverage the runner reports is counted when it names files relative to a
+repository (an absolute path in the worker's checkout cannot be placed). Backends are collected on the server's
+machine only, so in a suite with `coverage` backends a test run on a worker is not measured, and a run on the default
+branch drops what was stored for it.
+
+`localci map [--suite s] (--file <path>... | --test <id>...) [--json]` reads the stored map and runs nothing. Paths are
+relative to the repository; in a suite of several repositories `owner/name:path` names one of them. The tests it counts
+as without coverage are those that stored runs of the suite have seen, a renamed or deleted one included until those
+runs are pruned.
 
 ## The environment of a run
 
