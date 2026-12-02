@@ -208,9 +208,10 @@ func (h *WorkerHub) RunShard(ctx context.Context, job suite.RemoteJob, sink suit
 	select {
 	case <-a.claimed:
 	case <-timer.C:
-		select {
-		case <-a.claimed: // claimed at the last moment
-		default:
+		h.mu.Lock()
+		unclaimed := h.withdrawLocked(a)
+		h.mu.Unlock()
+		if unclaimed {
 			return suite.RemoteResult{}, suite.ErrNoWorker
 		}
 	case <-ctx.Done():
@@ -227,7 +228,12 @@ func (h *WorkerHub) RunShard(ctx context.Context, job suite.RemoteJob, sink suit
 			gone := !h.aliveLocked(a.worker)
 			h.mu.Unlock()
 			if gone {
-				return suite.RemoteResult{}, suite.ErrWorkerLost
+				select {
+				case o := <-a.done: // it ended before it was lost
+					return o.res, o.err
+				default:
+					return suite.RemoteResult{}, suite.ErrWorkerLost
+				}
 			}
 		case <-ctx.Done():
 			return suite.RemoteResult{}, ctx.Err()
@@ -239,11 +245,20 @@ func (h *WorkerHub) RunShard(ctx context.Context, job suite.RemoteJob, sink suit
 func (h *WorkerHub) remove(a *assignment) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if i := slices.Index(h.queue, a); i >= 0 {
-		h.queue = slices.Delete(h.queue, i, i+1)
-	}
+	h.withdrawLocked(a)
 	delete(h.active, a.key)
 	h.signalLocked()
+}
+
+// withdrawLocked takes the assignment out of the queue and reports whether it was there. After true no worker can
+// claim it; false means one already did. Asking and taking it out are one step under the lock claim holds.
+func (h *WorkerHub) withdrawLocked(a *assignment) bool {
+	i := slices.Index(h.queue, a)
+	if i < 0 {
+		return false
+	}
+	h.queue = slices.Delete(h.queue, i, i+1)
+	return true
 }
 
 func (h *WorkerHub) finish(a *assignment, res suite.RemoteResult, err error) {
