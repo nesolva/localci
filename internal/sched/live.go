@@ -16,6 +16,9 @@ type live struct {
 	mode  Mode
 	th    Thresholds
 
+	memoryLimit   uint64 // an upper limit of the user's on what localci holds, in bytes; 0 = none
+	memoryUnknown bool   // the machine's memory could not be worked out when the scheduler was set up
+
 	// reading serializes the reads of the probe. It is taken before mu and never while holding it, so a slow
 	// probe does not hold up Stats.
 	reading sync.Mutex
@@ -45,6 +48,14 @@ func (s *Scheduler) WithMachine(probe machine.Probe, clock machine.Clock, opts .
 	s.live = m
 	return s
 }
+
+// WithMemoryLimit keeps a memory limit that the user set as an upper limit once the machine's own memory is known:
+// localci then holds no more than the smaller of this and the RAM less the reserve. 0 sets no limit of the user's.
+func WithMemoryLimit(bytes uint64) MachineOption { return func(m *live) { m.memoryLimit = bytes } }
+
+// WithMemoryUnknown says that the memory of the machine could not be worked out. While the machine's own reading does
+// not give it either, work starts one at a time instead of without a limit.
+func WithMemoryUnknown() MachineOption { return func(m *live) { m.memoryUnknown = true } }
 
 // gating reports whether machine decisions bind admission.
 func (s *Scheduler) gating() bool { return s.live != nil && s.live.mode == ModeOn }
@@ -163,6 +174,7 @@ type limits struct {
 	reserve      uint64
 	memCeil      uint64 // memory localci may hold in all
 	memCeilKnown bool
+	memoryKnown  bool   // the machine's total memory is known
 	avail        uint64 // memory that can be had without pushing other processes' memory out
 	availKnown   bool
 
@@ -184,6 +196,10 @@ func (s *Scheduler) limits() limits {
 	switch {
 	case totalKnown:
 		l.memCeil, l.memCeilKnown = satSub(total, l.reserve), true
+		if m.memoryLimit > 0 {
+			l.memCeil = min(l.memCeil, m.memoryLimit)
+		}
+		l.memoryKnown = true
 	case s.memory > 0:
 		l.memCeil, l.memCeilKnown = s.memory, true
 	}

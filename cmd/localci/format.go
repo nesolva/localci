@@ -102,10 +102,29 @@ func runLine(r server.Run) string {
 		if r.ETAMS > 0 {
 			parts = append(parts, fmtETA(r.ETAMS))
 		}
+		if w := waitingText(r); w != "" {
+			parts = append(parts, w)
+		}
 		parts = append(parts, "localci wait "+r.ID)
 		return strings.Join(parts, " · ")
 	}
 	return finishedLine(r, r.Kind == store.KindCheck)
+}
+
+// waitingText is what a queued run waits for: `waiting: load 37.0 is over 18.0`. It comes from the machine and from
+// whatever the machine reported, so it is cleaned like any text of a report. Empty for a run that is not waiting.
+func waitingText(r server.Run) string {
+	if r.State != store.StateQueued || r.Waiting == nil {
+		return ""
+	}
+	text := trim(r.Waiting.Detail, 100)
+	if text == "" {
+		text = trim(r.Waiting.Why, 20)
+	}
+	if text == "" {
+		return ""
+	}
+	return "waiting: " + text
 }
 
 // finishedLine is `#42 failed 2/128 · 5m12s · localci show 42`; named adds the suite or check, for lists.

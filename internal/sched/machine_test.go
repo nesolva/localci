@@ -392,6 +392,46 @@ func TestProbeMissingSignalDoesNotLimit(t *testing.T) {
 	r.admitted(r.start(cpus(1, gibBytes)))
 }
 
+// A memory limit the user set stays an upper limit when the machine's RAM is known: it only ever lowers the ceiling.
+func TestMemoryLimitStaysAnUpperLimit(t *testing.T) {
+	r := newRig(t, 8, WithMemoryLimit(4*gibBytes))
+	g := r.admitted(r.start(cpus(1, 5*gibBytes)))
+	if want := "runs alone: needs 5.0 GiB of memory, machine has 4.0 GiB"; g.Note() != want {
+		t.Fatalf("note = %q, want %q", g.Note(), want)
+	}
+	g.Release()
+	if c := r.s.Capacity().Memory; c != 4*gibBytes {
+		t.Fatalf("capacity = %d, want the user's 4 GiB", c)
+	}
+
+	// A limit above what the machine allows changes nothing.
+	r = newRig(t, 8, WithMemoryLimit(64*gibBytes))
+	r.admitted(r.start(cpus(1, gibBytes)))
+	if c, want := r.s.Capacity().Memory, uint64(16*gibBytes)-derivedReserve(16*gibBytes); c != want {
+		t.Fatalf("capacity = %d, want %d", c, want)
+	}
+}
+
+// Memory that could not be worked out is no limit at all for the figures, but work starts one at a time.
+func TestMemoryUnknownAdmitsOneAtATime(t *testing.T) {
+	r := newRig(t, 8, WithMemoryUnknown())
+	r.set(func(s *machine.Sample) { s.MemTotal, s.MemAvailable = machine.Value[uint64]{}, machine.Value[uint64]{} })
+	first := r.admitted(r.start(cpus(1, gibBytes)))
+	second := r.start(cpus(1, gibBytes))
+	if head := r.waitsFor(WhyProbe); !strings.Contains(head.Detail, "memory is unknown") {
+		t.Fatalf("detail = %q", head.Detail)
+	}
+	first.Release()
+	r.admitted(second).Release()
+
+	// Once the machine says how much memory it has, the figures decide again.
+	r.set(func(s *machine.Sample) { *s = calm() })
+	r.clock.Advance(time.Hour)
+	a := r.admitted(r.start(cpus(1, gibBytes)))
+	r.admitted(r.start(cpus(1, gibBytes)))
+	a.Release()
+}
+
 // A request larger than the machine, or an exclusive one, runs alone and says so; it takes the machine and holds back
 // what is behind it.
 func TestOversizedRunsAloneAndSaysSo(t *testing.T) {
