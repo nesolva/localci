@@ -13,10 +13,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/nesolva/localci/internal/capacity"
 	"github.com/nesolva/localci/internal/config"
+	"github.com/nesolva/localci/internal/machine"
+	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/server"
 	"github.com/nesolva/localci/internal/worker"
 )
@@ -59,6 +62,12 @@ func cmdWorker(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Reading the machine (Docker included) waits until a command needs it, so a usage error is quick.
+	view := sync.OnceValue(func() (v hostView) {
+		v.machine = capacity.Detect(ctx)
+		v.settings, v.reserve = workerSettings(v.machine, stderr)
+		return v
+	})
 
 	if sub == "join" {
 		if len(pos) != 1 || *token == "" || *fingerprint == "" {
@@ -83,7 +92,7 @@ func cmdWorker(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "localci worker: name %q must be 1-40 letters, digits, - or _\n", *name)
 			return exitUsage
 		}
-		c, err := worker.Join(ctx, pos[0], *token, *fingerprint, *name, workerCapacity(*capFlag))
+		c, err := worker.Join(ctx, pos[0], *token, *fingerprint, *name, workerCapacity(*capFlag, view().machine, view().reserve))
 		if err != nil {
 			fmt.Fprintf(stderr, "localci worker: %v\n", err)
 			return exitInfra
@@ -105,7 +114,11 @@ func cmdWorker(args []string, stdout, stderr io.Writer) int {
 	}
 	logger := log.New(stderr, "", log.LstdFlags)
 	logger.Printf("worker %s taking shards from %s", c.Name, c.URL)
-	err = worker.Run(ctx, worker.Options{DataDir: *dataDir, Config: c, Capacity: workerCapacity(*capFlag), Log: logger})
+	o := worker.Options{DataDir: *dataDir, Config: c, Capacity: workerCapacity(*capFlag, view().machine, view().reserve), Log: logger}
+	if g := workerGate(view().settings); g != nil {
+		o.Machine, o.GateOptions = machine.New(machine.SystemClock), g
+	}
+	err = worker.Run(ctx, o)
 	switch {
 	case errors.Is(err, worker.ErrRevoked):
 		fmt.Fprintf(stderr, "localci worker: %v\n", err)
@@ -117,12 +130,52 @@ func cmdWorker(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-func workerCapacity(flagged int) int {
+type hostView struct {
+	machine  capacity.Machine
+	settings config.Config
+	reserve  uint64
+}
+
+// workerSettings reads the capacity settings the worker's machine has, which are the ones every other localci command
+// on it reads. A file that cannot be read leaves the defaults and says so: the worker's own work does not depend on it.
+func workerSettings(m capacity.Machine, stderr io.Writer) (settings config.Config, reserve uint64) {
+	eff, err := config.Load(config.Options{Machine: m})
+	if err != nil {
+		fmt.Fprintf(stderr, "localci worker: using the default capacity settings: %v\n", err)
+		settings.Capacity.Gate, settings.Capacity.MaxLoad = "on", 1.5
+		return settings, capacity.Reserve(m.TotalMemory)
+	}
+	return eff.Config, eff.Capacity.Reserve
+}
+
+// workerGate says how the worker asks its machine before it claims a shard, from the capacity settings. Nil means
+// it does not ask (capacity.gate: off).
+func workerGate(c config.Config) []sched.MachineOption {
+	mode := sched.ModeOn
+	switch c.Capacity.Gate {
+	case "off":
+		return nil
+	case "warn":
+		mode = sched.ModeWarn
+	}
+	th := sched.DefaultThresholds()
+	th.Reserve = c.Capacity.Reserve
+	if c.Capacity.MaxLoad > 0 {
+		// The gate closes at the limit and counts the load as calm again at two thirds of it, as the defaults do.
+		th.Load, th.LoadReopen = c.Capacity.MaxLoad, c.Capacity.MaxLoad*2/3
+	}
+	return []sched.MachineOption{sched.WithMode(mode), sched.WithThresholds(th)}
+}
+
+// workerCapacity is how many shards the worker takes at once: what was asked for, else what the machine can hold
+// from its total memory less the reserve. It does not depend on what happens to be free when the worker starts, so a
+// busy start does not leave it small for ever. A total that cannot be read gives one.
+func workerCapacity(flagged int, m capacity.Machine, reserve uint64) int {
 	if flagged > 0 {
 		return flagged
 	}
-	m := capacity.Detect(context.Background())
-	_, jobs := capacity.Slots(m.CPUs, m.FreeMemory, m.DockerMemory)
+	usable := capacity.UsableMemory(m.TotalMemory, reserve)
+	_, jobs := capacity.SlotsFor(m.CPUs, usable, m.DockerMemory, usable == 0)
 	return jobs
 }
 
