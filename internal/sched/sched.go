@@ -288,18 +288,27 @@ func (s *Scheduler) remove(w *waiter) {
 // when someone waits; the loop (tick) also reads while work runs, so that a reading is never old when the next
 // request arrives.
 func (s *Scheduler) pump(tick bool) {
-	if s.live != nil {
+	for {
+		if s.live != nil {
+			s.mu.Lock()
+			read := len(s.queue) > 0 || (tick && len(s.grants) > 0)
+			s.mu.Unlock()
+			if read {
+				s.refresh()
+			}
+		}
 		s.mu.Lock()
-		read := len(s.queue) > 0 || (tick && len(s.grants) > 0)
+		before := len(s.grants)
+		s.dispatch()
+		s.watch()
+		// Granting the head may put a request at the head that needs Docker figures the last reading has not got: read
+		// them now instead of at the next tick. Each turn needs a grant, so this ends.
+		again := s.live != nil && len(s.grants) > before && len(s.queue) > 0 && !s.live.fresh(s.wantsDocker())
 		s.mu.Unlock()
-		if read {
-			s.refresh()
+		if !again {
+			return
 		}
 	}
-	s.mu.Lock()
-	s.dispatch()
-	s.watch()
-	s.mu.Unlock()
 }
 
 // hold is what keeps a request from starting; the zero hold lets it start.
@@ -434,10 +443,8 @@ func (s *Scheduler) runsAlone(w *waiter, lim limits) (bool, string) {
 		return true, fmt.Sprintf("runs alone: needs %s, machine has %s", cpuText(w.milli), cpuText(s.cpus*1000))
 	case lim.memCeilKnown && w.memory > lim.memCeil:
 		return true, fmt.Sprintf("runs alone: needs %s of memory, machine has %s", gib(w.memory), gib(lim.memCeil))
-	case w.docker > 0 && lim.dockerOK && w.docker > lim.dockerCeil:
-		return true, fmt.Sprintf("runs alone: needs %s of Docker memory, Docker has %s", gib(w.docker), gib(lim.dockerCeil))
 	}
-	return false, ""
+	return dockerAlone(w, lim)
 }
 
 // fit is the CPU, memory and Docker conditions for a request that fits the machine.
@@ -458,17 +465,7 @@ func (s *Scheduler) fit(w *waiter, lim limits) hold {
 				gib(w.memory), gib(lim.avail), gib(lim.reserve), gib(unused))}
 		}
 	}
-	if w.docker > 0 && lim.dockerOK {
-		if s.usedDocker+w.docker > lim.dockerCeil {
-			return hold{WhyMemory, fmt.Sprintf("needs %s of Docker memory, localci holds %s of the %s it may use", gib(w.docker), gib(s.usedDocker), gib(lim.dockerCeil))}
-		}
-		// What runs has no way to report its Docker memory, so all that it reserved counts as not yet used.
-		if w.docker+lim.dockerReserve+s.usedDocker > lim.dockerFree {
-			return hold{WhyMemory, fmt.Sprintf("needs %s of Docker memory, %s is free less %s kept back and %s that running work has yet to use",
-				gib(w.docker), gib(lim.dockerFree), gib(lim.dockerReserve), gib(s.usedDocker))}
-		}
-	}
-	return hold{}
+	return s.dockerHold(w, lim)
 }
 
 // cut makes a request that runs alone hold what the machine has, no more. The caller holds mu.
@@ -487,16 +484,6 @@ func (s *Scheduler) cut(w *waiter, lim limits) {
 	if lim.dockerOK {
 		w.docker = min(w.docker, lim.dockerCeil)
 	}
-}
-
-// wantsDocker reports whether anyone in the line needs the Docker figures.
-func (s *Scheduler) wantsDocker() bool {
-	for _, w := range s.queue {
-		if w.docker > 0 {
-			return true
-		}
-	}
-	return false
 }
 
 func gib(n uint64) string { return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30)) }

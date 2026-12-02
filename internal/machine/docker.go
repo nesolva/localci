@@ -24,10 +24,42 @@ const (
 	dockerParallel = 8
 )
 
+// LocalciLabel is the label, and LocalciLabelValue its value, that localci puts on the containers it starts. The
+// probe counts what the labelled containers use apart from the rest.
+const (
+	LocalciLabel      = "localci"
+	LocalciLabelValue = "1"
+)
+
 type dockerReading struct {
-	state       DockerState
-	total, used Value[uint64]
-	err         error
+	state             DockerState
+	total, used, ours Value[uint64]
+	err               error
+}
+
+// DockerError is a failure to read Docker, as opposed to the host.
+type DockerError struct{ Err error }
+
+func (e *DockerError) Error() string { return "docker: " + e.Err.Error() }
+func (e *DockerError) Unwrap() error { return e.Err }
+
+// DockerOnly reports whether err, and every error joined in it, is a failure to read Docker: the host itself was read.
+func DockerOnly(err error) bool {
+	switch e := err.(type) {
+	case nil:
+		return false
+	case *DockerError:
+		return true
+	case interface{ Unwrap() []error }:
+		parts := e.Unwrap()
+		for _, p := range parts {
+			if !DockerOnly(p) {
+				return false
+			}
+		}
+		return len(parts) > 0
+	}
+	return false
 }
 
 // dockerProbe asks the daemon over its unix socket what it has and what its containers use.
@@ -68,7 +100,7 @@ func (d *dockerProbe) read(ctx context.Context) dockerReading {
 	}
 	r := d.query(ctx)
 	if err := ctx.Err(); err != nil {
-		return dockerReading{err: fmt.Errorf("docker: %w", err)}
+		return dockerReading{err: &DockerError{err}}
 	}
 	d.last, d.lastAt = r, now
 	return r
@@ -77,18 +109,18 @@ func (d *dockerProbe) read(ctx context.Context) dockerReading {
 func (d *dockerProbe) query(ctx context.Context) dockerReading {
 	socket, err := findSocket(d.sockets)
 	if err != nil {
-		return dockerReading{err: fmt.Errorf("docker: %w", err)}
+		return dockerReading{err: &DockerError{err}}
 	}
 	if socket == "" {
 		return dockerReading{state: DockerAbsent}
 	}
 	ctx, cancel := context.WithTimeout(ctx, dockerTimeout)
 	defer cancel()
-	total, used, err := askDocker(ctx, socket)
+	total, used, ours, err := askDocker(ctx, socket)
 	if err != nil {
-		return dockerReading{err: fmt.Errorf("docker: %w", err)}
+		return dockerReading{err: &DockerError{err}}
 	}
-	return dockerReading{state: DockerOK, total: Known(total), used: Known(used)}
+	return dockerReading{state: DockerOK, total: Known(total), used: Known(used), ours: Known(ours)}
 }
 
 // findSocket returns the first path that is a socket, or "" when none is. A path that cannot be examined is an error:
@@ -109,9 +141,10 @@ func findSocket(paths []string) (string, error) {
 
 var errNotFound = errors.New("status 404")
 
-// askDocker returns the memory the daemon has and the memory its running containers use. A container that cannot be
+// askDocker returns the memory the daemon has, the memory its running containers use and, of that, what the containers
+// that localci labelled use. A container that cannot be
 // measured fails the whole reading, because a sum without it would show memory as free that is not.
-func askDocker(ctx context.Context, socket string) (total, used uint64, err error) {
+func askDocker(ctx context.Context, socket string) (total, used, ours uint64, err error) {
 	// Without keep-alives no connection, and none of the goroutines serving it, outlives the reading.
 	client := &http.Client{Transport: &http.Transport{
 		DisableKeepAlives: true,
@@ -123,16 +156,17 @@ func askDocker(ctx context.Context, socket string) (total, used uint64, err erro
 
 	var info struct{ MemTotal uint64 }
 	if err := getJSON(ctx, client, "/info", &info); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	if info.MemTotal == 0 {
-		return 0, 0, errors.New("/info: no MemTotal")
+		return 0, 0, 0, errors.New("/info: no MemTotal")
 	}
 	var containers []struct {
-		ID string `json:"Id"`
+		ID     string `json:"Id"`
+		Labels map[string]string
 	}
 	if err := getJSON(ctx, client, "/containers/json", &containers); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -158,14 +192,17 @@ func askDocker(ctx context.Context, socket string) (total, used uint64, err erro
 				}
 			default:
 				used += n
+				if c.Labels[LocalciLabel] == LocalciLabelValue {
+					ours += n
+				}
 			}
 		})
 	}
 	wg.Wait()
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
-	return info.MemTotal, used, nil
+	return info.MemTotal, used, ours, nil
 }
 
 // containerMemory is the memory one container uses, counted as `docker stats` does: without the inactive file cache.
