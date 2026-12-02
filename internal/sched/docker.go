@@ -9,9 +9,13 @@ import "fmt"
 // A container that localci labelled counts as observed: its memory is already in what the VM uses, so the reservation
 // of the work that runs is lowered by it. The rest of what a suite starts carries no label and cannot be told from
 // anybody's container, so its reservation counts in full. That overcounts a suite whose containers are not labelled
-// (their memory counts once as used and once as reserved), and it is the safe side: a stack may then wait for another
-// that would have fitted, never the other way round. Labelled memory is not attributed to a run: it lowers the sum of
-// the reservations, and a leftover labelled container of an earlier run lowers it too.
+// (their memory counts once as used and once as reserved): a stack may wait for another that would have fitted.
+//
+// Labelled memory is not attributed to a run, because a request does not say which run it is for: it lowers the sum of
+// the reservations as a whole. That can undercount, which the ceiling (what localci holds, against the VM's size)
+// still bounds: a leftover labelled container of an earlier run, or of another localci on the same daemon, lowers the
+// reservations of runs that have not materialized; and a run that uses more than it reserved hides another's unused
+// reservation.
 //
 // Only a request with a Docker cost is held, and only a request at the head of the line makes the scheduler ask Docker.
 // Without Docker on the machine the condition does not apply. When Docker should answer and does not, Docker work
