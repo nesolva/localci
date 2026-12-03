@@ -116,7 +116,7 @@ func (s *Server) testMap(w http.ResponseWriter, r *http.Request) {
 	for _, p := range asked {
 		f := MapFile{Path: p, Tests: []MapRef{}}
 		for _, id := range all {
-			if reaches(entries[id].Files, p) {
+			if reaches(entries[id].Files, p, sd.Repos) {
 				f.Tests = append(f.Tests, MapRef{ID: id, File: seen[id].File, Title: seen[id].Title})
 			}
 		}
@@ -189,11 +189,19 @@ func repoPaths(files []string) (clean []string, bad string) {
 	return clean, ""
 }
 
-// reaches says whether a stored set ("owner/name:path") holds p, given with or without its repository.
-func reaches(files []string, p string) bool {
+// reaches says whether a stored set ("owner/name:path") holds p, given with or without its repository. Only one of
+// the suite's repositories is cut off the front: a path may hold ":" itself.
+func reaches(files []string, p string, repos []string) bool {
 	return slices.ContainsFunc(files, func(f string) bool {
-		_, rel, _ := strings.Cut(f, ":")
-		return f == p || rel == p
+		if f == p {
+			return true
+		}
+		for _, r := range repos {
+			if rel, ok := strings.CutPrefix(f, r+":"); ok && rel == p {
+				return true
+			}
+		}
+		return false
 	})
 }
 

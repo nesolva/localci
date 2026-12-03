@@ -221,6 +221,7 @@ func (h *WorkerHub) RunShard(ctx context.Context, job suite.RemoteJob, sink suit
 			return suite.RemoteResult{}, suite.ErrNoWorker
 		}
 	case <-ctx.Done():
+		a.settle() // a claim may have raced the cancel: refuse an end nobody reads, as the loop below does
 		return suite.RemoteResult{}, ctx.Err()
 	}
 	tick := time.NewTicker(max(h.LostAfter/10, 10*time.Millisecond))

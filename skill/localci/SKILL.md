@@ -49,7 +49,8 @@ The loop is **run, wait, show, triage, fix, run --failed**.
   gates main, so run it once before you call the work done.
 - **Test map.** Before you change a file, `localci map --file src/cart.ts` says which tests are known to reach it, grouped
   by test file with their titles, and `localci map --test <id>` which files a test reached. It reads stored coverage and
-  runs nothing. Coverage is per file, not per behaviour: read the titles to know which case a test covers. A test with no
+  runs nothing. In a suite with several repositories, name the file as `owner/name:path` (a bare path matches it in any
+  of them). Coverage is per file, not per behaviour: read the titles to know which case a test covers. A test with no
   coverage yet could reach anything, and `no coverage is configured` is not "no tests".
 - **Flows.** Before you write login, sign-up or other setup steps in a test, run `localci flows`: one line per reusable
   flow with its inputs, outputs, how many tests use it and how long it takes. Call the one that exists
