@@ -18,6 +18,9 @@ import (
 // claimPoll is how long a claim waits for a shard before answering 204 (the worker asks again).
 const claimPoll = 20 * time.Second
 
+// notAssigned answers a worker's call about a shard that is not, or no longer, its own.
+const notAssigned = "this shard is not assigned to you (any more)"
+
 // workerClaim hands the calling worker a shard it has room for. 204: none yet.
 func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 	wait := claimPoll
@@ -42,7 +45,7 @@ func (s *Server) workerShardOut(w http.ResponseWriter, r *http.Request) {
 		a = s.hub.assignmentOf(name, r.PathValue("run"), shardN, gen)
 	}
 	if a == nil {
-		fail(w, http.StatusConflict, "this shard is not assigned to you (any more)")
+		fail(w, http.StatusConflict, notAssigned)
 		return
 	}
 	s.hub.touch(name)
@@ -61,8 +64,10 @@ func (s *Server) workerShardOut(w http.ResponseWriter, r *http.Request) {
 		err = a.sink.Artifacts(r.Body)
 	case "done":
 		var res suite.RemoteResult
-		if err = json.NewDecoder(r.Body).Decode(&res); err == nil {
-			s.hub.finish(a, res, nil)
+		// The shard can be given up while the end is read: 204 only for an end RunShard gets.
+		if err = json.NewDecoder(r.Body).Decode(&res); err == nil && !s.hub.finish(a, res, nil) {
+			fail(w, http.StatusConflict, notAssigned)
+			return
 		}
 	default:
 		fail(w, http.StatusNotFound, "no such shard call")

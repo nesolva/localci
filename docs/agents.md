@@ -51,12 +51,13 @@ the screenshot and trace.
 |---|---|
 | `localci run --affected --wait` | only the tests the diff can reach; `--explain` says why, running nothing |
 | `localci flows` | reusable setup flows, so the agent calls one instead of rewriting it |
+| `localci map --file <path>` | which tests are [known to reach a file](suites.md#coverage), from stored coverage; runs nothing |
 | `localci run --checks --wait` | the pull-request checks of this checkout |
 | `localci triage <id> --apply` | applies a proposed selector fix to the working tree; never commits |
 | `localci findings` | what the [nightly exploratory agent](explore.md) found |
 | `localci status`, `queue`, `runs`, `logs`, `eta`, `wait` | what is running and how runs ended |
 
-Every list stops at 10 lines and says how to see more. Add `--json` for one JSON object per line with fixed field
+Every list but `map`'s stops at 10 lines and says how to see more. Add `--json` for one JSON object per line with fixed field
 names, and `--since <cursor>` to see only what is new.
 
 ## What the agent may do on its own

@@ -45,3 +45,44 @@ func TestGhHasTokenIgnoresTheShellsTokenVariables(t *testing.T) {
 		t.Fatal("GITHUB_TOKEN only in this shell must warn")
 	}
 }
+
+// Homebrew links bin/localci to Cellar/localci/<version>/bin/localci and deletes that directory on the next upgrade, so a
+// unit file holding the Cellar path stops the service after `brew upgrade`. opt/localci is the link brew keeps current.
+func TestServiceBinarySurvivesABrewUpgrade(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	prefix, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cellar := filepath.Join(prefix, "Cellar", "localci", "0.2.0")
+	if err := os.MkdirAll(filepath.Join(cellar, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cellar, "bin", "localci"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"bin", "opt"} {
+		if err := os.MkdirAll(filepath.Join(prefix, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../Cellar/localci/0.2.0/bin/localci", filepath.Join(prefix, "bin", "localci")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../Cellar/localci/0.2.0", filepath.Join(prefix, "opt", "localci")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Started through bin/ (macOS reports the link) or as the resolved Cellar path (Linux reports /proc/self/exe).
+	for _, exe := range []string{filepath.Join(prefix, "bin", "localci"), filepath.Join(cellar, "bin", "localci")} {
+		got, err := serviceBinary(exe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := filepath.Join(prefix, "opt", "localci", "bin", "localci"); got != want {
+			t.Errorf("serviceBinary(%s) = %s, want %s", exe, got, want)
+		}
+	}
+}
