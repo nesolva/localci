@@ -53,6 +53,8 @@ func TestMapAnswersFromTheStoreAndWritesNothing(t *testing.T) {
 	if err := st.PutCoverage(ctx, "e2e", []store.CoverageEntry{
 		{Test: "t1", Files: []string{"acme/web:src/x.go"}, Commits: map[string]string{"acme/api": "aaa", "acme/web": "www"}, TS: 20},
 		{Test: "gone", Files: []string{"acme/api:src/x.go"}, Commits: map[string]string{"acme/api": "old"}, TS: 10},
+		// No repository prefix, and a ":" inside the path.
+		{Test: "colon", Files: []string{"src/a:b.ts"}, Commits: map[string]string{"acme/api": "old"}, TS: 5},
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +93,11 @@ func TestMapAnswersFromTheStoreAndWritesNothing(t *testing.T) {
 	}
 	if m.Learnt != (MapLearnt{Newest: 20, Commit: "www"}) {
 		t.Errorf("learnt = %+v, want the newest entry at the test repository's commit", m.Learnt)
+	}
+	// Only a suite repository is cut off the front of a stored entry, not whatever precedes the first ":".
+	if m, _ := get("file=b.ts&file=src/a:b.ts"); len(m.Files) != 2 || len(m.Files[0].Tests) != 0 ||
+		!reflect.DeepEqual(m.Files[1].Tests, []MapRef{{ID: "colon"}}) {
+		t.Errorf("a path with a colon: %+v", m.Files)
 	}
 	if m, _ := get("test=t1"); len(m.Tests) != 1 || !reflect.DeepEqual(m.Tests[0].Files, []string{"acme/web:src/x.go"}) {
 		t.Errorf("with two repositories a file keeps its repository: %+v", m.Tests)
