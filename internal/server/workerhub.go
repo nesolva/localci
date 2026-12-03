@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nesolva/localci/internal/store"
@@ -30,7 +31,12 @@ type assignment struct {
 	since   time.Time // when the worker claimed it
 	claimed chan struct{}
 	done    chan outcome
+	settled atomic.Bool // its one outcome is decided
 }
+
+// settle decides the shard's outcome and reports whether the caller is the one who did: the worker's end, the loss of
+// the worker, or RunShard giving up. Everyone after the first is too late. It takes no lock.
+func (a *assignment) settle() bool { return a.settled.CompareAndSwap(false, true) }
 
 type outcome struct {
 	res suite.RemoteResult
@@ -208,12 +214,14 @@ func (h *WorkerHub) RunShard(ctx context.Context, job suite.RemoteJob, sink suit
 	select {
 	case <-a.claimed:
 	case <-timer.C:
-		select {
-		case <-a.claimed: // claimed at the last moment
-		default:
+		h.mu.Lock()
+		unclaimed := h.withdrawLocked(a)
+		h.mu.Unlock()
+		if unclaimed {
 			return suite.RemoteResult{}, suite.ErrNoWorker
 		}
 	case <-ctx.Done():
+		a.settle() // a claim may have raced the cancel: refuse an end nobody reads, as the loop below does
 		return suite.RemoteResult{}, ctx.Err()
 	}
 	tick := time.NewTicker(max(h.LostAfter/10, 10*time.Millisecond))
@@ -226,10 +234,11 @@ func (h *WorkerHub) RunShard(ctx context.Context, job suite.RemoteJob, sink suit
 			h.mu.Lock()
 			gone := !h.aliveLocked(a.worker)
 			h.mu.Unlock()
-			if gone {
+			if gone && a.settle() { // otherwise an end got in first: it is in done, or about to be
 				return suite.RemoteResult{}, suite.ErrWorkerLost
 			}
 		case <-ctx.Done():
+			a.settle()
 			return suite.RemoteResult{}, ctx.Err()
 		}
 	}
@@ -239,18 +248,30 @@ func (h *WorkerHub) RunShard(ctx context.Context, job suite.RemoteJob, sink suit
 func (h *WorkerHub) remove(a *assignment) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if i := slices.Index(h.queue, a); i >= 0 {
-		h.queue = slices.Delete(h.queue, i, i+1)
-	}
+	h.withdrawLocked(a)
 	delete(h.active, a.key)
 	h.signalLocked()
 }
 
-func (h *WorkerHub) finish(a *assignment, res suite.RemoteResult, err error) {
-	select {
-	case a.done <- outcome{res, err}:
-	default:
+// withdrawLocked takes the assignment out of the queue and reports whether it was there. After true no worker can
+// claim it; false means one already did. Asking and taking it out are one step under the lock claim holds.
+func (h *WorkerHub) withdrawLocked(a *assignment) bool {
+	i := slices.Index(h.queue, a)
+	if i < 0 {
+		return false
 	}
+	h.queue = slices.Delete(h.queue, i, i+1)
+	return true
+}
+
+// finish gives RunShard the shard's outcome. It reports false when the outcome was already decided: this one is dropped,
+// and a worker that sent it must be told so.
+func (h *WorkerHub) finish(a *assignment, res suite.RemoteResult, err error) bool {
+	if !a.settle() {
+		return false
+	}
+	a.done <- outcome{res, err} // buffered, and only one caller gets here
+	return true
 }
 
 // claim waits up to wait for a shard the worker has room for.

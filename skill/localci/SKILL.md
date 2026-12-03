@@ -16,7 +16,7 @@ The loop is **run, wait, show, triage, fix, run --failed**.
 1. `localci run --suite <name> --wait` from inside the repository. Leave `--suite` out when only one suite is configured.
    Without `--wait` it prints one line with the run id and returns at once; then `localci wait <id>` blocks until it ends.
 2. The last line says how it ended: `#42 failed 2/128 · 5m12s · localci show 42`. Exit code: 0 passed, 1 tests failed,
-   2 wrong usage or configuration, 3 infrastructure (server down, run broke before its tests, cancelled, or its stack or tenant flow broke: `infrastructure: <reason>`, not failed tests), 4 timeout.
+   2 wrong usage or configuration, 3 infrastructure (server down, run broke before or around its tests, cancelled, or its stack or tenant flow broke: `infrastructure: <reason>`, not failed tests), 4 timeout.
    Exit 2 also means nothing you asked for ran: files, a directory or `--grep` that match no test (`no tests matched
    <filter>`: check the path or the pattern, it is not a pass), or a `--failed` id that is another suite's or has no
    failed tests. Exit 4 is the suite's own timeout (`timed out after <d>`: something hangs or is too slow, read
@@ -41,12 +41,17 @@ The loop is **run, wait, show, triage, fix, run --failed**.
 6. `localci run --failed 42 --wait` reruns only the tests that failed in run 42. When it passes, run the whole suite once
    more before you call the work done.
 
-## While you work: affected tests and flows
+## While you work: affected tests, the test map and flows
 
 - **Affected tests.** While iterating, `localci run --affected --wait` runs only the tests your diff can reach (per-test
   coverage of this suite), and the whole suite when it cannot tell safely. `localci run --affected --explain` runs
   nothing and says why each test was chosen, or why all of them were. It is for the inner loop only: the full suite still
   gates main, so run it once before you call the work done.
+- **Test map.** Before you change a file, `localci map --file src/cart.ts` says which tests are known to reach it, grouped
+  by test file with their titles, and `localci map --test <id>` which files a test reached. It reads stored coverage and
+  runs nothing. In a suite with several repositories, name the file as `owner/name:path` (a bare path matches it in any
+  of them). Coverage is per file, not per behaviour: read the titles to know which case a test covers. A test with no
+  coverage yet could reach anything, and `no coverage is configured` is not "no tests".
 - **Flows.** Before you write login, sign-up or other setup steps in a test, run `localci flows`: one line per reusable
   flow with its inputs, outputs, how many tests use it and how long it takes. Call the one that exists
   (`await flow("login", { user })`) instead of writing the steps again; a flow restored from a checkpoint costs
@@ -58,6 +63,7 @@ The loop is **run, wait, show, triage, fix, run --failed**.
 | Command | Use |
 |---|---|
 | `localci run --affected --wait` | only the tests the diff can reach; `--explain` says why, running nothing |
+| `localci map --file <path>...`, `localci map --test <id>...` | which tests reach these files, or what these tests reached, from stored coverage; runs nothing |
 | `localci flows` | the reusable flows: inputs, outputs, use, time and how often a checkpoint was restored |
 | `localci run --checks --wait` | the pull-request checks of this checkout (the `.github/workflows` jobs), one line per check |
 | `localci run --grep "pays" --wait` | only tests whose file and title match |
@@ -71,11 +77,12 @@ The loop is **run, wait, show, triage, fix, run --failed**.
 | `localci triage 42 --test pays` | the class of one test (its id or part of its title) |
 | `localci runs --flaky` | tests that failed and then passed, with the number of runs in the last 30 days |
 
-Add `--json` to any command for one JSON object per line with stable field names.
+Add `--json` to any command for one JSON object per line with stable field names (`map` prints one object for the whole
+answer).
 
 ## Rules
 
-- Every list stops at 10 lines and says how to see more. Do not pipe output through other tools to shorten it.
+- Every list stops at 10 lines and says how to see more; `map` prints in full. Do not pipe output through other tools to shorten it.
 - Paths in the output are absolute. Open a screenshot or read a log from there when the summary is not enough.
 - A failure line that ends with `class: …` was classified by localci (for example a conflict between tests running in
   parallel). Rerun it alone before changing the app, and say so if it passes. `localci triage` gives the evidence.

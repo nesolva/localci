@@ -1,0 +1,7 @@
+src/cart.ts
+  tests/cart.spec.ts
+    t1  checkout › pays with saved card
+no test known to reach src/unused.ts
+1 of 3 tests have no coverage yet: they could reach any of these files
+coverage last learnt 2026-03-02 10:30 UTC at commit a1b2c3
+coverage the runner reports with relative paths is counted for tests run on workers too

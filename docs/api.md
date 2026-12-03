@@ -30,6 +30,12 @@ A run that failed carries `outcome` when its tests are not the whole story: `tim
 or `no_tests_matched` (files, `grep` or `failed` selected no test). Branch on it, not on `reason`, which is text for
 people. When the run also carries `infra`, it is an infrastructure failure first.
 
+## Test map
+
+| Call | Answer |
+|---|---|
+| `GET /api/map?suite=<s>&file=<path>` or `&test=<id>` | The stored [coverage](suites.md#coverage): `{suite, configured, backends, total, unmeasured, learnt: {newest, commit}, files: [{path, tests: [{id, file, title}]}], tests: [{id, file, title, measured, files}], measured_at}`. `file` and `test` repeat; give exactly one of the two. `suite` may be left out when one is configured. `files` answers `file`, `tests` answers `test`. Times are Unix milliseconds. `404` for an unknown test, `400` for a bad query or suite. It only reads. |
+
 ## Workers
 
 | Call | Answer |

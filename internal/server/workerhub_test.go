@@ -3,10 +3,13 @@ package server
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nesolva/localci/internal/store"
@@ -118,4 +121,176 @@ func TestRevokedWorkerHeartbeatCreatesNothing(t *testing.T) {
 	if present {
 		t.Fatal("live entry exists for a revoked worker")
 	}
+}
+
+// A worker that takes a shard at the very end of the claim wait keeps it: the primary must not also answer that nobody
+// took it, or the shard runs here and on the worker.
+func TestAShardClaimedAsTheClaimWaitEndsRunsOnlyOnTheWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := NewWorkerHub(time.Minute)
+		h.beat("w1", 1)
+		type end struct {
+			res suite.RemoteResult
+			err error
+		}
+		ended := make(chan end, 1)
+		go func() {
+			res, err := h.RunShard(context.Background(), suite.RemoteJob{Run: "1", Shard: 1, Gen: 1}, nil)
+			ended <- end{res, err}
+		}()
+		synctest.Wait()
+
+		// The claim reads the clock with the hub locked, before it takes the shard. It stays there until the claim
+		// wait ends, and then lets RunShard go on to whatever it does about it.
+		h.mu.Lock()
+		h.now = func() time.Time {
+			h.now = time.Now
+			time.Sleep(h.ClaimWait)
+			for range 1000 {
+				runtime.Gosched()
+			}
+			return time.Now()
+		}
+		h.mu.Unlock()
+		if h.claim(context.Background(), "w1", time.Second) == nil {
+			t.Fatal("the worker was given no shard")
+		}
+		synctest.Wait()
+
+		a := h.assignmentOf("w1", "1", 1, 1)
+		if a == nil {
+			t.Fatalf("the worker was given the shard, but RunShard answered %v", (<-ended).err)
+		}
+		h.finish(a, suite.RemoteResult{ExitCode: 3}, nil)
+		if e := <-ended; e.err != nil || e.res.ExitCode != 3 {
+			t.Fatalf("RunShard = %+v, %v, want the worker's result", e.res, e.err)
+		}
+	})
+}
+
+// A worker's end that reached the primary before the worker was given up for lost counts: it was told the end was
+// taken, so its result must not be dropped and the shard run again.
+func TestAnEndThatArrivedBeforeTheWorkerWasLostIsKept(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := NewWorkerHub(time.Minute)
+		h.beat("w1", 1)
+		type end struct {
+			res suite.RemoteResult
+			err error
+		}
+		ended := make(chan end, 1)
+		go func() {
+			res, err := h.RunShard(context.Background(), suite.RemoteJob{Run: "1", Shard: 1, Gen: 1}, nil)
+			ended <- end{res, err}
+		}()
+		if h.claim(context.Background(), "w1", time.Second) == nil {
+			t.Fatal("the worker was given no shard")
+		}
+		synctest.Wait()
+
+		// RunShard's next check of the worker reads the clock: the end arrives then, and the worker's time is over.
+		a := h.assignmentOf("w1", "1", 1, 1)
+		h.mu.Lock()
+		h.now = func() time.Time {
+			h.finish(a, suite.RemoteResult{ExitCode: 3}, nil)
+			return time.Now().Add(h.LostAfter)
+		}
+		h.mu.Unlock()
+		if e := <-ended; e.err != nil || e.res.ExitCode != 3 {
+			t.Fatalf("RunShard = %+v, %v, want the worker's result", e.res, e.err)
+		}
+	})
+}
+
+// readFunc is a request body that does something when the primary reads it.
+type readFunc func([]byte) (int, error)
+
+func (f readFunc) Read(p []byte) (int, error) { return f(p) }
+
+// A 204 to a worker's end means RunShard returns that result. The primary finds the shard before it reads the end,
+// and the shard can be given up in between: then the worker must not be told its end was taken.
+func TestShardOutNeverAnswersTakenForAnEndItDrops(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		giveUp func(h *WorkerHub, cancel context.CancelFunc)
+		taken  bool
+	}{
+		{"nothing happens", func(*WorkerHub, context.CancelFunc) {}, true},
+		{"the worker was revoked", func(h *WorkerHub, _ context.CancelFunc) { h.dropWorker("w1") }, false},
+		{"the worker went silent", func(h *WorkerHub, _ context.CancelFunc) { time.Sleep(2 * h.LostAfter); synctest.Wait() }, false},
+		{"the run was cancelled", func(_ *WorkerHub, cancel context.CancelFunc) { cancel(); synctest.Wait() }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := NewWorkerHub(time.Minute)
+				h.beat("w1", 1)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				type end struct {
+					res suite.RemoteResult
+					err error
+				}
+				ended := make(chan end, 1)
+				go func() {
+					res, err := h.RunShard(ctx, suite.RemoteJob{Run: "1", Shard: 1, Gen: 1}, nil)
+					ended <- end{res, err}
+				}()
+				if h.claim(context.Background(), "w1", time.Second) == nil {
+					t.Fatal("the worker was given no shard")
+				}
+				synctest.Wait()
+
+				body := io.MultiReader(readFunc(func([]byte) (int, error) {
+					c.giveUp(h, cancel)
+					return 0, io.EOF
+				}), strings.NewReader(`{"exit":3}`))
+				req := httptest.NewRequest("POST", "/", body)
+				for k, v := range map[string]string{"run": "1", "shard": "1", "gen": "1", "what": "done"} {
+					req.SetPathValue(k, v)
+				}
+				req = req.WithContext(context.WithValue(req.Context(), workerCtxKey{}, "w1"))
+				rec := httptest.NewRecorder()
+				(&Server{hub: h}).workerShardOut(rec, req)
+
+				e := <-ended
+				taken, got := rec.Code == http.StatusNoContent, e.err == nil && e.res.ExitCode == 3
+				if taken != c.taken || got != c.taken {
+					t.Fatalf("the worker was answered %d, and RunShard = %+v, %v", rec.Code, e.res, e.err)
+				}
+			})
+		})
+	}
+}
+
+// A claim that lands while the run is being cancelled: RunShard returns on the cancel, and an end the worker sends
+// before the shard is removed must be refused, as it is once the shard has been claimed.
+func TestAShardClaimedAsTheRunIsCancelledTakesNoEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := NewWorkerHub(time.Minute)
+		h.beat("w1", 1)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ended := make(chan error, 1)
+		go func() {
+			_, err := h.RunShard(ctx, suite.RemoteJob{Run: "1", Shard: 1, Gen: 1}, nil)
+			ended <- err
+		}()
+		synctest.Wait() // RunShard is queued and waits for a claim
+		h.mu.Lock()
+		a := h.queue[0]
+		// claim has taken the shard off the queue and not yet marked it claimed: the run is cancelled then.
+		h.now = func() time.Time { cancel(); return time.Now() }
+		h.mu.Unlock()
+		if h.claim(context.Background(), "w1", time.Second) == nil {
+			t.Fatal("the worker was given no shard")
+		}
+		synctest.Wait()
+
+		if err := <-ended; !errors.Is(err, context.Canceled) {
+			t.Fatalf("RunShard = %v, want the cancel", err)
+		}
+		if h.finish(a, suite.RemoteResult{ExitCode: 3}, nil) {
+			t.Fatal("an end was taken for a shard RunShard no longer reads")
+		}
+	})
 }

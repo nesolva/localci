@@ -399,7 +399,7 @@ func (ex *execution) runAlone() error {
 	e.close()
 	cost, cpu := e.cost()
 	state := store.StatePassed
-	if runErr != nil {
+	if runErr != nil || ex.endedBadly(0) {
 		state = store.StateFailed
 	}
 	ex.putShard(0, state, log, cost, cpu)

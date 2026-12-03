@@ -50,7 +50,7 @@ func cmdService(args []string, stdout, stderr io.Writer) int {
 	case "install":
 		bin, err := os.Executable()
 		if err == nil {
-			bin, err = filepath.EvalSymlinks(bin)
+			bin, err = serviceBinary(bin)
 		}
 		if err != nil {
 			fmt.Fprintln(stderr, "localci:", err)
@@ -113,6 +113,30 @@ func cmdService(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "localci service: unknown subcommand %q (install, uninstall or status)\n", sub)
 	return exitUsage
+}
+
+// serviceBinary is the path the service unit runs: the resolved executable, except under Homebrew, whose
+// <prefix>/Cellar/<formula>/<version> directory is deleted by the next upgrade. There it is the same file through
+// <prefix>/opt/<formula>, the link Homebrew keeps pointing at the installed version.
+func serviceBinary(exe string) (string, error) {
+	real, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		return "", err
+	}
+	sep := string(filepath.Separator)
+	i := strings.LastIndex(real, sep+"Cellar"+sep)
+	if i < 0 {
+		return real, nil
+	}
+	parts := strings.SplitN(real[i+len(sep+"Cellar"+sep):], sep, 3) // formula, version, path inside the keg
+	if len(parts) != 3 {
+		return real, nil
+	}
+	opt := filepath.Join(real[:i], "opt", parts[0], parts[2])
+	if r, err := filepath.EvalSymlinks(opt); err == nil && r == real {
+		return opt, nil
+	}
+	return real, nil
 }
 
 // ghHasToken says whether `gh` can hand out a token without this shell's environment: the service finds gh on its
