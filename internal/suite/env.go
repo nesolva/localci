@@ -31,9 +31,12 @@ type shardEnv struct {
 	portList []int
 	out      string // $LOCALCI_OUTPUT_DIR of the invocation in progress
 	svcs     []*exec.Service
-	rssKB    int64   // sum of the peaks of every process that ran
-	cpuPct   float64 // same, percent of one core
-	once     sync.Once
+	// What the shard was seen to use. The services of the stack run together and beside the test command, so their
+	// peaks add up; the invocations of the test command (the first run, reruns, memo batches) run one after another,
+	// so only the largest counts.
+	svcKB, invKB   int64
+	svcPct, invPct float64 // percent of one core
+	once           sync.Once
 }
 
 // openEnv clones the database and starts the stack, ready to take the tests in ids.
@@ -196,7 +199,7 @@ func (e *shardEnv) serviceDied(name string, r exec.Result) {
 func (e *shardEnv) close() {
 	e.once.Do(func() {
 		for i := len(e.svcs) - 1; i >= 0; i-- {
-			e.measure(e.svcs[i].Stop())
+			e.measureService(e.svcs[i].Stop())
 		}
 		if e.dbName != "" && !e.shared {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(e.ex.ctx), 30*time.Second)
@@ -216,10 +219,19 @@ func (e *shardEnv) close() {
 	})
 }
 
+// measure records one invocation of the test command: invocations ran one after another, so the cost is the largest.
 func (e *shardEnv) measure(r exec.Result) {
 	e.mu.Lock()
-	e.rssKB += r.PeakRSSKB
-	e.cpuPct += r.PeakCPU
+	e.invKB = max(e.invKB, r.PeakRSSKB)
+	e.invPct = max(e.invPct, r.PeakCPU)
+	e.mu.Unlock()
+}
+
+// measureService records a service of the stack that has stopped: the services ran together, so their peaks add up.
+func (e *shardEnv) measureService(r exec.Result) {
+	e.mu.Lock()
+	e.svcKB += r.PeakRSSKB
+	e.svcPct += r.PeakCPU
 	e.mu.Unlock()
 }
 
@@ -227,7 +239,7 @@ func (e *shardEnv) measure(r exec.Result) {
 func (e *shardEnv) cost() (sched.Cost, float64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return sched.Cost{Memory: uint64(e.rssKB) * 1024}, e.cpuPct / 100
+	return sched.Cost{Memory: uint64(e.svcKB+e.invKB) * 1024}, (e.svcPct + e.invPct) / 100
 }
 
 type invocation struct {

@@ -44,7 +44,8 @@ never polled). `localci doctor` lists each `path` and whether it is a git checko
 | `database` | Optional. Every shard gets a database cloned from a template. `driver: postgres` (with `url`, the connection URL the seed and the stack use, and optionally `container` and `user` to run the Postgres tools inside a running container) or `driver: command` (with `create`, `drop`, `snapshot`). `template.seed` fills the template and `template.key` lists the files that make it rebuild. |
 | `stack` | Optional. Processes started for every shard: `name`, `repo`, `run`, `env`, and `ready` (`http`, `tcp` or `log`, with a `timeout`). |
 | `test` | `repo`, `run` (the command for one shard), `env`, and `list` (how to list tests: NDJSON `{test,file,title,line}`; default `npx --no-install --offline localci-playwright list`, for pytest `python -m localci_pytest list`). |
-| `shards` | A number, or `auto` (from the machine's capacity). Tests are split by measured duration; a suite with fewer tests than shards leaves some shards empty. |
+| `shards` | A number, or `auto` (from the machine's capacity, see [how many shards](#how-many-shards)). Tests are split by measured duration; a suite with fewer tests than shards leaves some shards empty. |
+| `cost` | Optional: what one shard needs, `cpus`, `memory` and `docker_memory`; see [how many shards](#how-many-shards). |
 | `isolation` | `isolated` (default), `shared-db`, `tenant` or `auto`; see [isolation levels](isolation.md). |
 | `timeout` | Longest a run may take, such as `10m`; 60 minutes when not set, `0` turns it off. Time spent queued behind other runs does not count. A run it stops ends failed with `timed out after <d>`, and `wait` exits 4. |
 | `exclusive` | `true` stops other work while the suite runs. |
@@ -59,6 +60,33 @@ command exited with code 1`.
 
 A failed test explains a bad end by itself, so a test that fails in its shard and passes alone does not fail the run.
 Reruns of failed tests are not checked: a threshold meant for the whole suite does not fit a few tests alone.
+
+## How many shards
+
+With `shards: auto` a run gets as many shards as the machine can feed right now: as many as fit its CPUs, its memory
+and the memory of the Docker VM, and never more than the tests. A shard that used 1.1 CPUs counts as 1.1, and a run
+that reran tests does not make the next run look more expensive. The `run.planned` event says what held the count
+down in `limited_by`: `cpu`, `memory`, `docker` or `tests`. When the machine's memory cannot be read, a run plans one
+shard at a time. A fixed `shards: N` is never changed. With `capacity.gate: off` in the [config](config.md) the count follows the
+capacity you configured instead of the machine as it is now.
+
+A suite has no measured cost on its first run, so localci assumes one CPU and 1.5 GiB per shard. Say better with `cost`;
+it counts until the suite has runs of its own, and from then on what was measured wins:
+
+```yaml
+suites:
+  e2e:
+    cost: {cpus: 1.5, memory: 2GiB, docker_memory: 1GiB}
+```
+
+| Key | |
+|---|---|
+| `cpus` | CPUs one shard uses, fractions allowed (`1.5`). |
+| `memory` | Memory one shard uses, such as `2GiB`. |
+| `docker_memory` | Memory one shard asks of the Docker VM. It always wins over what localci would assume. Without it, a suite with a `stack` asks as much as a shard's `memory`, and a suite without a `stack` asks for none. `0` asks for none. |
+
+A `cost` with an unknown key, or a value that is not a number or a size, is refused when the suite is read, and the
+message names the key.
 
 ## Coverage
 

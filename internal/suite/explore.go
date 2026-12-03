@@ -43,12 +43,15 @@ func (ex *execution) exploreRun() (string, error) {
 	if err := os.MkdirAll(ex.logDir, 0o755); err != nil {
 		return "", err
 	}
-	per := ex.shardCost()
-	release, err := d.Sched.Admit(ex.ctx, sched.Cost{CPUs: per.CPUs, Memory: per.Memory})
+	per, err := ex.shardCost()
 	if err != nil {
 		return "", err
 	}
-	defer release()
+	g, err := d.Sched.AdmitGrant(ex.ctx, sched.Request{Cost: admission(per, 1, 1), Label: ex.id})
+	if err != nil {
+		return "", err
+	}
+	defer g.Release()
 	ex.setState(store.StatePreparing)
 	if err := ex.checkout(); err != nil {
 		return "", fmt.Errorf("checkout: %w", err)

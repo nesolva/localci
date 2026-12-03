@@ -1,0 +1,8 @@
+vm.loadavg 2c1f00001e2200001d190000000000000008000000000000
+hw.memsize 0000000006000000
+vm.pagesize 00400000
+vm.page_free_count 23130000
+vm.page_pageable_external_count b7e90200
+vm.page_purgeable_count 111e000000000000
+kern.memorystatus_vm_pressure_level 02000000
+vm.compressor.swapper.swapouts_total e1de140100000000
