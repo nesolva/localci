@@ -90,7 +90,7 @@ machine only, so in a suite with `coverage` backends a test run on a worker is n
 branch drops what was stored for it.
 
 `localci map [--suite s] (--file <path>... | --test <id>...) [--json]` reads the stored map and runs nothing. Paths are
-relative to the repository; in a suite of several repositories `owner/name:path` names one of them. The tests it counts
+relative to the repository; in a suite of several repositories `owner/name:path` names one of them, and a bare path matches that path in any of them. The tests it counts
 as without coverage are those that stored runs of the suite have seen, a renamed or deleted one included until those
 runs are pruned.
 
