@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -199,4 +200,64 @@ func TestAnEndThatArrivedBeforeTheWorkerWasLostIsKept(t *testing.T) {
 			t.Fatalf("RunShard = %+v, %v, want the worker's result", e.res, e.err)
 		}
 	})
+}
+
+// readFunc is a request body that does something when the primary reads it.
+type readFunc func([]byte) (int, error)
+
+func (f readFunc) Read(p []byte) (int, error) { return f(p) }
+
+// A 204 to a worker's end means RunShard returns that result. The primary finds the shard before it reads the end,
+// and the shard can be given up in between: then the worker must not be told its end was taken.
+func TestShardOutNeverAnswersTakenForAnEndItDrops(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		giveUp func(h *WorkerHub, cancel context.CancelFunc)
+		taken  bool
+	}{
+		{"nothing happens", func(*WorkerHub, context.CancelFunc) {}, true},
+		{"the worker was revoked", func(h *WorkerHub, _ context.CancelFunc) { h.dropWorker("w1") }, false},
+		{"the worker went silent", func(h *WorkerHub, _ context.CancelFunc) { time.Sleep(2 * h.LostAfter); synctest.Wait() }, false},
+		{"the run was cancelled", func(_ *WorkerHub, cancel context.CancelFunc) { cancel(); synctest.Wait() }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := NewWorkerHub(time.Minute)
+				h.beat("w1", 1)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				type end struct {
+					res suite.RemoteResult
+					err error
+				}
+				ended := make(chan end, 1)
+				go func() {
+					res, err := h.RunShard(ctx, suite.RemoteJob{Run: "1", Shard: 1, Gen: 1}, nil)
+					ended <- end{res, err}
+				}()
+				if h.claim(context.Background(), "w1", time.Second) == nil {
+					t.Fatal("the worker was given no shard")
+				}
+				synctest.Wait()
+
+				body := io.MultiReader(readFunc(func([]byte) (int, error) {
+					c.giveUp(h, cancel)
+					return 0, io.EOF
+				}), strings.NewReader(`{"exit":3}`))
+				req := httptest.NewRequest("POST", "/", body)
+				for k, v := range map[string]string{"run": "1", "shard": "1", "gen": "1", "what": "done"} {
+					req.SetPathValue(k, v)
+				}
+				req = req.WithContext(context.WithValue(req.Context(), workerCtxKey{}, "w1"))
+				rec := httptest.NewRecorder()
+				(&Server{hub: h}).workerShardOut(rec, req)
+
+				e := <-ended
+				taken, got := rec.Code == http.StatusNoContent, e.err == nil && e.res.ExitCode == 3
+				if taken != c.taken || got != c.taken {
+					t.Fatalf("the worker was answered %d, and RunShard = %+v, %v", rec.Code, e.res, e.err)
+				}
+			})
+		})
+	}
 }

@@ -1,0 +1,6 @@
+t1  tests/cart.spec.ts  checkout › pays with saved card
+  reached when last measured, 2026-03-02 10:30 UTC:
+    src/cart.ts
+    src/pay.ts
+t3  tests/refund.spec.ts  refund › returns the full amount
+  no coverage yet: never measured, or dropped

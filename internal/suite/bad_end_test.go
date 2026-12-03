@@ -54,20 +54,23 @@ func TestABadEndNoFailedTestExplainsFailsTheRun(t *testing.T) {
 	}
 }
 
-// A worker lost after it reported every test but before the end of its report leaves the end unknown: its tests run
-// again somewhere that can say how it ends, each still as its first attempt. An end it did report counts as it is.
+// A worker lost after it reported every test leaves how its command ended unknown, unless the report already says the
+// run is not green: its tests run again somewhere that can say how it ends, each still as its first attempt. A report
+// that ended passed does not tell the exit code, which can still fail the run.
 func TestAWorkerLostBeforeItsEndIsKnownIsNotTakenAsPassed(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		status string // of the last test the worker ran
 		end    string // the end line of its report, if any
+		exit   int    // how the command ends where it runs again
 		again  bool
 		state  string
 	}{
-		{"no end", "passed", "", true, store.StatePassed},
-		{"it ended passed", "passed", "passed", false, store.StatePassed},
-		{"it ended failed", "passed", "failed", false, store.StateFailed},
-		{"no end, a test failed", "failed", "", false, store.StatePassed}, // it fails here, then passes alone
+		{"no end", "passed", "", 0, true, store.StatePassed},
+		{"it ended passed", "passed", "passed", 0, true, store.StatePassed},
+		{"it ended passed, and the command exits 1", "passed", "passed", 1, true, store.StateFailed},
+		{"it ended failed", "passed", "failed", 0, false, store.StateFailed},
+		{"no end, a test failed", "failed", "", 0, false, store.StatePassed}, // it fails here, then passes alone
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := newRig(t, fakeSuite(""), manyTests(), 4)
@@ -77,7 +80,9 @@ func TestAWorkerLostBeforeItsEndIsKnownIsNotTakenAsPassed(t *testing.T) {
 				lost := false
 				once.Do(func() { lost = true })
 				if !lost {
-					return fr.runFake(job, sink)
+					res, err := fr.runFake(job, sink)
+					res.ExitCode = max(res.ExitCode, c.exit)
+					return res, err
 				}
 				now := time.Now().UnixMilli()
 				var b strings.Builder
@@ -102,6 +107,10 @@ func TestAWorkerLostBeforeItsEndIsKnownIsNotTakenAsPassed(t *testing.T) {
 				t.Fatalf("run ended %s %q, want %s", run.State, run.Reason, c.state)
 			}
 			jobs := fr.jobsSnapshot()
+			why := fmt.Sprintf("shard %d: no test failed, but the test command exited with code %d", jobs[0].Shard, c.exit)
+			if c.exit != 0 && !strings.Contains(run.Reason, why) {
+				t.Fatalf("run reason %q, want %q", run.Reason, why)
+			}
 			if again := len(jobs) > 1; again != c.again || again && len(jobs[1].Tests) != len(jobs[0].Tests) {
 				t.Fatalf("jobs given out: %+v, want the shard again: %v", jobs, c.again)
 			}

@@ -111,7 +111,8 @@ func (ex *execution) markRemote(ids []shard.TestID, on bool) {
 const maxRemoteTries = 3
 
 // runRemoteShard runs shard n on a worker. A worker that is lost mid-shard gives back only what it did not
-// report: those tests go to another worker, or run here, and the run does not end infra because of it.
+// report: those tests go to another worker, or run here, and the run does not end infra because of it. When it
+// reported them all but nobody knows whether its command ended well, they all run again.
 func (ex *execution) runRemoteShard(n int, ids []shard.TestID) error {
 	log := filepath.Join(ex.logDir, fmt.Sprintf("shard-%d.log", n))
 	ex.putShard(n, store.StateRunning, log, sched.Cost{}, 0)
@@ -163,8 +164,8 @@ func (ex *execution) runRemoteShard(n int, ids []shard.TestID) error {
 				runErr = errors.New(crashReason(n, exec.Result{ExitCode: res.ExitCode}))
 			}
 			pending = nil
-		case errors.Is(err, ErrWorkerLost) && ing.ended && len(ing.unreported(pending)) == 0:
-			ing.checkEnd(0) // only its exit code was lost with the worker
+		case errors.Is(err, ErrWorkerLost) && ing.ended && len(ing.unreported(pending)) == 0 && !ing.needsExit():
+			ing.checkEnd(0) // the report says enough without the exit code lost with the worker
 			pending = nil
 		case errors.Is(err, ErrWorkerLost) || errors.Is(err, ErrNoWorker):
 			pending = ing.abandon(pending)
@@ -226,12 +227,16 @@ func (i *ingest) unreported(ids []shard.TestID) []shard.TestID {
 	return left
 }
 
+// needsExit says that only the end of the command can tell whether the invocation passed: no test of it failed, and its
+// report did not end, or ended passed, which a command that then exits non-zero does too.
+func (i *ingest) needsExit() bool { return !i.failed && (!i.ended || i.end == "passed") }
+
 // abandon gives back the tests of ids the lost worker never finished: it returns them, and takes back the attempt
-// number of every test that had begun, so the rerun is attempt 0 again and not a retry. When it finished them all and
-// none failed, but nobody knows how its command ended, it gives all of them back and forgets their results.
+// number of every test that had begun, so the rerun is attempt 0 again and not a retry. When it finished them all but
+// needs the exit to know how that went, it gives all of them back and forgets their results.
 func (i *ingest) abandon(ids []shard.TestID) []shard.TestID {
 	left := i.unreported(ids)
-	if len(left) == 0 && !i.ended && !i.failed {
+	if len(left) == 0 && i.needsExit() {
 		left = slices.Clone(ids)
 		i.forget(left)
 	}
