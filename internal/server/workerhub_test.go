@@ -261,3 +261,36 @@ func TestShardOutNeverAnswersTakenForAnEndItDrops(t *testing.T) {
 		})
 	}
 }
+
+// A claim that lands while the run is being cancelled: RunShard returns on the cancel, and an end the worker sends
+// before the shard is removed must be refused, as it is once the shard has been claimed.
+func TestAShardClaimedAsTheRunIsCancelledTakesNoEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := NewWorkerHub(time.Minute)
+		h.beat("w1", 1)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ended := make(chan error, 1)
+		go func() {
+			_, err := h.RunShard(ctx, suite.RemoteJob{Run: "1", Shard: 1, Gen: 1}, nil)
+			ended <- err
+		}()
+		synctest.Wait() // RunShard is queued and waits for a claim
+		h.mu.Lock()
+		a := h.queue[0]
+		// claim has taken the shard off the queue and not yet marked it claimed: the run is cancelled then.
+		h.now = func() time.Time { cancel(); return time.Now() }
+		h.mu.Unlock()
+		if h.claim(context.Background(), "w1", time.Second) == nil {
+			t.Fatal("the worker was given no shard")
+		}
+		synctest.Wait()
+
+		if err := <-ended; !errors.Is(err, context.Canceled) {
+			t.Fatalf("RunShard = %v, want the cancel", err)
+		}
+		if h.finish(a, suite.RemoteResult{ExitCode: 3}, nil) {
+			t.Fatal("an end was taken for a shard RunShard no longer reads")
+		}
+	})
+}
