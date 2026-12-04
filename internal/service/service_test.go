@@ -1,11 +1,13 @@
 package service
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // spec has the awkward characters real machines have: spaces in paths and a PATH with several entries.
@@ -101,26 +103,110 @@ func TestInstalledUnitIsValid(t *testing.T) {
 	}
 }
 
+// exitErr is a command's exit status, the way *exec.ExitError reports it.
+type exitErr int
+
+func (e exitErr) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+func (e exitErr) ExitCode() int { return int(e) }
+
+// fakeLaunchd behaves like launchd for one label: bootout returns at once, but the label stays loaded while the old
+// serve exits (lingers more calls); bootstrap of a label that is still loaded fails with exit status 5, as does
+// bootstrap while flaky > 0.
+type fakeLaunchd struct {
+	loaded, unloading bool
+	lingers, flaky    int
+	calls             []string
+}
+
+func (f *fakeLaunchd) run(name string, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
+	if f.unloading { // each call is time passing
+		if f.lingers == 0 {
+			f.loaded, f.unloading = false, false
+		} else if f.lingers > 0 {
+			f.lingers--
+		}
+	}
+	switch args[0] {
+	case "bootout":
+		if !f.loaded {
+			return []byte("Boot-out failed: 3: No such process"), exitErr(3)
+		}
+		f.unloading = true
+	case "print":
+		if !f.loaded {
+			return []byte("Could not find service"), exitErr(113)
+		}
+		return []byte("state = running"), nil
+	case "bootstrap":
+		if f.loaded || f.flaky > 0 {
+			f.flaky--
+			return []byte("Bootstrap failed: 5: Input/output error"), exitErr(5)
+		}
+		f.loaded = true
+	}
+	return nil, nil
+}
+
+func (f *fakeLaunchd) manager(t *testing.T, slept *time.Duration) Manager {
+	return Manager{GOOS: "darwin", Home: t.TempDir(), Dir: t.TempDir(), UID: 501, Run: f.run,
+		Sleep: func(d time.Duration) { *slept += d }}
+}
+
 func TestStartLoadsThenKickstartsOnMac(t *testing.T) {
-	var calls []call
-	m := Manager{GOOS: "darwin", Home: t.TempDir(), Dir: t.TempDir(), UID: 501, Run: recorder(&calls)}
+	f := &fakeLaunchd{}
+	var slept time.Duration
+	m := f.manager(t, &slept)
 	s := spec
 	s.LogDir = t.TempDir()
 	r, err := m.Install(s, true)
-	if err != nil || !r.Started {
-		t.Fatalf("Install: %+v %v", r, err)
+	if err != nil || !r.Started || !f.loaded {
+		t.Fatalf("Install: %+v %v\n%s", r, err, strings.Join(f.calls, "\n"))
 	}
-	var got []string
-	for _, c := range calls {
-		got = append(got, c.name+" "+c.args)
+	if last := f.calls[len(f.calls)-1]; last != "launchctl kickstart -k gui/501/"+Label {
+		t.Errorf("the service must be kickstarted last, got %q", last)
 	}
-	want := []string{
-		"launchctl bootout gui/501/" + Label,
-		"launchctl bootstrap gui/501 " + r.File,
-		"launchctl kickstart -k gui/501/" + Label,
+	if slept != 0 {
+		t.Errorf("nothing was loaded, nothing to wait for: slept %v", slept)
 	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+}
+
+// Reinstalling over a running service: bootout is asynchronous, so a bootstrap sent at once fails with
+// "Bootstrap failed: 5" and leaves the service installed but not loaded.
+func TestReinstallWaitsForTheOldServiceToUnload(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		lingers, flaky int
+	}{
+		{"old serve takes a while to exit", 3, 0},
+		{"bootstrap fails once after the label is gone", 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeLaunchd{loaded: true, lingers: tc.lingers, flaky: tc.flaky}
+			var slept time.Duration
+			m := f.manager(t, &slept)
+			s := spec
+			s.LogDir = t.TempDir()
+			r, err := m.Install(s, true)
+			if err != nil || !r.Started || !f.loaded {
+				t.Fatalf("Install: %+v %v\n%s", r, err, strings.Join(f.calls, "\n"))
+			}
+		})
+	}
+}
+
+func TestReinstallGivesUpWhenTheOldServiceNeverUnloads(t *testing.T) {
+	f := &fakeLaunchd{loaded: true, lingers: -1}
+	var slept time.Duration
+	m := f.manager(t, &slept)
+	s := spec
+	s.LogDir = t.TempDir()
+	_, err := m.Install(s, true)
+	if err == nil || !strings.Contains(err.Error(), "still loaded") {
+		t.Fatalf("want a still-loaded error, got %v", err)
+	}
+	if slept > 30*time.Second {
+		t.Errorf("the wait must be bounded, slept %v", slept)
 	}
 }
 

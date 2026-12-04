@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/nesolva/localci/internal/config"
 )
@@ -87,6 +88,8 @@ type Manager struct {
 	UID int
 	// Run executes a command and returns its combined output; tests replace it.
 	Run func(name string, args ...string) ([]byte, error)
+	// Sleep waits between polls of launchd; nil means time.Sleep. Tests replace it.
+	Sleep func(time.Duration)
 }
 
 // System is a Manager for this machine.
@@ -161,9 +164,8 @@ func (m Manager) Install(s Spec, start bool) (Result, error) {
 		return r, nil
 	}
 	if m.GOOS == "darwin" {
-		m.Run("launchctl", "bootout", m.domain()+"/"+Label) // a previous copy; not an error when there is none
-		if out, err := m.Run("launchctl", "bootstrap", m.domain(), file); err != nil {
-			return r, fmt.Errorf("launchctl bootstrap: %v: %s", err, bytes.TrimSpace(out))
+		if err := m.loadLaunchd(file); err != nil {
+			return r, err
 		}
 		if out, err := m.Run("launchctl", "kickstart", "-k", m.domain()+"/"+Label); err != nil {
 			return r, fmt.Errorf("launchctl kickstart: %v: %s", err, bytes.TrimSpace(out))
@@ -178,6 +180,55 @@ func (m Manager) Install(s Spec, start bool) (Result, error) {
 	}
 	r.Started = true
 	return r, nil
+}
+
+// unloadWait bounds how long a reinstall waits for the previous copy of the service to leave launchd, and pollEvery
+// is how often it asks.
+const (
+	unloadWait = 10 * time.Second
+	pollEvery  = 100 * time.Millisecond
+)
+
+// loadLaunchd replaces a loaded copy of the agent with file. bootout returns before launchd has let go of the label
+// (the old serve may still be exiting), and a bootstrap sent meanwhile fails with "Bootstrap failed: 5: Input/output
+// error", leaving the service installed but not loaded. So it waits until the label is gone, and retries a bootstrap
+// that still fails with exit status 5 once.
+func (m Manager) loadLaunchd(file string) error {
+	target := m.domain() + "/" + Label
+	m.Run("launchctl", "bootout", target) // a previous copy; not an error when there is none
+	var out []byte
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		if !m.waitUnloaded(target) {
+			return fmt.Errorf("launchctl: %s is still loaded %v after bootout; run `localci service install` again", target, unloadWait)
+		}
+		out, err = m.Run("launchctl", "bootstrap", m.domain(), file)
+		var code interface{ ExitCode() int }
+		if err == nil || !errors.As(err, &code) || code.ExitCode() != 5 {
+			break
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("launchctl bootstrap: %v: %s", err, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
+// waitUnloaded polls launchd until target is no longer loaded (launchctl print fails), for unloadWait at most.
+func (m Manager) waitUnloaded(target string) bool {
+	sleep := m.Sleep
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	for waited := time.Duration(0); ; waited += pollEvery {
+		if _, err := m.Run("launchctl", "print", target); err != nil {
+			return true
+		}
+		if waited >= unloadWait {
+			return false
+		}
+		sleep(pollEvery)
+	}
 }
 
 // Uninstall stops the service (when stop is set) and removes its unit file.
