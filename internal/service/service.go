@@ -182,11 +182,12 @@ func (m Manager) Install(s Spec, start bool) (Result, error) {
 	return r, nil
 }
 
-// unloadWait bounds how long a reinstall waits for the previous copy of the service to leave launchd, and pollEvery
-// is how often it asks.
+// unloadWait bounds how long a reinstall waits for the previous copy of the service to leave launchd, pollEvery is
+// how often it asks, and retryPause is how long it gives launchd before the one retry of a failed bootstrap.
 const (
 	unloadWait = 10 * time.Second
 	pollEvery  = 100 * time.Millisecond
+	retryPause = 2 * time.Second
 )
 
 // loadLaunchd replaces a loaded copy of the agent with file. bootout returns before launchd has let go of the label
@@ -199,6 +200,9 @@ func (m Manager) loadLaunchd(file string) error {
 	var out []byte
 	var err error
 	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			m.sleep(retryPause)
+		}
 		if !m.waitUnloaded(target) {
 			return fmt.Errorf("launchctl: %s is still loaded %v after bootout; run `localci service install` again", target, unloadWait)
 		}
@@ -216,10 +220,6 @@ func (m Manager) loadLaunchd(file string) error {
 
 // waitUnloaded polls launchd until target is no longer loaded (launchctl print fails), for unloadWait at most.
 func (m Manager) waitUnloaded(target string) bool {
-	sleep := m.Sleep
-	if sleep == nil {
-		sleep = time.Sleep
-	}
 	for waited := time.Duration(0); ; waited += pollEvery {
 		if _, err := m.Run("launchctl", "print", target); err != nil {
 			return true
@@ -227,8 +227,16 @@ func (m Manager) waitUnloaded(target string) bool {
 		if waited >= unloadWait {
 			return false
 		}
-		sleep(pollEvery)
+		m.sleep(pollEvery)
 	}
+}
+
+func (m Manager) sleep(d time.Duration) {
+	if m.Sleep == nil {
+		time.Sleep(d)
+		return
+	}
+	m.Sleep(d)
 }
 
 // Uninstall stops the service (when stop is set) and removes its unit file.

@@ -191,6 +191,9 @@ func TestReinstallWaitsForTheOldServiceToUnload(t *testing.T) {
 			if err != nil || !r.Started || !f.loaded {
 				t.Fatalf("Install: %+v %v\n%s", r, err, strings.Join(f.calls, "\n"))
 			}
+			if slept == 0 {
+				t.Error("launchd needs time: the install must wait before bootstrap again")
+			}
 		})
 	}
 }
