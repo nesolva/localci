@@ -13,14 +13,17 @@ import (
 	"github.com/nesolva/localci/internal/machine"
 )
 
+// DockerMemPerCheck is what a check that starts containers is assumed to need of the Docker VM; it also sizes the
+// slots.
+const DockerMemPerCheck = 2 << 30
+
 const (
 	gib = uint64(1) << 30
 
 	// memPerCheck is the memory one check is assumed to need until its real cost
-	// is measured; dockerMemPerCheck is the same for checks that run containers.
-	memPerCheck       = gib * 3 / 2
-	dockerMemPerCheck = 2 * gib
-	maxSlots          = 32
+	// is measured.
+	memPerCheck = gib * 3 / 2
+	maxSlots    = 32
 
 	// The memory kept for the rest of the machine is a sixth of its RAM, never
 	// under minReserve or over maxReserve.
@@ -85,7 +88,7 @@ func Slots(cpus int, memory, dockerMemory uint64) (check, job int) {
 		check = min(check, int(memory/memPerCheck))
 	}
 	if dockerMemory > 0 {
-		check = min(check, int(dockerMemory/dockerMemPerCheck))
+		check = min(check, int(dockerMemory/DockerMemPerCheck))
 	}
 	check = max(check, 1)
 	return check, JobSlots(check)
