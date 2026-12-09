@@ -54,6 +54,8 @@ type execution struct {
 	iso *isoRun // isolation level state, nil for isolated
 	wr  writeLearning
 
+	mem memWatch // what the run's sampled processes hold now, told to its grant
+
 	mu       sync.Mutex
 	attempts map[string]int // test id -> attempts so far in this run
 	results  []attempt
@@ -283,7 +285,7 @@ func (ex *execution) run() error {
 	if err != nil {
 		return err
 	}
-	release = g.Release
+	release = ex.mem.track(g)
 	defer func() { release() }()
 	ex.resumeTimeout()
 	ex.setState(store.StatePreparing)
@@ -391,7 +393,7 @@ func (ex *execution) run() error {
 			release = func() {}
 			return err
 		}
-		release = g.Release
+		release = ex.mem.track(g)
 	}
 	ex.openSlots()
 	ex.setState(store.StateRunning)

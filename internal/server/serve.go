@@ -307,15 +307,16 @@ type checkAdmitter struct {
 	log *log.Logger
 }
 
-func (a checkAdmitter) Admit(ctx context.Context, c checks.Cost) (func(), error) {
-	g, err := a.s.AdmitGrant(ctx, sched.Request{Cost: sched.Cost{CPUs: int(math.Ceil(c.CPU)), Memory: uint64(max(c.Mem, 0))}})
+func (a checkAdmitter) Admit(ctx context.Context, run string, c checks.Cost) (checks.Grant, error) {
+	g, err := a.s.AdmitGrant(ctx, sched.Request{Label: run,
+		Cost: sched.Cost{CPUs: int(math.Ceil(c.CPU)), Memory: uint64(max(c.Mem, 0)), Docker: uint64(max(c.Docker, 0))}})
 	if err != nil {
 		return nil, err
 	}
 	if w := g.Warning(); w != "" && a.log != nil {
 		a.log.Print(w)
 	}
-	return g.Release, nil
+	return g, nil
 }
 
 // newScheduler is the line suites and checks wait in. With the gate on or warn it asks the machine before it admits;

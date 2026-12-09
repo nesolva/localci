@@ -75,14 +75,47 @@ func (f *fakeForge) count() int {
 type fakeAdmit struct {
 	mu       sync.Mutex
 	cur, max int
+	costs    map[string]Cost // run id -> what it asked for
+	grants   []*fakeGrant
+	byRun    map[string]*fakeGrant
 }
 
-func (a *fakeAdmit) Admit(ctx context.Context, c Cost) (func(), error) {
+func (a *fakeAdmit) Admit(ctx context.Context, run string, c Cost) (Grant, error) {
 	a.mu.Lock()
 	a.cur++
 	a.max = max(a.max, a.cur)
+	if a.costs == nil {
+		a.costs = map[string]Cost{}
+	}
+	a.costs[run] = c
+	g := &fakeGrant{a: a}
+	a.grants = append(a.grants, g)
+	if a.byRun == nil {
+		a.byRun = map[string]*fakeGrant{}
+	}
+	a.byRun[run] = g
 	a.mu.Unlock()
-	return func() { a.mu.Lock(); a.cur--; a.mu.Unlock() }, nil
+	return g, nil
+}
+
+// fakeGrant counts its releases and keeps what it was told.
+type fakeGrant struct {
+	a        *fakeAdmit
+	released int
+	observed []uint64
+}
+
+func (g *fakeGrant) Release() {
+	g.a.mu.Lock()
+	defer g.a.mu.Unlock()
+	g.released++
+	g.a.cur--
+}
+
+func (g *fakeGrant) Observe(rss uint64) {
+	g.a.mu.Lock()
+	defer g.a.mu.Unlock()
+	g.observed = append(g.observed, rss)
 }
 
 // fixture is a source repository standing in for the code host, with pull

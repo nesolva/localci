@@ -28,14 +28,23 @@ import (
 
 // Cost is what a check asks the scheduler for before it starts.
 type Cost struct {
-	CPU float64 // cores
-	Mem int64   // bytes
+	CPU    float64 // cores
+	Mem    int64   // bytes
+	Docker int64   // bytes of the Docker VM, for a check that starts containers; 0 for the others
 }
 
 // Admitter lets a check start once the machine has room for it. Admit blocks
-// until then; release gives the room back.
+// until then. run is the id of the check's run: the queue says it for the check.
 type Admitter interface {
-	Admit(ctx context.Context, c Cost) (release func(), err error)
+	Admit(ctx context.Context, run string, c Cost) (Grant, error)
+}
+
+// Grant is the room an admitted check holds. Release gives it back (once, whatever
+// happens to the check); Observe tells how much memory the check's own processes
+// hold now, so that what it reserved and has not used is not held back from others.
+type Grant interface {
+	Release()
+	Observe(rss uint64)
 }
 
 // Options are the settings checks read from the configuration.
