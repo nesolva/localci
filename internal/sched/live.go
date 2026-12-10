@@ -78,16 +78,15 @@ func (m *live) take(now time.Time, smp machine.Sample, err error, asked bool, cp
 	// Docker not answering is told apart from the host not answering: only work that needs Docker pays for the former.
 	m.at, m.last, m.asked, m.failed, m.err = now, smp, asked, err != nil && !machine.DockerOnly(err), err
 
-	var rate float64
-	var known bool
+	var sw swapWindows
 	if n, ok := smp.SwapOutBytes.Get(); ok {
 		at := smp.At
 		if at.IsZero() {
 			at = now
 		}
-		rate, known, m.swap = swapRate(m.swap, swapPoint{at: at, bytes: n})
+		sw, m.swap = swapRate(m.swap, swapPoint{at: at, bytes: n})
 	}
-	m.gate.update(now, m.th, signals(m.th, cpus, smp, rate, known))
+	m.gate.update(now, m.th, signals(m.th, cpus, smp, sw))
 }
 
 // refresh reads the machine unless the last reading is still fresh. It is called without mu.

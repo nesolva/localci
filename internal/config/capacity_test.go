@@ -10,10 +10,10 @@ import (
 func TestCapacityKeysDefaults(t *testing.T) {
 	e := load(t, Options{Path: writeFile(t, "")})
 	c := e.Capacity
-	if c.MaxLoad != 1.5 || c.Gate != "on" || e.Sources["capacity.max_load"] != SourceDefault || e.Sources["capacity.gate"] != SourceDefault {
+	if c.MaxLoad != 1.5 || c.Gate != "warn" || e.Sources["capacity.max_load"] != SourceDefault || e.Sources["capacity.gate"] != SourceDefault {
 		t.Errorf("max_load=%v gate=%q (%s, %s)", c.MaxLoad, c.Gate, e.Sources["capacity.max_load"], e.Sources["capacity.gate"])
 	}
-	// 16 GiB: a sixth is 2.67 GiB, memory is what is left, whatever is free right now.
+	// 16 GiB: a sixth is 2.67 GiB, capped at 2 GiB; memory is what is left, whatever is free right now.
 	if want := capacity.Reserve(16 * gib); c.Reserve != want || c.Memory != 16*gib-want {
 		t.Errorf("reserve=%d memory=%d", c.Reserve, c.Memory)
 	}
@@ -113,7 +113,7 @@ capacity:
 			t.Errorf("%s source = %s, want file", k, e.Sources[k])
 		}
 	}
-	if c.Gate != "on" || c.MaxLoad != 1.5 || e.Sources["capacity.gate"] != SourceDefault {
+	if c.Gate != "warn" || c.MaxLoad != 1.5 || e.Sources["capacity.gate"] != SourceDefault {
 		t.Errorf("new keys: gate=%q max_load=%v", c.Gate, c.MaxLoad)
 	}
 	// `memory: 0` in an old file still means no memory limit.

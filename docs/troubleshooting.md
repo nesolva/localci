@@ -71,14 +71,16 @@ not be decided"), not a pass. When other checks pass, its description also says 
 
 ## A run waits for the machine
 
-`localci queue` and `localci status` say why a run has not started, for example `waiting: load 21.3 is over 18.0` or
-`waiting: swapping out 31.6 MiB/s, over 20.0`. It starts by itself once the machine is calm again for a few seconds; nothing
-needs to be retried. `localci doctor` shows how `capacity.gate` is set.
+`capacity.gate` is `warn` by default: nothing waits for the machine, and the serve log says what would have waited and
+why (`the machine would have made this wait (…)`). With `capacity.gate: on`, `localci queue` and `localci status` say why a
+run has not started, for example `waiting: load 21.3 is over 18.0` or `waiting: swapping out 31.6 MiB/s, over 20.0 for 20 s`.
+It starts by itself once the machine is calm again for a few seconds; nothing needs to be retried. `localci doctor` shows
+how `capacity.gate` is set.
 
 If runs wait while the machine feels fine:
 
-1. Set `capacity.gate: warn` for a few days. Nothing waits, and the serve log says what would have waited and why
-   (`the machine would have made this wait (…)`). Compare those lines with the minutes the machine was really slow.
+1. Go back to `capacity.gate: warn` for a few days and compare the serve log's lines with the minutes the machine was
+   really slow.
 2. A run that waits for memory while the machine is fine usually means `capacity.reserve` is more than this machine
    keeps free on a normal day: lower it. A run that waits for load: raise `capacity.max_load`.
 3. `capacity.gate: off` brings back the behaviour from before the gate: nothing about the machine is read.

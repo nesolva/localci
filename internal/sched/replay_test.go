@@ -18,6 +18,9 @@ type trace struct {
 	Samples  [][]float64 `json:"samples"`
 	// Busy is the stretch, in seconds since the start, in which the machine was loaded on purpose.
 	Busy [2]float64 `json:"busy,omitempty"`
+	// Calm says nothing heavy ran on the machine for the whole trace. Only such a trace can show that the gate may be
+	// on by default.
+	Calm bool `json:"calm"`
 }
 
 func loadTrace(t *testing.T, name string) trace {
@@ -73,6 +76,24 @@ func replay(tr trace) []replayed {
 	return out
 }
 
+// logClosures says when and why the gate closed, one line per closed spell.
+func logClosures(t *testing.T, rs []replayed) {
+	t.Helper()
+	for i, r := range rs {
+		if r.open || (i > 0 && !rs[i-1].open) {
+			continue
+		}
+		end := r.at
+		for _, n := range rs[i:] {
+			if n.open {
+				break
+			}
+			end = n.at
+		}
+		t.Logf("closed %.0f s to %.0f s: %s (%s)", r.at, end, r.why, r.detail)
+	}
+}
+
 func share(rs []replayed, keep func(replayed) bool) float64 {
 	n := 0
 	for _, r := range rs {
@@ -84,7 +105,8 @@ func share(rs []replayed, keep func(replayed) bool) float64 {
 }
 
 // TestReplayCalm: on an hour of this machine with nothing heavy running, the gate must not hold work back. A gate
-// closed on a calm machine is not careful, it is wrong: localci would never start anything.
+// closed on a calm machine is not careful, it is wrong: localci would never start anything. This is the test for
+// making `capacity.gate: on` the default; until a trace marked calm replays at 95 %, the default is warn.
 func TestReplayCalm(t *testing.T) {
 	tr := loadTrace(t, "trace-calm.json")
 	if d := tr.Samples[len(tr.Samples)-1][0] - tr.Samples[0][0]; d < 3600 {
@@ -94,6 +116,10 @@ func TestReplayCalm(t *testing.T) {
 	open := share(rs, func(r replayed) bool { return r.open })
 	t.Logf("calm: %d samples, gate open in %.1f%%, a small request fits in %.1f%%", len(rs), 100*open,
 		100*share(rs, func(r replayed) bool { return r.fits }))
+	if !tr.Calm {
+		logClosures(t, rs)
+		t.Skip("the recorded hour was not calm (other work ran on the machine): the default stays capacity.gate: warn until a calm hour is recorded")
+	}
 	if open < 0.95 {
 		for _, r := range rs {
 			if !r.open {

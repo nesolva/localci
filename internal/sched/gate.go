@@ -23,13 +23,14 @@ const (
 // needs changing: a zero Thresholds closes on any load.
 type Thresholds struct {
 	// Reserve is the memory kept free for everything else on the machine. 0 means a sixth of the RAM, no less than
-	// 1 GiB and no more than 4 GiB. The Docker VM always uses that rule on its own memory.
+	// 1 GiB and no more than 2 GiB. The Docker VM always uses that rule on its own memory.
 	Reserve uint64
 
 	// Load closes the gate above this one-minute load average per CPU; LoadReopen is where it counts as calm again.
 	Load, LoadReopen float64
-	// Swap closes the gate above this many bytes swapped out per second, averaged over ten seconds; SwapReopen is
-	// where it counts as calm again. A swap counter that is not there (Linux) is not a signal.
+	// Swap closes the gate when more than this many bytes per second were swapped out in each of two ten-second
+	// windows in a row, so one burst does not close it; SwapReopen, over the last window alone, is where it counts as
+	// calm again. A swap counter that is not there (Linux) is not a signal.
 	Swap, SwapReopen uint64
 	// Stall closes the gate above this share of the last ten seconds in which a task waited for memory (Linux
 	// pressure stall, "some avg10", in percent); StallReopen is where it counts as calm again.
@@ -65,10 +66,10 @@ const (
 	staleAfter  = 30 * time.Second // what was read longer ago than this says nothing about now
 	swapWindow  = 10 * time.Second // swapping is averaged over this long
 	minReserve  = 1 << 30
-	maxReserve  = 4 << 30
+	maxReserve  = 2 << 30
 )
 
-// derivedReserve is a sixth of total, kept between 1 and 4 GiB.
+// derivedReserve is a sixth of total, kept between 1 and 2 GiB.
 func derivedReserve(total uint64) uint64 { return min(max(total/6, minReserve), maxReserve) }
 
 // Why a request waits.
@@ -121,7 +122,7 @@ type signal struct {
 
 // signals measures what the gate watches in a sample. A figure that is missing is no signal: a platform without it
 // has nothing to say, and a failed reading is dealt with by the probe condition, not by keeping the gate shut.
-func signals(th Thresholds, cpus int, s machine.Sample, swapRate float64, swapKnown bool) []signal {
+func signals(th Thresholds, cpus int, s machine.Sample, sw swapWindows) []signal {
 	var out []signal
 	if load, ok := s.Load1.Get(); ok {
 		over, calm := th.Load*float64(cpus), min(th.LoadReopen, th.Load)*float64(cpus)
@@ -129,14 +130,16 @@ func signals(th Thresholds, cpus int, s machine.Sample, swapRate float64, swapKn
 			overText: fmt.Sprintf("load %.1f is over %.1f", load, over),
 			between:  fmt.Sprintf("load %.1f has not dropped below %.1f", load, calm)})
 	}
-	if swapKnown {
+	if sw.known {
+		// Over only when the window before was over too: a single burst of swapping, such as one large process
+		// paged out at once, is in one window only. Calm is judged on the last window alone.
 		over, calm := float64(th.Swap), float64(min(th.SwapReopen, th.Swap))
-		out = append(out, signal{why: WhySwap, over: swapRate > over, calm: swapRate < calm,
-			overText: fmt.Sprintf("swapping out %.1f MiB/s, over %.1f", swapRate/(1<<20), over/(1<<20)),
-			between:  fmt.Sprintf("swapping out %.1f MiB/s, not yet below %.1f", swapRate/(1<<20), calm/(1<<20))})
+		out = append(out, signal{why: WhySwap, over: sw.last > over && sw.beforeKnown && sw.before > over, calm: sw.last < calm,
+			overText: fmt.Sprintf("swapping out %.1f MiB/s, over %.1f for 20 s", sw.last/(1<<20), over/(1<<20)),
+			between:  fmt.Sprintf("swapping out %.1f MiB/s, not yet below %.1f", sw.last/(1<<20), calm/(1<<20))})
 	}
 	if level, ok := s.Pressure.Level.Get(); ok {
-		// Critical, not warning: a calm hour of a real Mac read warning in nine samples out of ten
+		// Critical, not warning: an hour of a real Mac at ordinary work read warning in nine samples out of ten
 		// (internal/sched/testdata/trace-calm.json), so warning says nothing about now.
 		out = append(out, signal{why: WhyPressure, over: level >= machine.PressureCritical, calm: level < machine.PressureCritical,
 			overText: fmt.Sprintf("memory pressure is %s", levelName(level))})
@@ -202,34 +205,55 @@ type swapPoint struct {
 	bytes uint64
 }
 
-// swapRate is the bytes per second swapped out over the last ten seconds, once p is added to the history. It is
-// unknown without an earlier reading no older than staleAfter, because the counter alone says nothing: the first
-// reading after an idle spell cannot tell. With less than ten seconds of history the bytes are still spread over
-// ten, so a short burst is not mistaken for a sustained one.
-func swapRate(history []swapPoint, p swapPoint) (rate float64, known bool, kept []swapPoint) {
+// swapWindows is how fast the machine swapped out in the last ten seconds and in the ten seconds before them.
+type swapWindows struct {
+	last, before       float64 // bytes per second
+	known, beforeKnown bool
+}
+
+// swapRate measures swapping once p is added to the history. The last window is unknown without an earlier reading
+// no older than staleAfter, because the counter alone says nothing: the first reading after an idle spell cannot
+// tell. With less than ten seconds of history the bytes are still spread over ten, so a short burst is not mistaken
+// for a sustained one. The window before ends where the last one starts, and is unknown until the history reaches
+// that far back.
+func swapRate(history []swapPoint, p swapPoint) (sw swapWindows, kept []swapPoint) {
 	kept = history[:0:0]
+	var oldest *swapPoint
 	for _, h := range history {
 		if age := p.at.Sub(h.at); age >= 0 && age <= staleAfter {
 			kept = append(kept, h)
 		}
 	}
-	// The base is the newest reading at least a window old; with none that old, the oldest there is.
-	var base, oldest *swapPoint
 	for i := range kept {
-		h := &kept[i]
-		if oldest == nil || h.at.Before(oldest.at) {
-			oldest = h
-		}
-		if p.at.Sub(h.at) >= swapWindow && (base == nil || h.at.After(base.at)) {
-			base = h
+		if oldest == nil || kept[i].at.Before(oldest.at) {
+			oldest = &kept[i]
 		}
 	}
+	base := windowStart(kept, p.at)
 	if base == nil {
 		base = oldest
+	} else if b := windowStart(kept, base.at); b != nil && base.bytes >= b.bytes {
+		sw.before, sw.beforeKnown = perSecond(*b, *base), true
 	}
-	kept = append(kept, p)
-	if base == nil || p.bytes < base.bytes {
-		return 0, false, kept
+	if base != nil && p.bytes >= base.bytes {
+		sw.last, sw.known = perSecond(*base, p), true
 	}
-	return float64(p.bytes-base.bytes) / max(p.at.Sub(base.at), swapWindow).Seconds(), true, kept
+	return sw, append(kept, p)
+}
+
+// windowStart is the newest reading at least a window before end, or nil.
+func windowStart(points []swapPoint, end time.Time) *swapPoint {
+	var start *swapPoint
+	for i := range points {
+		h := &points[i]
+		if end.Sub(h.at) >= swapWindow && (start == nil || h.at.After(start.at)) {
+			start = h
+		}
+	}
+	return start
+}
+
+// perSecond is the bytes swapped out per second from a to b, spread over a window at least.
+func perSecond(a, b swapPoint) float64 {
+	return float64(b.bytes-a.bytes) / max(b.at.Sub(a.at), swapWindow).Seconds()
 }

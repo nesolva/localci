@@ -28,7 +28,7 @@ const (
 	// The memory kept for the rest of the machine is a sixth of its RAM, never
 	// under minReserve or over maxReserve.
 	minReserve = gib
-	maxReserve = 4 * gib
+	maxReserve = 2 * gib
 )
 
 // Machine is a snapshot of what the host offers.
@@ -56,7 +56,7 @@ func Detect(ctx context.Context) Machine {
 }
 
 // Reserve is the memory `capacity.reserve: auto` keeps for the rest of the
-// machine: a sixth of total, between 1 and 4 GiB. Zero when total is unknown.
+// machine: a sixth of total, between 1 and 2 GiB. Zero when total is unknown.
 func Reserve(total uint64) uint64 {
 	if total == 0 {
 		return 0
