@@ -321,7 +321,8 @@ func TestGateSignals(t *testing.T) {
 		why    Why // empty: admitted
 	}{
 		{"load over the limit", func(s *machine.Sample) { s.Load1 = machine.Known(30.0) }, WhyLoad},
-		{"memory pressure warning", func(s *machine.Sample) { s.Pressure.Level = machine.Known(machine.PressureWarning) }, WhyPressure},
+		{"memory pressure critical", func(s *machine.Sample) { s.Pressure.Level = machine.Known(machine.PressureCritical) }, WhyPressure},
+		{"memory pressure warning, as on a calm Mac", func(s *machine.Sample) { s.Pressure.Level = machine.Known(machine.PressureWarning) }, ""},
 		{"memory stall on Linux", func(s *machine.Sample) {
 			s.Pressure = machine.Pressure{Stall: machine.Known(35.0)}
 		}, WhyPressure},

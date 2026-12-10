@@ -34,7 +34,7 @@ type Thresholds struct {
 	// Stall closes the gate above this share of the last ten seconds in which a task waited for memory (Linux
 	// pressure stall, "some avg10", in percent); StallReopen is where it counts as calm again.
 	Stall, StallReopen float64
-	// On macOS the gate closes at memory pressure level warning and counts the level as calm again at normal.
+	// On macOS the gate closes at memory pressure level critical and counts any lower level as calm.
 
 	// Reopen is how long every signal must stay calm before a closed gate opens again.
 	Reopen time.Duration
@@ -136,9 +136,10 @@ func signals(th Thresholds, cpus int, s machine.Sample, swapRate float64, swapKn
 			between:  fmt.Sprintf("swapping out %.1f MiB/s, not yet below %.1f", swapRate/(1<<20), calm/(1<<20))})
 	}
 	if level, ok := s.Pressure.Level.Get(); ok {
-		out = append(out, signal{why: WhyPressure, over: level >= machine.PressureWarning, calm: level <= machine.PressureNormal,
-			overText: fmt.Sprintf("memory pressure is %s", levelName(level)),
-			between:  fmt.Sprintf("memory pressure is %s, not yet normal", levelName(level))})
+		// Critical, not warning: a calm hour of a real Mac read warning in nine samples out of ten
+		// (internal/sched/testdata/trace-calm.json), so warning says nothing about now.
+		out = append(out, signal{why: WhyPressure, over: level >= machine.PressureCritical, calm: level < machine.PressureCritical,
+			overText: fmt.Sprintf("memory pressure is %s", levelName(level))})
 	}
 	if stall, ok := s.Pressure.Stall.Get(); ok {
 		over, calm := th.Stall, min(th.StallReopen, th.Stall)

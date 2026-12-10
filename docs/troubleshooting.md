@@ -69,6 +69,20 @@ and `"$BRANCH"` in the command).
 When no check runs only because jobs could not be decided, `localci/checks` shows an error ("no check ran: 2 jobs could
 not be decided"), not a pass. When other checks pass, its description also says how many jobs were left out.
 
+## A run waits for the machine
+
+`localci queue` and `localci status` say why a run has not started, for example `waiting: load 21.3 is over 18.0` or
+`waiting: swapping out 31.6 MiB/s, over 20.0`. It starts by itself once the machine is calm again for a few seconds; nothing
+needs to be retried. `localci doctor` shows how `capacity.gate` is set.
+
+If runs wait while the machine feels fine:
+
+1. Set `capacity.gate: warn` for a few days. Nothing waits, and the serve log says what would have waited and why
+   (`the machine would have made this wait (…)`). Compare those lines with the minutes the machine was really slow.
+2. A run that waits for memory while the machine is fine usually means `capacity.reserve` is more than this machine
+   keeps free on a normal day: lower it. A run that waits for load: raise `capacity.max_load`.
+3. `capacity.gate: off` brings back the behaviour from before the gate: nothing about the machine is read.
+
 ## Which status to require in branch protection
 
 Require `localci/checks`: it is green only when every check of the pull request's head has passed, or none applies at all. If it
