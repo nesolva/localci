@@ -154,6 +154,7 @@ func TestReplayBusy(t *testing.T) {
 	}
 	closed := share(during, func(r replayed) bool { return !r.open })
 	t.Logf("busy: %d samples loaded, gate closed in %.1f%% of them", len(during), 100*closed)
+	logClosures(t, rs)
 	if closed == 0 {
 		t.Fatal("the gate never closed while the machine was loaded")
 	}
