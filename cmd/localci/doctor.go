@@ -21,8 +21,9 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	c := eff.Capacity
-	fmt.Fprintf(stdout, "capacity  %d check slots, %d job slots (%d CPUs, %s, Docker %s)\n\n",
+	fmt.Fprintf(stdout, "capacity  %d check slots, %d job slots (%d CPUs, %s, Docker %s)\n",
 		c.CheckSlots, c.JobSlots, c.CPUs, memoryLabel(c.Memory, c.Reserve, c.MemoryUnknown), dockerLabel(c.DockerMemory))
+	fmt.Fprintf(stdout, "gate      %s\n\n", gateLabel(c.Gate))
 
 	in := doctor.Input{
 		Port:    eff.Server.Port,
@@ -47,6 +48,17 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// gateLabel says what capacity.gate does.
+func gateLabel(gate string) string {
+	switch gate {
+	case "warn":
+		return "warn: the log says what would have waited, nothing waits"
+	case "off":
+		return "off: the machine is not read"
+	}
+	return "on: work waits while the machine is busy"
 }
 
 func dockerLabel(mem uint64) string {

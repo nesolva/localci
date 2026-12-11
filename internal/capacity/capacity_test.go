@@ -54,14 +54,14 @@ Pages speculative:                         500.
 	}
 }
 
-func TestReserveIsASixthBetweenOneAndFourGiB(t *testing.T) {
+func TestReserveIsASixthBetweenOneAndTwoGiB(t *testing.T) {
 	cases := []struct {
 		total, want uint64
 	}{
 		{8 * gib, 8 * gib / 6}, // 1.33 GiB
-		{24 * gib, 4 * gib},
-		{4 * gib, gib}, // a sixth would be 0.67 GiB
-		{128 * gib, 4 * gib},
+		{24 * gib, 2 * gib},    // a sixth would be 4 GiB, and then nothing fits on a busy 24 GiB Mac
+		{4 * gib, gib},         // a sixth would be 0.67 GiB
+		{128 * gib, 2 * gib},
 		{0, 0}, // unknown total: nothing to reserve against
 	}
 	for _, c := range cases {

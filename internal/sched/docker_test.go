@@ -72,7 +72,7 @@ func TestDockerLabelledContainersAreCountedOnce(t *testing.T) {
 // Containers that are not localci's take room from what is offered, and give it back.
 func TestDockerForeignContainersReduceWhatIsOffered(t *testing.T) {
 	r := newRig(t, 8)
-	r.set(vm(16*gibBytes, 9*gibBytes, 0)) // 7 GiB free; 5 GiB and the 2.7 GiB kept back need 7.7
+	r.set(vm(16*gibBytes, 10*gibBytes, 0)) // 6 GiB free; 5 GiB and the 2 GiB kept back need 7
 	ch := r.start(stack(5))
 	r.waitsFor(WhyMemory)
 	r.pass(3 * time.Second)

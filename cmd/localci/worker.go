@@ -142,7 +142,7 @@ func workerSettings(m capacity.Machine, stderr io.Writer) (settings config.Confi
 	eff, err := config.Load(config.Options{Machine: m})
 	if err != nil {
 		fmt.Fprintf(stderr, "localci worker: using the default capacity settings: %v\n", err)
-		settings.Capacity.Gate, settings.Capacity.MaxLoad = "on", 1.5
+		settings.Capacity.Gate, settings.Capacity.MaxLoad = "warn", 1.5
 		return settings, capacity.Reserve(m.TotalMemory)
 	}
 	return eff.Config, eff.Capacity.Reserve

@@ -16,12 +16,12 @@ import (
 
 const gibBytes = 1 << 30
 
-// calm is a 16 GiB machine with 12 GiB free and nothing wrong: its reserve is 2.7 GiB, so 13.3 GiB may be used.
+// calm is a 16 GiB machine with 11 GiB free and nothing wrong: its reserve is 2 GiB, so 14 GiB may be used.
 func calm() machine.Sample {
 	return machine.Sample{
 		Load1:        machine.Known(1.0),
 		MemTotal:     machine.Known(uint64(16 * gibBytes)),
-		MemAvailable: machine.Known(uint64(12 * gibBytes)),
+		MemAvailable: machine.Known(uint64(11 * gibBytes)),
 		SwapOutBytes: machine.Known(uint64(0)),
 		Pressure:     machine.Pressure{Level: machine.Known(machine.PressureNormal)},
 	}
@@ -202,10 +202,10 @@ func TestMemoryObservedUseIsNotCountedTwice(t *testing.T) {
 	r.admitted(five)
 }
 
-// Memory that is free now decides, not the machine's size: 4 GiB free cannot take 2 GiB and the reserve.
+// Memory that is free now decides, not the machine's size: 3 GiB free cannot take 2 GiB and the reserve.
 func TestMemoryFreeNowDecides(t *testing.T) {
 	r := newRig(t, 4)
-	r.set(func(s *machine.Sample) { s.MemAvailable = machine.Known(uint64(4 * gibBytes)) })
+	r.set(func(s *machine.Sample) { s.MemAvailable = machine.Known(uint64(3 * gibBytes)) })
 	ch := r.start(cpus(1, 2*gibBytes))
 	r.waitsFor(WhyMemory)
 	r.set(func(s *machine.Sample) { s.MemAvailable = machine.Known(uint64(8 * gibBytes)) })
@@ -321,7 +321,8 @@ func TestGateSignals(t *testing.T) {
 		why    Why // empty: admitted
 	}{
 		{"load over the limit", func(s *machine.Sample) { s.Load1 = machine.Known(30.0) }, WhyLoad},
-		{"memory pressure warning", func(s *machine.Sample) { s.Pressure.Level = machine.Known(machine.PressureWarning) }, WhyPressure},
+		{"memory pressure critical", func(s *machine.Sample) { s.Pressure.Level = machine.Known(machine.PressureCritical) }, WhyPressure},
+		{"memory pressure warning, as on a calm Mac", func(s *machine.Sample) { s.Pressure.Level = machine.Known(machine.PressureWarning) }, ""},
 		{"memory stall on Linux", func(s *machine.Sample) {
 			s.Pressure = machine.Pressure{Stall: machine.Known(35.0)}
 		}, WhyPressure},
@@ -342,16 +343,36 @@ func TestGateSignals(t *testing.T) {
 	}
 }
 
-// Swapping out is judged by its rate over ten seconds: the first reading after idle cannot tell, so it admits, and
-// swapping that keeps up closes the gate.
+// Swapping out is judged by its rate over ten seconds: the first reading after idle cannot tell, so it admits; one
+// window over the limit is not enough, and swapping that keeps up for a second window closes the gate.
 func TestGateSwapRate(t *testing.T) {
 	r := newRig(t, 4)
 	g := r.admitted(r.start(cpus(1, gibBytes))) // the first reading has no earlier one: it admits
 	r.probe.SetSwapRate(100 << 20)
-	r.pass(8 * time.Second)
+	r.pass(12 * time.Second)
+	r.admitted(r.start(cpus(1, gibBytes))).Release() // one window over the limit
+	r.pass(10 * time.Second)
 	r.start(cpus(1, gibBytes))
 	if head := r.waitsFor(WhySwap); !strings.Contains(head.Detail, "MiB/s") {
 		t.Fatalf("detail = %q", head.Detail)
+	}
+	g.Release()
+}
+
+// One burst of swapping, such as a large idle process paged out at once, is in one window only: it never closes the
+// gate, neither while it is in the last window nor once it is in the one before.
+func TestGateSwapBurstDoesNotClose(t *testing.T) {
+	r := newRig(t, 4)
+	g := r.admitted(r.start(cpus(1, gibBytes)))
+	r.pass(10 * time.Second)
+	r.admitted(r.start(cpus(1, gibBytes))).Release()
+	r.set(func(s *machine.Sample) { s.SwapOutBytes = machine.Known(uint64(800 << 20)) }) // 80 MiB/s over ten seconds
+	for range 15 {
+		r.pass(2 * time.Second)
+		r.admitted(r.start(cpus(1, gibBytes))).Release()
+	}
+	if st := r.s.Stats().Gate; st.State != GateOpen {
+		t.Fatalf("gate = %+v, want open after a single burst", st)
 	}
 	g.Release()
 }
@@ -438,7 +459,7 @@ func TestOversizedRunsAloneAndSaysSo(t *testing.T) {
 	r := newRig(t, 8)
 	ceiling := uint64(16*gibBytes) - derivedReserve(16*gibBytes)
 	g := r.admitted(r.start(cpus(1, 20*gibBytes)))
-	if want := "runs alone: needs 20.0 GiB of memory, machine has 13.3 GiB"; g.Note() != want {
+	if want := "runs alone: needs 20.0 GiB of memory, machine has 14.0 GiB"; g.Note() != want {
 		t.Fatalf("note = %q, want %q", g.Note(), want)
 	}
 	if used := r.s.Stats().UsedMemory; used != ceiling {
