@@ -237,3 +237,34 @@ func TestUnknownMemoryPlansOneShardAtATime(t *testing.T) {
 		t.Fatalf("planned %d shards limited by %q, want 1 by memory", n, by)
 	}
 }
+
+// A suite that declares `cost.memory` asks the scheduler for that at every step of its run: the slot it takes while
+// its repositories are prepared (one shard's worth) and then its shards. With 1 GiB free of 2, one shard or two of
+// 407 MiB fit at once; asking for the 1.5 GiB default while preparing would make the run wait for work that has
+// nothing to do with it.
+func TestSuiteThatDeclaresItsCostAsksForNoMore(t *testing.T) {
+	for _, shards := range []string{"1", "2"} {
+		t.Run(shards+" shards", func(t *testing.T) {
+			yaml := strings.Replace(fakeSuite("    cost: {memory: 407MiB}\n"), "shards: 2", "shards: "+shards, 1)
+			g := newRig(t, yaml, manyTests(), 4)
+			g.r.d.Sched = sched.New(4, 2*gib)
+			busy, err := g.r.d.Sched.AdmitGrant(context.Background(), sched.Request{Cost: sched.Cost{CPUs: 1, Memory: gib}, Label: "other"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer busy.Release()
+
+			id, err := g.r.Submit(Request{Suite: "e2e", Heads: mainHead()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			run, err := g.r.Wait(ctx, id)
+			if err != nil {
+				t.Fatalf("the run was still waiting after 20 s; the queue says %+v", g.r.d.Sched.Stats().Queue)
+			}
+			g.mustPass(run)
+		})
+	}
+}

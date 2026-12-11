@@ -274,14 +274,16 @@ func (ex *execution) run() error {
 		return err
 	}
 
-	if _, err := ex.shardCost(); err != nil {
+	per, err := ex.shardCost()
+	if err != nil {
 		return err
 	}
 
-	// One slot while the repos are prepared; an exclusive suite holds the whole machine for the whole run. The
+	// One slot while the repos are prepared, as big as one shard of this suite (its declared or learned cost, the
+	// default only when it has neither); an exclusive suite holds the whole machine for the whole run. The
 	// admission carries the run's id, so the queue says why this run waits.
 	var release func()
-	g, err := d.Sched.AdmitGrant(ex.ctx, sched.Request{Cost: sched.Cost{CPUs: 1, Memory: shard.DefaultCost.Memory}, Label: ex.id, Exclusive: s.Exclusive})
+	g, err := d.Sched.AdmitGrant(ex.ctx, sched.Request{Cost: sched.Cost{CPUs: 1, Memory: memoryOf(per)}, Label: ex.id, Exclusive: s.Exclusive})
 	if err != nil {
 		return err
 	}
@@ -336,7 +338,6 @@ func (ex *execution) run() error {
 	if err != nil {
 		return err
 	}
-	per, _ := ex.shardCost()
 	n := s.Shards
 	// The shards past the first localN go to workers: every slot they offer when the count is automatic, and with
 	// a fixed count all but at least one, which stays here.
