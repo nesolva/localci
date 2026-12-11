@@ -49,6 +49,20 @@ func TestQueueAndStatusSayWhyARunWaits(t *testing.T) {
 	}
 }
 
+// A run that has prepared and waits for its shards' grant is in state preparing and says why like a queued one.
+func TestQueueSaysWhyAPreparingRunWaits(t *testing.T) {
+	f := waitingFixture("load 40.0 is over 15.0")
+	q := f["GET /api/queue"].(server.Queue)
+	prep := q.Runs[1]
+	prep.ID, prep.State = "43", "preparing"
+	q.Runs = append(q.Runs, prep)
+	f["GET /api/queue"] = q
+	out, _, _ := cli(t, fake(t, f), "queue")
+	if l := lineOf(out, "43"); !strings.Contains(l, "preparing") || !strings.Contains(l, " · waiting: load 40.0 is over 15.0 · ") {
+		t.Errorf("preparing line = %q", l)
+	}
+}
+
 // --json carries the same reason on the queued run only, and status carries the gate.
 func TestQueueAndStatusJSONCarryTheReason(t *testing.T) {
 	url := fake(t, waitingFixture("load 40.0 is over 15.0"))

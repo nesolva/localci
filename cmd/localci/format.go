@@ -111,10 +111,10 @@ func runLine(r server.Run) string {
 	return finishedLine(r, r.Kind == store.KindCheck)
 }
 
-// waitingText is what a queued run waits for: `waiting: load 37.0 is over 18.0`. It comes from the machine and from
+// waitingText is what a run waits for (a queued run, or one that has prepared and waits for its shards): `waiting: load 37.0 is over 18.0`. It comes from the machine and from
 // whatever the machine reported, so it is cleaned like any text of a report. Empty for a run that is not waiting.
 func waitingText(r server.Run) string {
-	if r.State != store.StateQueued || r.Waiting == nil {
+	if r.Waiting == nil {
 		return ""
 	}
 	text := trim(r.Waiting.Detail, 100)

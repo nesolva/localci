@@ -130,6 +130,32 @@ func TestQueueSaysWhoIsAhead(t *testing.T) {
 	}
 }
 
+// A run that has prepared and waits for its shards' grant is still in state preparing, and says why like a queued run.
+// A run that is really preparing, or running, says nothing, even with the gate closed.
+func TestQueueSaysWhyAPreparedRunWaitsForItsShards(t *testing.T) {
+	clock := machine.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	s := sched.New(4, 0).WithMachine(busyMachine(clock, 40), clock)
+	r := newRigWith(t, func(d *Deps) { d.Sched = s })
+	putRuns(t, r, map[string]string{"5": store.StatePreparing, "6": store.StatePreparing, "7": store.StateQueued, "9": store.StateRunning})
+	admitLabelled(s, "5", 1)
+	untilQueued(t, s, 1)
+
+	q := getQueue(t, r)
+	queued := runByID(q, "7").Waiting
+	if queued == nil {
+		t.Fatal("the queued run has no reason")
+	}
+	if w := runByID(q, "5").Waiting; w == nil || w.Why != queued.Why || w.Detail != queued.Detail {
+		t.Errorf("preparing run waiting for its shards = %+v, want %+v like a queued run", w, queued)
+	}
+	if w := runByID(q, "6").Waiting; w != nil {
+		t.Errorf("a run that is really preparing waits for %+v", w)
+	}
+	if w := runByID(q, "9").Waiting; w != nil {
+		t.Errorf("a running run waits for %+v", w)
+	}
+}
+
 // Without a machine the answer has no gate and no run waits for anything it cannot name.
 func TestQueueWithoutAMachineSaysNothingNew(t *testing.T) {
 	r := newRigWith(t, func(d *Deps) { d.Sched = sched.New(2, 0) })
