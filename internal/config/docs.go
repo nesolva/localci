@@ -36,7 +36,17 @@ func Markdown() string {
 	}
 	b.WriteString("\n`auto` settings are worked out from the machine when localci starts " +
 		"and show the source `auto` in `localci config`. Setting `capacity.cpus` or `capacity.memory` by hand " +
-		"also changes the slots that `auto` picks.\n")
+		"also changes the slots that `auto` picks.\n\n")
+	b.WriteString("## What changed for memory and the gate\n\n" +
+		"- `capacity.memory: auto` used to be the memory free when localci started, so it changed with whatever else was running. " +
+		"It is now the machine's total memory minus `capacity.reserve`, the same on every start. " +
+		"A value you set by hand keeps meaning an upper limit; what the machine has free right now still applies on top of it.\n" +
+		"- If the machine's total memory cannot be read, `auto` memory stays unset (`localci config` shows `unknown`) and localci runs one check at a time. " +
+		"Unknown is never treated as unlimited. A memory you set by hand is used as given.\n" +
+		"- `capacity.reserve`, `capacity.max_load` and `capacity.gate` are new. `gate: off` is how localci behaved before them; the default, `gate: warn`, only logs what would have waited. " +
+		"No setting was removed or renamed, and a config file written before them loads unchanged.\n" +
+		"- `capacity.check_slots` and `capacity.job_slots` are informative today: `localci doctor` and the settings page show them, " +
+		"and they do not limit what runs.\n")
 	return b.String()
 }
 
@@ -57,10 +67,13 @@ watch:
   forks: label        # never | label | always
 capacity:
   cpus: auto
-  memory: auto
+  memory: auto        # total memory minus reserve
+  reserve: auto       # a sixth of the memory, 1-2 GiB
   docker_memory: auto
   check_slots: auto
   job_slots: auto
+  max_load: 1.5       # times the CPUs
+  gate: warn          # on | warn | off
 fidelity:
   merge_ref: true
   path_filters: true

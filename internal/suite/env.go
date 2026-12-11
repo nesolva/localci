@@ -31,9 +31,12 @@ type shardEnv struct {
 	portList []int
 	out      string // $LOCALCI_OUTPUT_DIR of the invocation in progress
 	svcs     []*exec.Service
-	rssKB    int64   // sum of the peaks of every process that ran
-	cpuPct   float64 // same, percent of one core
-	once     sync.Once
+	// What the shard was seen to use. The services of the stack run together and beside the test command, so their
+	// peaks add up; the invocations of the test command (the first run, reruns, memo batches) run one after another,
+	// so only the largest counts.
+	svcKB, invKB   int64
+	svcPct, invPct float64 // percent of one core
+	once           sync.Once
 }
 
 // openEnv clones the database and starts the stack, ready to take the tests in ids.
@@ -161,8 +164,11 @@ func (e *shardEnv) startService(ctx context.Context, sv Service) error {
 	spec := exec.Spec{Cmd: cmd, Dir: e.ex.dirs[sv.Repo], Env: append(user, e.coreEnv()...),
 		LogPath:   filepath.Join(e.ex.logDir, fmt.Sprintf("shard-%d.%s.log", e.n, slug(sv.Name))),
 		KillGrace: 5 * time.Second, SampleEvery: time.Second}
+	src := e.ex.mem.source()
+	spec.OnSample = e.ex.mem.onSample(src)
 	svc, err := exec.StartService(ctx, spec, ready)
 	if err != nil {
+		e.ex.mem.drop(src)
 		if e.ex.ctx.Err() == nil { // a run that was cancelled while it waited did not meet a broken stack
 			why := err.Error()
 			var se *exec.ServiceError
@@ -176,6 +182,7 @@ func (e *shardEnv) startService(ctx context.Context, sv Service) error {
 	e.mu.Lock()
 	e.svcs = append(e.svcs, svc)
 	e.mu.Unlock()
+	go func() { <-svc.Done(); e.ex.mem.drop(src) }()
 	svc.OnExit(func(r exec.Result) { e.serviceDied(sv.Name, r) })
 	return nil
 }
@@ -196,7 +203,7 @@ func (e *shardEnv) serviceDied(name string, r exec.Result) {
 func (e *shardEnv) close() {
 	e.once.Do(func() {
 		for i := len(e.svcs) - 1; i >= 0; i-- {
-			e.measure(e.svcs[i].Stop())
+			e.measureService(e.svcs[i].Stop())
 		}
 		if e.dbName != "" && !e.shared {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(e.ex.ctx), 30*time.Second)
@@ -216,10 +223,19 @@ func (e *shardEnv) close() {
 	})
 }
 
+// measure records one invocation of the test command: invocations ran one after another, so the cost is the largest.
 func (e *shardEnv) measure(r exec.Result) {
 	e.mu.Lock()
-	e.rssKB += r.PeakRSSKB
-	e.cpuPct += r.PeakCPU
+	e.invKB = max(e.invKB, r.PeakRSSKB)
+	e.invPct = max(e.invPct, r.PeakCPU)
+	e.mu.Unlock()
+}
+
+// measureService records a service of the stack that has stopped: the services ran together, so their peaks add up.
+func (e *shardEnv) measureService(r exec.Result) {
+	e.mu.Lock()
+	e.svcKB += r.PeakRSSKB
+	e.svcPct += r.PeakCPU
 	e.mu.Unlock()
 }
 
@@ -227,7 +243,7 @@ func (e *shardEnv) measure(r exec.Result) {
 func (e *shardEnv) cost() (sched.Cost, float64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return sched.Cost{Memory: uint64(e.rssKB) * 1024}, e.cpuPct / 100
+	return sched.Cost{Memory: uint64(e.svcKB+e.invKB) * 1024}, (e.svcPct + e.invPct) / 100
 }
 
 type invocation struct {
@@ -289,9 +305,12 @@ func (e *shardEnv) invoke(ctx context.Context, ids []shard.TestID, m mode, tag s
 		return invocation{}, err
 	}
 	spec, reportFile := is.spec, is.reportFile
+	src := ex.mem.source()
+	spec.OnSample = ex.mem.onSample(src)
 	ing := newIngest(ex, e.n, m)
 	started := time.Now()
 	stopTail, tailDone := ing.follow(reportFile)
+	defer ex.mem.drop(src)
 	p, err := exec.Start(ctx, spec)
 	if err != nil {
 		stopTail()
@@ -299,6 +318,7 @@ func (e *shardEnv) invoke(ctx context.Context, ids []shard.TestID, m mode, tag s
 		return invocation{}, err
 	}
 	res := p.Wait()
+	ex.mem.drop(src)
 	stopTail()
 	<-tailDone
 	e.measure(res)
@@ -404,4 +424,81 @@ func (ex *execution) runAlone() error {
 	}
 	ex.putShard(0, state, log, cost, cpu)
 	return runErr
+}
+
+// observer is what a run tells how much memory it holds now: the run's grant.
+type observer interface{ Observe(rss uint64) }
+
+// memWatch adds up what the process trees of one run hold now (its services and its test command) and tells the
+// run's grant, so what the grant reserved and has since materialized is not held back twice. It runs inside the
+// samples the processes already take: no process, no timer. The zero value is ready to use.
+type memWatch struct {
+	mu sync.Mutex
+	g  observer
+	kb map[*memSource]int64
+}
+
+// memSource is one process tree whose samples feed a memWatch.
+type memSource struct{ ended bool } // ended: a sample that arrives after drop counts for nothing
+
+// source registers a tree. Its samples count until drop.
+func (m *memWatch) source() *memSource { return &memSource{} }
+
+// onSample is the Spec.OnSample of a tree: its current size replaces the one before it (the tree's size now, not its
+// peak).
+func (m *memWatch) onSample(src *memSource) func(exec.Sample) {
+	return func(s exec.Sample) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if src.ended {
+			return
+		}
+		if m.kb == nil {
+			m.kb = map[*memSource]int64{}
+		}
+		m.kb[src] = max(s.RSSKB, 0)
+		m.tell()
+	}
+}
+
+// drop ends a tree: it holds nothing from now on.
+func (m *memWatch) drop(src *memSource) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	src.ended = true
+	if _, ok := m.kb[src]; !ok {
+		return
+	}
+	delete(m.kb, src)
+	m.tell()
+}
+
+// hold makes g the grant that hears the total; nil ends the observation (the grant is being given back).
+func (m *memWatch) hold(g observer) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.g = g
+	m.tell()
+}
+
+// tell reports the total to the grant, if there is one. The caller holds mu.
+func (m *memWatch) tell() {
+	if m.g == nil {
+		return
+	}
+	var total int64
+	for _, kb := range m.kb {
+		total += kb
+	}
+	m.g.Observe(uint64(total) * 1024)
+}
+
+// track makes g the grant the run observes for and returns what ends it: the observation stops, then the grant goes
+// back (once, as Grant.Release says).
+func (m *memWatch) track(g *sched.Grant) func() {
+	m.hold(g)
+	return func() {
+		m.hold(nil)
+		g.Release()
+	}
 }

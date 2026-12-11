@@ -1,0 +1,270 @@
+package suite
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nesolva/localci/internal/exec"
+	"github.com/nesolva/localci/internal/machine"
+	"github.com/nesolva/localci/internal/sched"
+	"github.com/nesolva/localci/internal/shard"
+	"github.com/nesolva/localci/internal/store"
+)
+
+const gib = uint64(1) << 30
+
+// remember stores a finished run of the suite whose biggest shard peaked at cpu CPUs and mem bytes.
+func (g *rig) remember(suite string, cpu float64, mem uint64) {
+	g.t.Helper()
+	ctx := context.Background()
+	if err := g.st.PutRun(ctx, store.Run{ID: "old", Suite: suite, Kind: store.KindSuite, State: store.StatePassed, Created: 1}); err != nil {
+		g.t.Fatal(err)
+	}
+	if err := g.st.PutShard(ctx, store.Shard{Run: "old", N: 1, State: store.StatePassed, CostCPU: cpu, CostMem: int64(mem)}); err != nil {
+		g.t.Fatal(err)
+	}
+}
+
+func (g *rig) execOf(suite string) *execution {
+	for _, s := range g.r.d.Suites {
+		if s.Name == suite {
+			return &execution{r: g.r, suite: s, id: "now", bg: context.Background()}
+		}
+	}
+	g.t.Fatalf("no suite %s", suite)
+	return nil
+}
+
+// A shard that peaked at 1.11 CPUs is admitted as 1.11, not as 2: eight of them fit nine CPUs, and the automatic
+// count says so too.
+func TestShardCostKeepsFractionsOfACPU(t *testing.T) {
+	g := newRig(t, fakeSuite(""), manyTests(), 9)
+	g.remember("e2e", 1.11, gib)
+	per, err := g.execOf("e2e").shardCost()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if per.Milli() != 1110 {
+		t.Fatalf("learned cost = %d milli-CPUs, want 1110", per.Milli())
+	}
+	live := g.execOf("e2e").liveMachine()
+	if fit := shard.PlanMachine(live, shard.Ask{Per: per, Tests: 100}); fit.Shards != 8 || fit.LimitedBy != shard.LimitCPU {
+		t.Fatalf("count on 9 CPUs = %+v, want 8 limited by cpu", fit)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	grant, err := g.sc.AdmitGrant(ctx, sched.Request{Cost: admission(per, 8, 8)})
+	if err != nil {
+		t.Fatalf("eight shards of 1.11 CPUs did not fit nine CPUs: %v", err)
+	}
+	grant.Release()
+}
+
+// A rerun or a memo batch is another invocation of the test command on the same shard, run after the first: what
+// the shard costs the next time is its biggest invocation plus the stack, not the sum of them.
+func TestCostOfReruns(t *testing.T) {
+	e := &shardEnv{}
+	e.measureService(exec.Result{PeakRSSKB: 100 << 10, PeakCPU: 30})
+	e.measureService(exec.Result{PeakRSSKB: 50 << 10, PeakCPU: 10})
+	e.measure(exec.Result{PeakRSSKB: 200 << 10, PeakCPU: 111})
+	first, firstCPU := e.cost()
+	e.measure(exec.Result{PeakRSSKB: 150 << 10, PeakCPU: 90}) // a rerun
+	e.measure(exec.Result{PeakRSSKB: 200 << 10, PeakCPU: 111})
+	again, againCPU := e.cost()
+	if first.Memory != 350<<20 || firstCPU != 1.51 {
+		t.Fatalf("cost = %d bytes, %.2f CPUs; want the services plus the biggest invocation (350 MiB, 1.51)", first.Memory, firstCPU)
+	}
+	if again.Memory != first.Memory || againCPU != firstCPU {
+		t.Fatalf("a rerun changed the cost: %d bytes %.2f CPUs, was %d bytes %.2f", again.Memory, againCPU, first.Memory, firstCPU)
+	}
+}
+
+// With the same machine, two runs on fresh data directories plan the same shards, and the plan says what limited it.
+func TestFirstRunCountIsTheSameOnTheSameMachine(t *testing.T) {
+	yaml := strings.Replace(fakeSuite(""), "shards: 2", "shards: auto", 1)
+	var counts [2]int
+	for i := range counts {
+		g := newRig(t, yaml, manyTests(), 4)
+		run := g.run(Request{Suite: "e2e", Heads: mainHead()})
+		g.mustPass(run)
+		counts[i], _ = g.planned(run.ID)
+	}
+	if counts[0] != counts[1] || counts[0] != 4 {
+		t.Fatalf("first-run counts = %v, want 4 both times (4 CPUs, 6 tests)", counts)
+	}
+}
+
+// planned is the shard count and the `limited_by` of the run's plan.
+func (g *rig) planned(run string) (shards int, limitedBy string) {
+	g.t.Helper()
+	evs, err := g.st.RunEvents(context.Background(), run)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	for _, e := range evs {
+		if e.Kind == "run.planned" {
+			var p struct {
+				Shards    int    `json:"shards"`
+				LimitedBy string `json:"limited_by"`
+			}
+			json.Unmarshal(e.Data, &p)
+			shards, limitedBy = p.Shards, p.LimitedBy
+		}
+	}
+	return shards, limitedBy
+}
+
+func TestPlannedSaysWhatLimitedAnAutomaticCountOnly(t *testing.T) {
+	auto := newRig(t, strings.Replace(fakeSuite(""), "shards: 2", "shards: auto", 1), manyTests(), 4)
+	run := auto.run(Request{Suite: "e2e", Heads: mainHead()})
+	if n, by := auto.planned(run.ID); n != 4 || by != shard.LimitCPU {
+		t.Errorf("auto: %d shards limited by %q, want 4 by cpu", n, by)
+	}
+	fixed := newRig(t, fakeSuite(""), manyTests(), 4)
+	run = fixed.run(Request{Suite: "e2e", Heads: mainHead()})
+	if n, by := fixed.planned(run.ID); n != 2 || by != "" {
+		t.Errorf("fixed: %d shards limited by %q, want 2 and no limit named", n, by)
+	}
+}
+
+func TestCostKey(t *testing.T) {
+	parse := func(cost string) error {
+		_, err := ParseYAML([]byte(fakeSuite(cost)))
+		return err
+	}
+	for _, c := range []struct{ name, yaml, want string }{
+		{"cpus", "    cost: {cpus: lots}\n", "cost.cpus"},
+		{"cpus zero", "    cost: {cpus: 0}\n", "cost.cpus"},
+		{"memory", "    cost: {memory: heaps}\n", "cost.memory"},
+		{"docker_memory", "    cost: {docker_memory: -1}\n", "cost.docker_memory"},
+		{"unknown key", "    cost: {cpu: 2}\n", `unknown key "cpu"`},
+		{"not a mapping", "    cost: 2\n", "cost:"},
+	} {
+		if err := parse(c.yaml); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error %v, want it to name %s", c.name, err, c.want)
+		}
+	}
+	if err := parse("    cost: {cpus: 1.5, memory: 2GiB, docker_memory: 0}\n"); err != nil {
+		t.Errorf("a good cost: was refused: %v", err)
+	}
+}
+
+// Until the suite has history its `cost:` stands in for it; once it has, the history wins, but docker_memory always does.
+func TestCostKeyIsUsedUntilThereIsHistory(t *testing.T) {
+	g := newRig(t, fakeSuite("    cost: {cpus: 2.5, memory: 3GiB, docker_memory: 4GiB}\n"), manyTests(), 8)
+	per, err := g.execOf("e2e").shardCost()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if per.Milli() != 2500 || per.Memory != 3*gib || per.DockerMemory() != 4*gib {
+		t.Fatalf("declared cost = %d milli-CPUs, %d bytes, %d Docker bytes", per.Milli(), per.Memory, per.DockerMemory())
+	}
+	g.remember("e2e", 1.11, gib)
+	per, _ = g.execOf("e2e").shardCost()
+	if per.Milli() != 1110 || per.Memory != gib || per.DockerMemory() != 4*gib {
+		t.Fatalf("with history = %d milli-CPUs, %d bytes, %d Docker bytes; want 1110, 1 GiB and the declared 4 GiB", per.Milli(), per.Memory, per.DockerMemory())
+	}
+}
+
+func TestDockerCost(t *testing.T) {
+	per := shard.Cost{CPUs: 1, Memory: 2 * gib}
+	for _, c := range []struct {
+		name     string
+		key      costKey
+		hasStack bool
+		want     uint64
+	}{
+		{"a stack, undeclared: one shard's memory per shard", costKey{}, true, 2 * gib},
+		{"no stack, undeclared: no Docker, never waits for the VM", costKey{}, false, 0},
+		{"declared zero opts out, stack or not", costKey{DockerSet: true}, true, 0},
+		{"declared wins over the stack", costKey{DockerSet: true, DockerMemory: gib}, true, gib},
+		{"declared asks even without a stack", costKey{DockerSet: true, DockerMemory: gib}, false, gib},
+	} {
+		got := admission(dockerCost(per, c.key, c.hasStack), 3, 3).Docker
+		if got != 3*c.want {
+			t.Errorf("%s: three shards ask %d Docker bytes, want %d", c.name, got, 3*c.want)
+		}
+	}
+	// Shards that share one stack pay for it once.
+	if got := admission(dockerCost(per, costKey{}, true), 3, 1).Docker; got != 2*gib {
+		t.Errorf("tenant: %d Docker bytes, want one stack's 2 GiB", got)
+	}
+}
+
+// What a queued run says about itself in the queue is its own id, so `queue` and `status` can show why it waits.
+func TestQueuedRunsAdmissionCarriesItsRunID(t *testing.T) {
+	g := newRig(t, fakeSuite(""), manyTests(), 2)
+	hold, err := g.sc.Admit(context.Background(), sched.Cost{CPUs: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := mustSubmit(t, g, Request{Suite: "e2e", Heads: mainHead()})
+	waitFor(t, "the run to queue under its id", func() bool {
+		for _, w := range g.sc.Stats().Queue {
+			if w.Label == id {
+				return true
+			}
+		}
+		return false
+	})
+	hold()
+	g.mustPass(g.waitWithin(id, 40*time.Second))
+}
+
+type blindProbe struct{}
+
+func (blindProbe) Read(context.Context) (machine.Sample, error) { return machine.Sample{}, nil }
+
+type frozenClock struct{}
+
+func (frozenClock) Now() time.Time                       { return time.Unix(1_000_000, 0) }
+func (frozenClock) After(time.Duration) <-chan time.Time { return nil }
+
+// With the machine's memory unknown the scheduler admits one at a time, so an automatic count is one shard.
+func TestUnknownMemoryPlansOneShardAtATime(t *testing.T) {
+	yaml := strings.Replace(fakeSuite(""), "shards: 2", "shards: auto", 1)
+	g := newRig(t, yaml, manyTests(), 8)
+	g.sc.WithMachine(blindProbe{}, frozenClock{}, sched.WithMode(sched.ModeOn), sched.WithMemoryUnknown())
+	if !g.sc.MemoryUnknown() {
+		t.Fatal("the scheduler does not say its memory is unknown")
+	}
+	run := g.run(Request{Suite: "e2e", Heads: mainHead()})
+	g.mustPass(run)
+	if n, by := g.planned(run.ID); n != 1 || by != shard.LimitMemory {
+		t.Fatalf("planned %d shards limited by %q, want 1 by memory", n, by)
+	}
+}
+
+// A suite that declares `cost.memory` asks the scheduler for that at every step of its run: the slot it takes while
+// its repositories are prepared (one shard's worth) and then its shards. With 1 GiB free of 2, one shard or two of
+// 407 MiB fit at once; asking for the 1.5 GiB default while preparing would make the run wait for work that has
+// nothing to do with it.
+func TestSuiteThatDeclaresItsCostAsksForNoMore(t *testing.T) {
+	for _, shards := range []string{"1", "2"} {
+		t.Run(shards+" shards", func(t *testing.T) {
+			yaml := strings.Replace(fakeSuite("    cost: {memory: 407MiB}\n"), "shards: 2", "shards: "+shards, 1)
+			g := newRig(t, yaml, manyTests(), 4)
+			g.r.d.Sched = sched.New(4, 2*gib)
+			busy, err := g.r.d.Sched.AdmitGrant(context.Background(), sched.Request{Cost: sched.Cost{CPUs: 1, Memory: gib}, Label: "other"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer busy.Release()
+
+			id, err := g.r.Submit(Request{Suite: "e2e", Heads: mainHead()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			run, err := g.r.Wait(ctx, id)
+			if err != nil {
+				t.Fatalf("the run was still waiting after 20 s; the queue says %+v", g.r.d.Sched.Stats().Queue)
+			}
+			g.mustPass(run)
+		})
+	}
+}

@@ -12,7 +12,7 @@ import (
 
 const gib = uint64(1) << 30
 
-var testMachine = capacity.Machine{CPUs: 8, FreeMemory: 16 * gib, Docker: true, DockerMemory: 8 * gib, Mise: true}
+var testMachine = capacity.Machine{CPUs: 8, TotalMemory: 16 * gib, FreeMemory: 2 * gib, Docker: true, DockerMemory: 8 * gib, Mise: true}
 
 func load(t *testing.T, o Options) *Effective {
 	t.Helper()
@@ -110,7 +110,7 @@ func TestAutoFollowsMachineAndOverrides(t *testing.T) {
 	}
 
 	// No Docker and no mise: memory and CPUs decide, toolchains fall back to containers.
-	m := capacity.Machine{CPUs: 16, FreeMemory: 6 * gib}
+	m := capacity.Machine{CPUs: 16, TotalMemory: 8 * gib}
 	e = load(t, Options{Machine: m, Path: writeFile(t, "")})
 	if e.Capacity.CheckSlots != 4 || e.Fidelity.Toolchains != "containers" || e.Capacity.DockerMemory != 0 {
 		t.Errorf("no docker/mise: slots=%d toolchains=%s", e.Capacity.CheckSlots, e.Fidelity.Toolchains)

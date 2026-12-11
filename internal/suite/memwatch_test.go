@@ -1,0 +1,169 @@
+package suite
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/nesolva/localci/internal/exec"
+	"github.com/nesolva/localci/internal/machine"
+	"github.com/nesolva/localci/internal/sched"
+)
+
+type tellings struct{ got []uint64 }
+
+func (o *tellings) Observe(rss uint64) { o.got = append(o.got, rss) }
+func (o *tellings) last() uint64       { return o.got[len(o.got)-1] }
+
+func kb(mib int64) exec.Sample { return exec.Sample{RSSKB: mib << 10} }
+
+// The trees of one run are added up, each counted as it is now (not at its peak), and one that has ended counts for
+// nothing from then on.
+func TestObserveSumAddsTreesAndDropsFinished(t *testing.T) {
+	var m memWatch
+	o := &tellings{}
+	m.hold(o)
+	svc, tests := m.source(), m.source()
+	m.onSample(svc)(kb(300))
+	m.onSample(tests)(kb(500))
+	if got := o.last(); got != 800<<20 {
+		t.Fatalf("two trees = %d, want 800 MiB", got)
+	}
+	m.onSample(tests)(kb(100)) // the test command shrank: its peak no longer counts
+	if got := o.last(); got != 400<<20 {
+		t.Fatalf("after one shrank = %d, want 400 MiB", got)
+	}
+	m.drop(svc) // the service ended
+	if got := o.last(); got != 100<<20 {
+		t.Fatalf("after one ended = %d, want 100 MiB", got)
+	}
+	m.drop(tests)
+	m.drop(tests) // ending twice is harmless
+	if got := o.last(); got != 0 {
+		t.Fatalf("with nothing running = %d, want 0", got)
+	}
+	m.onSample(tests)(kb(900)) // a sample that was already on its way when the process ended
+	if got := o.last(); got != 0 {
+		t.Fatalf("a late sample brought an ended tree back: %d, want 0", got)
+	}
+}
+
+// What a run has materialized is not held back from the others: before its first sample the second request waits for
+// the memory the first still has to take; once the sample says the first holds it, the second fits.
+func TestObserveFreesWhatARunHasMaterialized(t *testing.T) {
+	clock := machine.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	probe := machine.NewFake(clock, machine.Sample{
+		Load1:        machine.Known(1.0),
+		MemTotal:     machine.Known(uint64(16 * gib)),
+		MemAvailable: machine.Known(uint64(12 * gib)),
+	})
+	s := sched.New(8, 0).WithMachine(probe, clock)
+	pass := func(d time.Duration) {
+		for ; d > 0; d -= time.Second {
+			awaitTimer(t, clock)
+			clock.Advance(time.Second)
+			awaitTimer(t, clock)
+		}
+	}
+	admit := func(label string) <-chan *sched.Grant {
+		ch := make(chan *sched.Grant, 1)
+		go func() {
+			g, err := s.AdmitGrant(context.Background(), sched.Request{Cost: sched.Cost{CPUs: 1, Memory: 4 * gib}, Label: label})
+			if err != nil {
+				t.Error(err)
+			}
+			ch <- g
+		}()
+		return ch
+	}
+	first := <-admit("first")
+	var m memWatch
+	release := m.track(first)
+	defer release()
+	// The first has taken its 4 GiB: the machine says so, and localci has not yet told it was the first's.
+	probe.Set(func(s *machine.Sample) { s.MemAvailable = machine.Known(uint64(8 * gib)) })
+	pass(3 * time.Second)
+
+	second := admit("second")
+	waitFor(t, "the second to wait for memory", func() bool {
+		q := s.Stats().Queue
+		return len(q) == 1 && q[0].Why == sched.WhyMemory
+	})
+	pass(3 * time.Second)
+	select {
+	case <-second:
+		t.Fatal("the second started before the first had been seen to hold its memory")
+	default:
+	}
+
+	m.onSample(m.source())(kb(4 << 10)) // the first sample: its tree holds 4 GiB
+	pass(3 * time.Second)
+	select {
+	case g := <-second:
+		g.Release()
+	case <-time.After(2 * time.Second):
+		t.Fatalf("the second still waits: %+v", s.Stats().Queue)
+	}
+}
+
+func awaitTimer(t *testing.T, clock *machine.FakeClock) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := clock.AwaitTimers(ctx, 1); err != nil {
+		t.Fatal("the scheduler has no timer set, though a request waits")
+	}
+}
+
+// Giving the grant back ends the observation, and does it once however often it is asked: a sample that arrives
+// after (a service still stopping) tells nobody anything.
+func TestReleaseEndsObservationAndGivesTheGrantBackOnce(t *testing.T) {
+	s := sched.New(2, 0)
+	g, err := s.AdmitGrant(t.Context(), sched.Request{Cost: sched.Cost{CPUs: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m memWatch
+	release := m.track(g)
+	src := m.source()
+	m.onSample(src)(kb(10))
+	release()
+	release()
+	if st := s.Stats(); st.Running != 0 || st.UsedCPUs != 0 {
+		t.Fatalf("after release: %+v", st)
+	}
+	spy := &tellings{}
+	m.hold(spy)
+	m.hold(nil)
+	m.onSample(src)(kb(20)) // late
+	m.drop(src)
+	if len(spy.got) != 1 { // the one report hold(spy) makes of what is running, none after hold(nil)
+		t.Fatalf("a released run still reports: %v", spy.got)
+	}
+}
+
+// The sample callback only adds numbers: it starts no process (the `ps` that makes the sample is the one the
+// sampler already runs every period).
+func TestObserveNoNewPs(t *testing.T) {
+	bin, marker := t.TempDir(), filepath.Join(t.TempDir(), "ps.called")
+	if err := os.WriteFile(filepath.Join(bin, "ps"), []byte("#!/bin/sh\necho called >> "+marker+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var m memWatch
+	o := &tellings{}
+	m.hold(o)
+	src := m.source()
+	for range 3 {
+		m.onSample(src)(kb(50))
+	}
+	m.drop(src)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the sample callback ran ps")
+	}
+	if len(o.got) == 0 {
+		t.Fatal("nothing was observed")
+	}
+}

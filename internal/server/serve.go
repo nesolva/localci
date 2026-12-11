@@ -10,6 +10,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/nesolva/localci/internal/affected"
@@ -20,6 +22,7 @@ import (
 	"github.com/nesolva/localci/internal/explore"
 	"github.com/nesolva/localci/internal/flow"
 	"github.com/nesolva/localci/internal/forge"
+	"github.com/nesolva/localci/internal/machine"
 	"github.com/nesolva/localci/internal/notify"
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
@@ -45,6 +48,9 @@ type Options struct {
 	Forge forge.Forge
 	// Notifier shows a desktop notification when a run started by hand ends in a `notify.on` state; nil: none.
 	Notifier notify.Sender
+	// Probe and Clock replace the readings of this machine and the time that dates them (tests); nil uses the real ones.
+	Probe machine.Probe
+	Clock machine.Clock
 }
 
 // Start serves until ctx is done: runs suites and checks, watches the configured repositories, and answers the API
@@ -87,7 +93,7 @@ func Start(ctx context.Context, o Options) error {
 
 	bus := event.NewBus()
 	elog := event.NewLog(st, bus)
-	sc := sched.New(cfg.Capacity.CPUs, cfg.Capacity.Memory).WithDockerMemory(cfg.Capacity.DockerMemory)
+	sc := newScheduler(ctx, cfg, o)
 
 	suites, err := suite.FromConfig(cfg.Suites)
 	if err != nil {
@@ -113,7 +119,7 @@ func Start(ctx context.Context, o Options) error {
 		Options: checks.Options{DataDir: o.DataDir, MergeRef: cfg.Fidelity.MergeRef, PathFilters: cfg.Fidelity.PathFilters,
 			Toolchains: cfg.Fidelity.Toolchains, DockerCache: cfg.Fidelity.DockerCache, URL: url,
 			SkipWorkflows: map[string][]string{}},
-		Store: st, Admit: checkAdmitter{sc}, Log: elog, Context: ctx, Act: checks.RunAct,
+		Store: st, Admit: checkAdmitter{sc, o.Log}, Log: elog, Context: ctx, Act: checks.RunAct,
 	}
 	for _, r := range cfg.Repos {
 		cr.Options.SkipWorkflows[r.Name] = r.SkipWorkflows
@@ -294,11 +300,93 @@ func loggedEnd(ctx context.Context, st *store.Store, run string) (state, reason 
 	return "", "", false
 }
 
-// checkAdmitter lets checks wait in the same line as suites.
-type checkAdmitter struct{ s *sched.Scheduler }
+// checkAdmitter lets checks wait in the same line as suites. With `capacity.gate: warn` it says when the machine would
+// have held a check back.
+type checkAdmitter struct {
+	s   *sched.Scheduler
+	log *log.Logger
+}
 
-func (a checkAdmitter) Admit(ctx context.Context, c checks.Cost) (func(), error) {
-	return a.s.Admit(ctx, sched.Cost{CPUs: int(math.Ceil(c.CPU)), Memory: uint64(max(c.Mem, 0))})
+func (a checkAdmitter) Admit(ctx context.Context, run string, c checks.Cost) (checks.Grant, error) {
+	g, err := a.s.AdmitGrant(ctx, sched.Request{Label: run,
+		Cost: sched.Cost{CPUs: int(math.Ceil(c.CPU)), Memory: uint64(max(c.Mem, 0)), Docker: uint64(max(c.Docker, 0))}})
+	if err != nil {
+		return nil, err
+	}
+	if w := g.Warning(); w != "" && a.log != nil {
+		a.log.Print(w)
+	}
+	return g, nil
+}
+
+// newScheduler is the line suites and checks wait in. With the gate on or warn it asks the machine before it admits;
+// off (and a configuration that does not say) is the capacity as configured, with nothing read.
+func newScheduler(ctx context.Context, cfg *config.Config, o Options) *sched.Scheduler {
+	c := cfg.Capacity
+	sc := sched.New(c.CPUs, c.Memory).WithDockerMemory(c.DockerMemory)
+	var mode sched.Mode
+	switch c.Gate {
+	case "on":
+		mode = sched.ModeOn
+	case "warn":
+		mode = sched.ModeWarn
+	default:
+		return sc
+	}
+	clock := o.Clock
+	if clock == nil {
+		clock = machine.SystemClock
+	}
+	probe := o.Probe
+	if probe == nil {
+		probe = machine.New(clock)
+	}
+	probe = &reportedProbe{Probe: probe, log: o.Log, holds: mode == sched.ModeOn}
+
+	th := sched.DefaultThresholds()
+	th.Reserve = c.Reserve
+	if c.MaxLoad > 0 {
+		// The gate reopens at two thirds of where it closes, as it does by default.
+		th.LoadReopen = c.MaxLoad * th.LoadReopen / th.Load
+		th.Load = c.MaxLoad
+	}
+	opts := []sched.MachineOption{sched.WithMode(mode), sched.WithThresholds(th), sched.WithMemoryLimit(c.Memory)}
+	if c.MemoryUnknown {
+		opts = append(opts, sched.WithMemoryUnknown())
+	}
+	// Read once now so that a machine that cannot be read is said at startup, not at the first run.
+	probe.Read(ctx)
+	return sc.WithMachine(probe, clock, opts...)
+}
+
+// reportedProbe logs when the machine stops being readable and when it can be read again, once each time.
+type reportedProbe struct {
+	machine.Probe
+	log *log.Logger
+	// holds says the gate is on, so that a machine that cannot be read slows work down; in warn it only goes unseen.
+	holds bool
+
+	mu      sync.Mutex
+	failing bool
+}
+
+func (p *reportedProbe) Read(ctx context.Context) (machine.Sample, error) {
+	smp, err := p.Probe.Read(ctx)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case err != nil && !p.failing:
+		first, _, _ := strings.Cut(err.Error(), "\n")
+		if p.holds {
+			p.log.Printf("the machine cannot be read, so work starts one at a time: %s", first)
+		} else {
+			p.log.Printf("the machine cannot be read, so capacity.gate warn has nothing to report: %s", first)
+		}
+	case err == nil && p.failing:
+		p.log.Print("the machine can be read again")
+	}
+	p.failing = err != nil
+	return smp, err
 }
 
 // localRepoURL says where suites clone a repository from: the checkout it is mapped to by `repos[].path`, else

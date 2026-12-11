@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/nesolva/localci/internal/capacity"
 	"github.com/nesolva/localci/internal/report"
 	"github.com/nesolva/localci/internal/shard"
 	"github.com/nesolva/localci/internal/store"
@@ -96,9 +95,9 @@ func (ex *execution) planTenant(ids []shard.TestID, medians map[shard.TestID]tim
 				parallel++
 			}
 		}
-		c := ex.r.d.Sched.Capacity()
-		per := ex.shardCost()
-		n = shard.TenantCount(capacity.Machine{CPUs: c.CPUs, FreeMemory: c.Memory}, shard.Cost{CPUs: per.CPUs, Memory: per.Memory}, parallel)
+		per, _ := ex.shardCost()
+		fit := shard.PlanMachine(ex.liveMachine(), shard.Ask{Per: per, Tests: parallel, Tenant: true, MemoryUnknown: ex.r.d.Sched.MemoryUnknown()})
+		n, ex.limitedBy = fit.Shards, fit.LimitedBy
 	}
 	ex.layout = shard.Plan(ids, medians, n, serial)
 	iso.nShared = len(ex.layout.Shards)

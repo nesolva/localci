@@ -139,7 +139,8 @@ func cmdStatus(e *env, _ []string) int {
 			Running int             `json:"running"`
 			Queued  int             `json:"queued"`
 			Workers []server.Worker `json:"workers"`
-		}{running, queued, w.Workers})
+			Gate    *server.Gate    `json:"gate,omitempty"`
+		}{running, queued, w.Workers, q.Gate})
 		for _, r := range q.Runs {
 			e.emit("run", r)
 		}

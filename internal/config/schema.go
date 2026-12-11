@@ -34,11 +34,17 @@ type Config struct {
 		Forks  string
 	}
 	Capacity struct {
-		CPUs         int
-		Memory       uint64 // bytes
-		DockerMemory uint64 // bytes, 0 = no Docker
-		CheckSlots   int
-		JobSlots     int
+		CPUs   int
+		Memory uint64 // bytes; 0 = no memory limit, unless MemoryUnknown
+		// MemoryUnknown is set when `auto` memory could not be worked out. It is not "no limit":
+		// a caller admits one check at a time. A hand-set 0 leaves it false and means no limit.
+		MemoryUnknown bool
+		Reserve       uint64 // bytes kept for the rest of the machine
+		DockerMemory  uint64 // bytes, 0 = no Docker
+		CheckSlots    int
+		JobSlots      int
+		MaxLoad       float64 // load average per CPU above which no new work starts
+		Gate          string  // on | warn | off
 	}
 	Fidelity struct {
 		MergeRef    bool
@@ -70,6 +76,7 @@ const (
 	kDuration
 	kEnum
 	kSize
+	kFloat
 	kList
 	kRepos
 	kMap
@@ -84,8 +91,10 @@ type Field struct {
 	Default string // shown in docs and used when nothing sets it
 	Auto    bool   // accepts "auto": resolved from the machine
 	Enum    []string
-	Min     int64 // for ints, seconds for durations, 0 = no minimum
-	Max     int64 // for ints, 0 = no maximum
+	Min     int64   // for ints, seconds for durations, 0 = no minimum
+	Max     int64   // for ints, 0 = no maximum
+	MinF    float64 // for floats
+	MaxF    float64 // for floats
 	Doc     string
 	ref     func(*Config) any // pointer to the typed field
 	noEnv   bool              // no env var or flag (structured values)
@@ -120,8 +129,11 @@ var Fields = []Field{
 		Doc: "CPUs localci may use. `auto` is the machine's logical CPUs.",
 		ref: func(c *Config) any { return &c.Capacity.CPUs }},
 	{Key: "capacity.memory", Kind: kSize, Default: "auto", Auto: true,
-		Doc: "Memory localci may use, such as `8GiB`. `auto` is the memory free at startup.",
+		Doc: "Memory localci may use, such as `8GiB`. `auto` is the machine's total memory minus `capacity.reserve`, so it does not change with what happens to be free. A value you set is an upper limit: what the machine has free right now still applies. If the machine's memory cannot be read, `auto` stays unset and checks run one at a time. `0` set by hand means no memory limit, as before.",
 		ref: func(c *Config) any { return &c.Capacity.Memory }},
+	{Key: "capacity.reserve", Kind: kSize, Default: "auto", Auto: true,
+		Doc: "Memory kept for everything else on the machine, such as `2GiB`. `auto` is a sixth of the machine's memory, between 1 GiB and 2 GiB.",
+		ref: func(c *Config) any { return &c.Capacity.Reserve }},
 	{Key: "capacity.docker_memory", Kind: kSize, Default: "auto", Auto: true,
 		Doc: "Memory available to Docker, such as `6GiB`. `auto` asks `docker info`; 0 when Docker is not running.",
 		ref: func(c *Config) any { return &c.Capacity.DockerMemory }},
@@ -131,6 +143,12 @@ var Fields = []Field{
 	{Key: "capacity.job_slots", Kind: kInt, Default: "auto", Auto: true, Min: 1, Max: 64,
 		Doc: "Pull request runs in progress at once. `auto` is half the check slots, at least 1.",
 		ref: func(c *Config) any { return &c.Capacity.JobSlots }},
+	{Key: "capacity.max_load", Kind: kFloat, Default: "1.5", MinF: 0.1, MaxF: 10,
+		Doc: "How busy the machine may be before localci starts no new check, as a factor of its CPUs: with 8 CPUs, `1.5` is a load of 12.",
+		ref: func(c *Config) any { return &c.Capacity.MaxLoad }},
+	{Key: "capacity.gate", Kind: kEnum, Default: "warn", Enum: []string{"on", "warn", "off"},
+		Doc: "Whether localci holds back new work when the machine is short of memory or busy: `on` holds it, `warn` only logs what it would have held back (to tune the settings above), `off` never does, as before. `warn` is the default until the thresholds are calibrated on a calm machine.",
+		ref: func(c *Config) any { return &c.Capacity.Gate }},
 	{Key: "fidelity.merge_ref", Kind: kBool, Default: "true",
 		Doc: "Test the pull request's merge result (`refs/pull/N/merge`) instead of its head.",
 		ref: func(c *Config) any { return &c.Fidelity.MergeRef }},

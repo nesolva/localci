@@ -105,21 +105,44 @@ func TestCount(t *testing.T) {
 	const gib = uint64(1) << 30
 	m := capacity.Machine{CPUs: 8, FreeMemory: 12 * gib, DockerMemory: 6 * gib}
 	cases := []struct {
-		name  string
-		m     capacity.Machine
-		cost  Cost
-		tests int
-		want  int
+		name   string
+		m      capacity.Machine
+		ask    Ask
+		want   int
+		limits string
 	}{
-		{"docker memory is the limit", m, Cost{}, 100, 4},
-		{"measured cost", m, Cost{CPUs: 2, Memory: 1 * gib}, 100, 4},
-		{"never more than tests", m, Cost{}, 2, 2},
-		{"unknown memory does not limit", capacity.Machine{CPUs: 4}, Cost{}, 100, 4},
-		{"at least one", capacity.Machine{CPUs: 1, FreeMemory: gib}, Cost{}, 100, 1},
+		{"docker memory is the limit", m, Ask{Tests: 100}, 4, LimitDocker},
+		{"measured cost", m, Ask{Per: Cost{CPUs: 2, Memory: 1 * gib}, Tests: 100}, 4, LimitCPU},
+		{"never more than tests", m, Ask{Tests: 2}, 2, LimitTests},
+		{"unknown memory does not limit a hand-set none", capacity.Machine{CPUs: 4}, Ask{Tests: 100}, 4, LimitCPU},
+		{"unknown memory runs one at a time", capacity.Machine{CPUs: 4}, Ask{Tests: 100, MemoryUnknown: true}, 1, LimitMemory},
+		{"at least one", capacity.Machine{CPUs: 1, FreeMemory: gib}, Ask{Tests: 100}, 1, LimitMemory},
+		{"a suite without a stack asks for no Docker", m, Ask{Per: Cost{NoDocker: true}, Tests: 100}, 8, LimitCPU},
+		{"declared Docker memory", m, Ask{Per: Cost{Docker: 2 * gib}, Tests: 100}, 3, LimitDocker},
+		{"1.11 CPUs is not 2", capacity.Machine{CPUs: 9, FreeMemory: 99 * gib}, Ask{Per: Cost{MilliCPUs: 1110, Memory: gib}, Tests: 100}, 8, LimitCPU},
 	}
 	for _, c := range cases {
-		if got := Count(c.m, c.cost, c.tests); got != c.want {
-			t.Errorf("%s: got %d, want %d", c.name, got, c.want)
+		got := PlanMachine(c.m, c.ask)
+		if got.Shards != c.want || got.LimitedBy != c.limits {
+			t.Errorf("%s: got %+v, want %d limited by %s", c.name, got, c.want, c.limits)
 		}
+	}
+}
+
+// Tenant isolation pays the stack once and ignores the Docker VM, except that one stack must fit in it.
+func TestCountTenantIgnoresDockerExceptOneStack(t *testing.T) {
+	const gib = uint64(1) << 30
+	per := Cost{CPUs: 1, Memory: 1 * gib}
+	// 4 GiB free: one stack (0.5 GiB) and 7 test processes of 0.5 GiB; a 1 GiB VM would hold one whole shard.
+	live := capacity.Machine{CPUs: 16, FreeMemory: 4 * gib, DockerMemory: 1 * gib}
+	if got := PlanMachine(live, Ask{Per: per, Tests: 100, Tenant: true}); got.Shards != 7 || got.LimitedBy != LimitMemory {
+		t.Errorf("tenant with a small VM: %+v, want 7 limited by memory", got)
+	}
+	live.DockerMemory = gib / 2
+	if got := PlanMachine(live, Ask{Per: per, Tests: 100, Tenant: true}); got.Shards != 1 || got.LimitedBy != LimitDocker {
+		t.Errorf("tenant whose stack does not fit the VM: %+v, want 1 limited by docker", got)
+	}
+	if got := PlanMachine(live, Ask{Per: per, Tests: 100}); got.Shards != 1 || got.LimitedBy != LimitDocker {
+		t.Errorf("isolated on the same VM: %+v", got)
 	}
 }

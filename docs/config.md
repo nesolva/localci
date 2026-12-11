@@ -26,10 +26,13 @@ watch:
   forks: label        # never | label | always
 capacity:
   cpus: auto
-  memory: auto
+  memory: auto        # total memory minus reserve
+  reserve: auto       # a sixth of the memory, 1-2 GiB
   docker_memory: auto
   check_slots: auto
   job_slots: auto
+  max_load: 1.5       # times the CPUs
+  gate: warn          # on | warn | off
 fidelity:
   merge_ref: true
   path_filters: true
@@ -52,10 +55,13 @@ server:
 | `watch.drafts` | `false` | `LOCALCI_WATCH_DRAFTS` | `--watch-drafts` | Also run checks on draft pull requests. |
 | `watch.forks` | `label` | `LOCALCI_WATCH_FORKS` | `--watch-forks` | Pull requests from forks: `never` runs none, `label` runs one while it has the `ok-to-test` label and someone with write access has approved its latest commit in a review (each new push needs a new approval; removing the label stops it) or its author has write access and the pull request comes from the author's own fork (GitHub does not let authors approve their own pull request; a pull request from someone else's fork always needs the approval). Remaining risk: anyone the author added as a collaborator on their own fork can push to it, and those pushes run without a review. `always` runs all. |
 | `capacity.cpus` | `auto` | `LOCALCI_CAPACITY_CPUS` | `--capacity-cpus` | CPUs localci may use. `auto` is the machine's logical CPUs. |
-| `capacity.memory` | `auto` | `LOCALCI_CAPACITY_MEMORY` | `--capacity-memory` | Memory localci may use, such as `8GiB`. `auto` is the memory free at startup. |
+| `capacity.memory` | `auto` | `LOCALCI_CAPACITY_MEMORY` | `--capacity-memory` | Memory localci may use, such as `8GiB`. `auto` is the machine's total memory minus `capacity.reserve`, so it does not change with what happens to be free. A value you set is an upper limit: what the machine has free right now still applies. If the machine's memory cannot be read, `auto` stays unset and checks run one at a time. `0` set by hand means no memory limit, as before. |
+| `capacity.reserve` | `auto` | `LOCALCI_CAPACITY_RESERVE` | `--capacity-reserve` | Memory kept for everything else on the machine, such as `2GiB`. `auto` is a sixth of the machine's memory, between 1 GiB and 2 GiB. |
 | `capacity.docker_memory` | `auto` | `LOCALCI_CAPACITY_DOCKER_MEMORY` | `--capacity-docker-memory` | Memory available to Docker, such as `6GiB`. `auto` asks `docker info`; 0 when Docker is not running. |
 | `capacity.check_slots` | `auto` | `LOCALCI_CAPACITY_CHECK_SLOTS` | `--capacity-check-slots` | Checks running at once. `auto` follows CPUs, memory and Docker memory. |
 | `capacity.job_slots` | `auto` | `LOCALCI_CAPACITY_JOB_SLOTS` | `--capacity-job-slots` | Pull request runs in progress at once. `auto` is half the check slots, at least 1. |
+| `capacity.max_load` | `1.5` | `LOCALCI_CAPACITY_MAX_LOAD` | `--capacity-max-load` | How busy the machine may be before localci starts no new check, as a factor of its CPUs: with 8 CPUs, `1.5` is a load of 12. |
+| `capacity.gate` | `warn` | `LOCALCI_CAPACITY_GATE` | `--capacity-gate` | Whether localci holds back new work when the machine is short of memory or busy: `on` holds it, `warn` only logs what it would have held back (to tune the settings above), `off` never does, as before. `warn` is the default until the thresholds are calibrated on a calm machine. |
 | `fidelity.merge_ref` | `true` | `LOCALCI_FIDELITY_MERGE_REF` | `--fidelity-merge-ref` | Test the pull request's merge result (`refs/pull/N/merge`) instead of its head. |
 | `fidelity.path_filters` | `true` | `LOCALCI_FIDELITY_PATH_FILTERS` | `--fidelity-path-filters` | Honour a workflow's `paths` and `paths-ignore`. |
 | `fidelity.toolchains` | `auto` | `LOCALCI_FIDELITY_TOOLCHAINS` | `--fidelity-toolchains` | How `setup-*` tool versions are provided. `auto` uses `mise` when installed, else containers. |
@@ -69,3 +75,10 @@ server:
 | `workers.forks` | `false` | `LOCALCI_WORKERS_FORKS` | `--workers-forks` | Let runs of pull requests from forks use workers. Off by default: a fork's code would run on another machine. |
 
 `auto` settings are worked out from the machine when localci starts and show the source `auto` in `localci config`. Setting `capacity.cpus` or `capacity.memory` by hand also changes the slots that `auto` picks.
+
+## What changed for memory and the gate
+
+- `capacity.memory: auto` used to be the memory free when localci started, so it changed with whatever else was running. It is now the machine's total memory minus `capacity.reserve`, the same on every start. A value you set by hand keeps meaning an upper limit; what the machine has free right now still applies on top of it.
+- If the machine's total memory cannot be read, `auto` memory stays unset (`localci config` shows `unknown`) and localci runs one check at a time. Unknown is never treated as unlimited. A memory you set by hand is used as given.
+- `capacity.reserve`, `capacity.max_load` and `capacity.gate` are new. `gate: off` is how localci behaved before them; the default, `gate: warn`, only logs what would have waited. No setting was removed or renamed, and a config file written before them loads unchanged.
+- `capacity.check_slots` and `capacity.job_slots` are informative today: `localci doctor` and the settings page show them, and they do not limit what runs.

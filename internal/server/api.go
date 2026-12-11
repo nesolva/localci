@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nesolva/localci/internal/event"
+	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
 )
 
@@ -364,9 +366,54 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if s.d.Sched != nil {
-		q.Waiting = s.d.Sched.Stats().Waiting
+		st := s.d.Sched.Stats()
+		q.Waiting = st.Waiting
+		q.Gate = gateOf(st.Gate)
+		explainWaits(q.Runs, st)
 	}
 	writeJSON(w, http.StatusOK, q)
+}
+
+// gateOf is the scheduler's gate as the API says it; nil when the machine is not read.
+func gateOf(g sched.Gate) *Gate {
+	if g.State == sched.GateOff {
+		return nil
+	}
+	out := &Gate{State: string(g.State), Reason: g.Reason}
+	if !g.Since.IsZero() {
+		out.Since = g.Since.UnixMilli()
+	}
+	return out
+}
+
+// explainWaits says what each run waits for. A run whose admission is labelled with its id gets the reason the
+// scheduler gives for its place in the line, whatever its state: a suite run is still `preparing` while it waits for
+// its shards' grant. A closed gate holds back every queued run, labelled or not; a run that is past the queue and not
+// in the line is not waiting for anything.
+func explainWaits(runs []Run, st sched.Stats) {
+	byLabel := map[string]int{}
+	for i, w := range st.Queue {
+		if w.Label != "" {
+			byLabel[w.Label] = i
+		}
+	}
+	// The signal that holds the gate is the reason of the head of the line, when there is one.
+	closedWhy := sched.WhyQueued
+	if len(st.Queue) > 0 {
+		closedWhy = st.Queue[0].Why
+	}
+	for i := range runs {
+		r := &runs[i]
+		if at, ok := byLabel[r.ID]; ok {
+			w := st.Queue[at]
+			r.Waiting = &Waiting{Why: string(w.Why), Detail: w.Detail}
+			if w.Detail == "" {
+				r.Waiting.Detail = fmt.Sprintf("%d ahead", at)
+			}
+		} else if r.State == store.StateQueued && st.Gate.State == sched.GateClosed {
+			r.Waiting = &Waiting{Why: string(closedWhy), Detail: st.Gate.Reason}
+		}
+	}
 }
 
 func (s *Server) workers(w http.ResponseWriter, r *http.Request) {
