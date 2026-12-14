@@ -154,6 +154,7 @@ type openGrant struct{}
 
 func (openGrant) Release()       {}
 func (openGrant) Observe(uint64) {}
+func (openGrant) ID() string     { return "" }
 
 // `run --checks` plans the checkout's workflows and runs each job through the checks runner: one line per check.
 func TestRunChecksQueuesEveryPlannedCheck(t *testing.T) {

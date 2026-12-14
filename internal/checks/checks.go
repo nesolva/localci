@@ -41,10 +41,12 @@ type Admitter interface {
 
 // Grant is the room an admitted check holds. Release gives it back (once, whatever
 // happens to the check); Observe tells how much memory the check's own processes
-// hold now, so that what it reserved and has not used is not held back from others.
+// hold now, so that what it reserved and has not used is not held back from others. ID names the reservation in the
+// machine's account, empty when none is written there.
 type Grant interface {
 	Release()
 	Observe(rss uint64)
+	ID() string
 }
 
 // Options are the settings checks read from the configuration.
