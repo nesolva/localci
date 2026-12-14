@@ -370,8 +370,29 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 		q.Waiting = st.Waiting
 		q.Gate = gateOf(st.Gate)
 		explainWaits(q.Runs, st)
+		q.Others = holders(s.d.Sched.Others(ctx))
 	}
 	writeJSON(w, http.StatusOK, q)
+}
+
+// holders is what the other localci hold and wait for as the API says it.
+func holders(others []sched.Holder) []Holder {
+	var out []Holder
+	for _, o := range others {
+		h := Holder{Label: o.Label, State: "running", MilliCPUs: o.Cost.MilliCPUs, Memory: o.Cost.Memory,
+			Docker: o.Cost.Docker, Alone: o.Alone}
+		switch {
+		case o.Problem != nil:
+			h.State, h.Problem = "unreadable", o.Problem.Error()
+		case o.Waiting:
+			h.State, h.Waiting = "waiting", &Waiting{Why: string(sched.WhyQueued), Detail: "first in line"}
+			if o.Ahead > 0 {
+				h.Waiting.Detail = fmt.Sprintf("%d ahead", o.Ahead)
+			}
+		}
+		out = append(out, h)
+	}
+	return out
 }
 
 // gateOf is the scheduler's gate as the API says it; nil when the machine is not read.

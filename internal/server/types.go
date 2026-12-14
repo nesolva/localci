@@ -167,6 +167,26 @@ type Queue struct {
 	Waiting int   `json:"waiting"` // admissions waiting for machine capacity
 	// Gate is the machine's say on new work; absent when localci does not read the machine (`capacity.gate: off`).
 	Gate *Gate `json:"gate,omitempty"`
+	// Others is what the other localci on this machine hold or wait for: those that run first, then the line in
+	// order. What this server's own work holds is not in it (see Runs). Absent when there is nothing, and with
+	// `capacity.gate: off`.
+	Others []Holder `json:"others,omitempty"`
+}
+
+// Holder is a reservation of another localci on this machine, or its place in line for one. State is running,
+// waiting or unreadable (an entry of the shared account that cannot be read, so it counts as the whole machine).
+type Holder struct {
+	// Label is what the holder calls its work, such as a run id of its own. It is another process's text.
+	Label     string `json:"label"`
+	State     string `json:"state"`
+	MilliCPUs int    `json:"milli_cpus,omitempty"` // thousandths of a CPU
+	Memory    uint64 `json:"memory,omitempty"`
+	Docker    uint64 `json:"docker,omitempty"`
+	Alone     bool   `json:"alone,omitempty"` // nothing else may run beside it
+	// Waiting is how far back in the line a waiting one is.
+	Waiting *Waiting `json:"waiting,omitempty"`
+	// Problem is why an unreadable entry cannot be read.
+	Problem string `json:"problem,omitempty"`
 }
 
 // Worker is a machine that runs shards: this one first, then every worker that joined.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/nesolva/localci/internal/server"
 )
@@ -104,7 +105,73 @@ func cmdQueue(e *env, _ []string) int {
 			fmt.Fprintf(e.out, "%d more: localci queue --all\n", n)
 		}
 	}
+	others := q.Others
+	if !flagOn(e, "all") && len(others) > listLines {
+		others = others[:listLines]
+	}
+	e.holders(others, len(q.Others))
 	return exitOK
+}
+
+// holders lists what other localci on this machine hold or wait for; total counts those not shown too.
+func (e *env) holders(shown []server.Holder, total int) {
+	for _, h := range shown {
+		if e.json {
+			e.emit("holder", h)
+		} else {
+			fmt.Fprintln(e.out, holderLine(h))
+		}
+	}
+	if n := total - len(shown); n > 0 && !e.json {
+		fmt.Fprintf(e.out, "%d more on this machine: localci queue --all\n", n)
+	}
+}
+
+// holderLine is a holder on one line. Its label and why its entry cannot be read are another process's text, so both
+// are cleaned before they reach the terminal.
+func holderLine(h server.Holder) string {
+	parts := []string{"other localci"}
+	switch h.State {
+	case "waiting":
+		parts = append(parts, waitingText(server.Run{Waiting: h.Waiting}))
+	case "unreadable":
+		parts = append(parts, "unreadable entry, counts as the whole machine", trim(h.Problem, 200))
+	default:
+		var held []string
+		if h.MilliCPUs > 0 {
+			cpus := strconv.FormatFloat(float64(h.MilliCPUs)/1000, 'f', -1, 64)
+			if h.MilliCPUs == 1000 {
+				held = append(held, cpus+" CPU")
+			} else {
+				held = append(held, cpus+" CPUs")
+			}
+		}
+		if h.Memory > 0 {
+			held = append(held, sizeText(h.Memory))
+		}
+		if h.Docker > 0 {
+			held = append(held, sizeText(h.Docker)+" Docker")
+		}
+		if len(held) == 0 {
+			parts = append(parts, "running")
+		} else {
+			parts = append(parts, "holds "+strings.Join(held, ", "))
+		}
+		if h.Alone {
+			parts = append(parts, "runs alone")
+		}
+	}
+	if label := trim(h.Label, 60); label != "" {
+		parts = append(parts, label)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func sizeText(n uint64) string {
+	if n < 1<<30 {
+		return fmt.Sprintf("%d MiB", n>>20)
+	}
+	return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
 }
 
 func cmdStatus(e *env, _ []string) int {
@@ -147,6 +214,7 @@ func cmdStatus(e *env, _ []string) int {
 		for _, r := range done[:min(len(done), 3)] {
 			e.emit("run", r)
 		}
+		e.holders(q.Others, len(q.Others))
 		return exitOK
 	}
 	head := fmt.Sprintf("localci up · %d running · %d queued", running, queued)
@@ -163,6 +231,15 @@ func cmdStatus(e *env, _ []string) int {
 	}
 	room := listLines - 1 - len(active)
 	if len(q.Runs) > len(active) {
+		room--
+	}
+	others := q.Others
+	if len(others) > room {
+		others = others[:room-1] // the last line says how many are left out; the runs above leave room for two at least
+	}
+	e.holders(others, len(q.Others))
+	room -= len(others)
+	if len(q.Others) > len(others) {
 		room--
 	}
 	for _, r := range done[:min(len(done), max(min(room, 3), 0))] {

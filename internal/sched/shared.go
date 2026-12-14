@@ -42,6 +42,8 @@ type machineShare struct {
 	broken   error  // the account could not be read or written at the last look
 	said     string // what is wrong with the account, as last logged
 	retrying bool   // a goroutine waits for the guard
+	// freed closes once the guard has been free; nil while nobody who only lists the account waits for it.
+	freed chan struct{}
 }
 
 // elsewhere is what the others hold, summed.
