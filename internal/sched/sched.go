@@ -458,7 +458,7 @@ func (s *Scheduler) fit(w *waiter, lim limits) hold {
 	if s.usedMilli+w.milli > s.cpus*1000 {
 		return hold{WhyQueued, "waiting for CPUs"}
 	}
-	if lim.memCeilKnown && s.usedMemory+w.memory > lim.memCeil {
+	if lim.memCeilKnown && satAdd(s.usedMemory, w.memory) > lim.memCeil {
 		return hold{WhyMemory, fmt.Sprintf("needs %s, localci holds %s of the %s it may use", gib(w.memory), gib(s.usedMemory), gib(lim.memCeil))}
 	}
 	if lim.availKnown {
@@ -466,7 +466,7 @@ func (s *Scheduler) fit(w *waiter, lim limits) hold {
 		for _, g := range s.grants {
 			unused += satSub(g.memory, g.counted)
 		}
-		if w.memory+lim.reserve+unused > lim.avail {
+		if satAdd(w.memory, lim.reserve, unused) > lim.avail {
 			return hold{WhyMemory, fmt.Sprintf("needs %s, %s is free less %s kept back and %s that running work has yet to use",
 				gib(w.memory), gib(lim.avail), gib(lim.reserve), gib(unused))}
 		}

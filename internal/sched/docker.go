@@ -47,11 +47,11 @@ func (s *Scheduler) dockerHold(w *waiter, lim limits) hold {
 	if !lim.dockerOK {
 		return hold{}
 	}
-	if s.usedDocker+w.docker > lim.dockerCeil {
+	if satAdd(s.usedDocker, w.docker) > lim.dockerCeil {
 		return hold{WhyMemory, fmt.Sprintf("needs %s of Docker memory, localci holds %s of the %s it may use", gib(w.docker), gib(s.usedDocker), gib(lim.dockerCeil))}
 	}
 	unused := satSub(s.usedDocker, lim.dockerLocalci) // reserved by running work and not seen in a container yet
-	if w.docker+lim.dockerReserve+unused > lim.dockerFree {
+	if satAdd(w.docker, lim.dockerReserve, unused) > lim.dockerFree {
 		return hold{WhyMemory, fmt.Sprintf("needs %s of Docker memory, %s is free less %s kept back and %s that running work has yet to use",
 			gib(w.docker), gib(lim.dockerFree), gib(lim.dockerReserve), gib(unused))}
 	}

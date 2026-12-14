@@ -3,6 +3,7 @@ package sched
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/nesolva/localci/internal/machine"
@@ -305,4 +306,17 @@ func satSub(a, b uint64) uint64 {
 		return 0
 	}
 	return a - b
+}
+
+// satAdd is the sum of its terms, or the largest number when that does not fit: a huge cost must not wrap round to a
+// small one and fit.
+func satAdd(terms ...uint64) uint64 {
+	var sum uint64
+	for _, t := range terms {
+		if sum+t < sum {
+			return math.MaxUint64
+		}
+		sum += t
+	}
+	return sum
 }
