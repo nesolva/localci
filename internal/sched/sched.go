@@ -40,6 +40,9 @@ type Request struct {
 	// Exclusive waits for everything running to finish and holds back all later work: it takes the whole machine.
 	// Cost is ignored.
 	Exclusive bool
+	// CountsDocker says that the work, while it holds this grant, counts how many Docker stacks fit (see Room): the
+	// readings made meanwhile include Docker, so the figure is there when it asks.
+	CountsDocker bool
 }
 
 // Admitter is what runners code against; *Scheduler implements it.
@@ -329,7 +332,7 @@ func (s *Scheduler) pumpFor(ctx context.Context, tick, first bool) {
 		s.watch()
 		// Granting the head may put a request at the head that needs Docker figures the last reading has not got: read
 		// them now instead of at the next tick. Each turn needs a grant, so this ends.
-		again := s.live != nil && len(s.grants) > before && len(s.queue) > 0 && !s.live.fresh(s.wantsDocker())
+		again := s.live != nil && len(s.grants) > before && len(s.queue) > 0 && !s.live.fresh(s.readsDocker())
 		s.mu.Unlock()
 		if !again {
 			return
@@ -355,7 +358,7 @@ func (s *Scheduler) dispatch() {
 			head = hold{WhyQueued, "waiting for work that runs alone"}
 			break
 		}
-		if s.gating() && !m.fresh(s.wantsDocker()) {
+		if s.gating() && !m.fresh(s.readsDocker()) {
 			return // the reading is old: whoever reads next dispatches again, and the loop does within a second
 		}
 		w := s.queue[0]

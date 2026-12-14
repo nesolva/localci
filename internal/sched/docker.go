@@ -17,7 +17,8 @@ import "fmt"
 // reservations of runs that have not materialized; and a run that uses more than it reserved hides another's unused
 // reservation.
 //
-// Only a request with a Docker cost is held, and only a request at the head of the line makes the scheduler ask Docker.
+// Only a request with a Docker cost is held. The scheduler asks Docker for a request at the head of the line that has
+// one, and for work that will count Docker stacks (see readsDocker).
 // Without Docker on the machine the condition does not apply. When Docker should answer and does not, Docker work
 // starts one at a time; work that needs no Docker is not held.
 

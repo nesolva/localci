@@ -55,6 +55,9 @@ type execution struct {
 	wr  writeLearning
 
 	mem memWatch // what the run's sampled processes hold now, told to its grant
+	// prep is the slot held while the repositories are prepared: given back before the shards are admitted, so never
+	// held against their count (see liveMachine).
+	prep *sched.Grant
 
 	mu       sync.Mutex
 	attempts map[string]int // test id -> attempts so far in this run
@@ -283,10 +286,12 @@ func (ex *execution) run() error {
 	// default only when it has neither); an exclusive suite holds the whole machine for the whole run. The
 	// admission carries the run's id, so the queue says why this run waits.
 	var release func()
-	g, err := d.Sched.AdmitGrant(ex.ctx, sched.Request{Cost: sched.Cost{CPUs: 1, Memory: memoryOf(per)}, Label: ex.id, Exclusive: s.Exclusive})
+	g, err := d.Sched.AdmitGrant(ex.ctx, sched.Request{Cost: sched.Cost{CPUs: 1, Memory: memoryOf(per)}, Label: ex.id, Exclusive: s.Exclusive,
+		CountsDocker: s.Shards == 0 && per.DockerMemory() > 0})
 	if err != nil {
 		return err
 	}
+	ex.prep = g
 	ex.warned(g)
 	release = ex.mem.track(g)
 	defer func() { release() }()
@@ -586,11 +591,22 @@ func (ex *execution) history(ids []shard.TestID) (map[shard.TestID]time.Duration
 	return medians, serial, nil
 }
 
-// liveMachine is the machine as the scheduler hands it out now: its CPUs, its memory (the live machine's, less the
-// reserve) and the Docker VM's memory. Nothing is read here, so it costs no process.
+// liveMachine is the machine a shard count is sized to: its CPUs, and the memory and the Docker VM memory that the
+// scheduler could give this run now (see sched.Scheduler.Room); where it has no figure, what it hands out in all and the
+// whole VM. Nothing is read here, so it costs no process.
 func (ex *execution) liveMachine() capacity.Machine {
-	c := ex.r.d.Sched.Capacity()
-	return capacity.Machine{CPUs: c.CPUs, FreeMemory: c.Memory, DockerMemory: ex.r.d.Sched.DockerMemory()}
+	sc := ex.r.d.Sched
+	c := sc.Capacity()
+	m := capacity.Machine{CPUs: c.CPUs, FreeMemory: c.Memory, DockerMemory: sc.DockerMemory()}
+	memory, docker := sc.Room(ex.prep)
+	// To the count a 0 means no limit: with nothing free it gets one byte, and plans the one shard that waits.
+	if v, ok := memory.Get(); ok {
+		m.FreeMemory = max(v, 1)
+	}
+	if v, ok := docker.Get(); ok {
+		m.DockerMemory = max(v, 1)
+	}
+	return m
 }
 
 // shardCost is what one shard of this suite asks of the machine: what it needed last time, else the suite's `cost:`,

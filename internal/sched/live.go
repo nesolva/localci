@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/nesolva/localci/internal/machine"
@@ -118,7 +119,7 @@ func (s *Scheduler) refresh(ctx context.Context, tick, first bool) {
 	m := s.live
 	for {
 		s.mu.Lock()
-		docker := s.wantsDocker()
+		docker := s.readsDocker()
 		if m.fresh(docker) {
 			s.mu.Unlock()
 			return
@@ -247,6 +248,57 @@ func (s *Scheduler) loop(stop chan struct{}, next <-chan time.Time) {
 		next = m.clock.After(s.period())
 		s.mu.Unlock()
 	}
+}
+
+// Room is what a count of shards can be sized to now, by the figures the admission decides on: memory is what localci
+// may hold, and no more than what would be free once its running work gave back what it has used; docker is the same
+// for the Docker VM. own is the grant the caller gives back before it asks for more (nil for none): what it reserved
+// and has not used is not held against the figures. A figure can be 0. It is unknown when there is nothing to size by:
+// the gate does not bind, there is no recent reading, or the reading does not say (for Docker's, see
+// Request.CountsDocker). It reads nothing.
+func (s *Scheduler) Room(own *Grant) (memory, docker machine.Value[uint64]) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Recent enough to size by, not to admit by: a reading is only reused for sampleEvery, and the loop takes another.
+	if !s.gating() || s.live.at.IsZero() || s.live.clock.Now().Sub(s.live.at) >= staleAfter {
+		return
+	}
+	lim := s.limits()
+	if !lim.availKnown {
+		return
+	}
+	var used, unused, usedDocker uint64
+	for _, g := range s.grants {
+		used += min(g.counted, g.memory)
+		if own == nil || g != own.w {
+			unused += satSub(g.memory, g.counted)
+			usedDocker += g.docker
+		}
+	}
+	room := satSub(satAdd(lim.avail, used), satAdd(lim.reserve, unused))
+	if lim.memCeilKnown {
+		room = min(room, lim.memCeil)
+	}
+	memory = machine.Known(room)
+	if lim.dockerOK {
+		free := satAdd(lim.dockerFree, min(lim.dockerLocalci, usedDocker))
+		held := satAdd(lim.dockerReserve, satSub(usedDocker, lim.dockerLocalci))
+		docker = machine.Known(min(lim.dockerCeil, satSub(free, held)))
+	}
+	return
+}
+
+// readsDocker reports whether the next reading includes Docker: the head of the line needs it, or, while the gate
+// binds, work that will count Docker stacks is at the head or running (see Request.CountsDocker). The caller holds mu.
+func (s *Scheduler) readsDocker() bool {
+	if s.wantsDocker() {
+		return true
+	}
+	if !s.gating() {
+		return false
+	}
+	return len(s.queue) > 0 && s.queue[0].req.CountsDocker ||
+		slices.ContainsFunc(s.grants, func(g *waiter) bool { return g.req.CountsDocker })
 }
 
 // limits is what the machine allows right now.
