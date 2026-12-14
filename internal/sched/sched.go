@@ -320,7 +320,7 @@ func (s *Scheduler) pumpFor(ctx context.Context, tick, first bool) {
 			read := len(s.queue) > 0 || (tick && len(s.grants) > 0)
 			s.mu.Unlock()
 			if read {
-				s.refresh(ctx, first)
+				s.refresh(ctx, tick, first)
 			}
 		}
 		s.mu.Lock()

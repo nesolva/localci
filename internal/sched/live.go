@@ -111,9 +111,10 @@ type readResult struct {
 // (or ctx is done). The probe is read on a goroutine of its own, one read at a time: a read that is not over within
 // readDeadline is recorded as a failed reading, and while it hangs no other read begins and the later refreshes record
 // the failure again at once instead of waiting. What a read that comes back after its deadline says is dropped. In
-// warn, where nothing waits for the machine, only first (the request being admitted) waits at all, and only warnGrace
-// for a read it began. It is called without mu.
-func (s *Scheduler) refresh(ctx context.Context, first bool) {
+// warn no request and no release waits for the machine, except that the request being admitted (first) waits warnGrace
+// for a read it began; the loop (tick) waits in warn as in on, because it holds nobody back and its next look counts
+// from the end of the read: sooner, it would find the reading still fresh and skip. It is called without mu.
+func (s *Scheduler) refresh(ctx context.Context, tick, first bool) {
 	m := s.live
 	for {
 		s.mu.Lock()
@@ -134,7 +135,7 @@ func (s *Scheduler) refresh(ctx context.Context, first bool) {
 		}
 		s.mu.Unlock()
 
-		if m.mode == ModeWarn {
+		if m.mode == ModeWarn && !tick {
 			if first && began {
 				grace, stop := machine.NewTimer(m.clock, warnGrace)
 				defer stop()
