@@ -63,12 +63,21 @@ Reruns of failed tests are not checked: a threshold meant for the whole suite do
 
 ## How many shards
 
-With `shards: auto` a run gets as many shards as the machine can feed: as many as fit its CPUs, its memory (the
-machine's RAM less `capacity.reserve`, not what happens to be free at that moment) and the memory of the Docker VM, and never more than the tests. A shard that used 1.1 CPUs counts as 1.1, and a run
-that reran tests does not make the next run look more expensive. The `run.planned` event says what held the count
-down in `limited_by`: `cpu`, `memory`, `docker` or `tests`. When the machine's memory cannot be read, a run plans one
-shard at a time. A fixed `shards: N` is never changed. With `capacity.gate: off` in the [config](config.md) the count follows the
-capacity you configured instead of the machine as it is now.
+With `shards: auto` a run gets as many shards as the machine can feed: as many as fit its CPUs, its memory and the
+memory of the Docker VM, and never more than the tests. With `capacity.gate: on` (see [config](config.md)) memory counts
+as it is when the count is made, not as the machine's size: what is free, plus what localci's running work holds and
+gives back when it ends, less `capacity.reserve` and what that work has reserved and not used yet, and never more than
+the RAM less the reserve. The Docker VM counts the same way. So next to other running work a run may wait for it to end
+before its shards start. With less than one shard free the run plans one shard, which waits.
+
+A shard that used 1.1 CPUs counts as 1.1, and a run that reran tests does not make the next run look more expensive.
+The `run.planned` event says what held the count down in `limited_by`: `cpu`, `memory`, `docker` or `tests`. When the
+machine's memory cannot be read, a run plans one shard at a time. With `capacity.gate: warn` or `off` the count follows
+the capacity you configured instead of the machine as it is now.
+
+A fixed `shards: N` is never changed, however little is free: the run waits until N shards fit, and `localci queue` says
+what it waits for. A number the machine cannot offer while other programs hold its memory keeps the run waiting until
+they give it back, and the work queued behind it waits too.
 
 A suite has no measured cost on its first run, so localci assumes one CPU and 1.5 GiB per shard. Say better with `cost`;
 it counts until the suite has runs of its own, and from then on what was measured wins:
