@@ -398,8 +398,12 @@ func (ex *execution) applyLevel(ids []shard.TestID, medians map[shard.TestID]tim
 			}
 		}
 		per, _ := ex.shardCost()
+		on := ex.liveMachine()
+		if s.Shards > 0 { // a fixed count waits for its memory: what is free now must not change its level or its number
+			on = ex.wholeMachine()
+		}
 		ch := shard.Choose(shard.AutoInput{
-			Machine: ex.liveMachine(), Cost: per, Tests: parallel, Known: iso.known, Trusted: iso.trusted,
+			Machine: on, Cost: per, Tests: parallel, Known: iso.known, Trusted: iso.trusted,
 			Measured: measurable, Fixed: s.Shards, Tenant: tenantAvailable(s), MemoryUnknown: ex.r.d.Sched.MemoryUnknown()})
 		level, n = ch.Level, ch.Shards
 		if ch.LimitedBy != shard.LimitFixed {

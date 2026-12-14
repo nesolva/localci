@@ -53,7 +53,7 @@ func (g *rig) finishes(id string) store.Run {
 func TestCountFitsNow(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		vm   uint64 // what detection found
+		vm   uint64 // `capacity.docker_memory`: what detection found, or less when set by hand
 		now  machine.Sample
 		by   string
 	}{
@@ -61,6 +61,8 @@ func TestCountFitsNow(t *testing.T) {
 		{"host memory", 0, quiet(24*gib, 8*gib), shard.LimitMemory},
 		// 16 GiB of VM, 8 used by others, 2 kept back: four stacks. The whole VM would plan six.
 		{"Docker VM", 16 * gib, withVM(quiet(64*gib, 60*gib), 16*gib, 8*gib), shard.LimitDocker},
+		// The same VM with nothing in it: the limit set by hand holds, not the 14 GiB it has free.
+		{"Docker limit under the VM", 6 * gib, withVM(quiet(64*gib, 60*gib), 16*gib, 0), shard.LimitDocker},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := autoRig(t)
@@ -77,23 +79,32 @@ func TestCountFitsNow(t *testing.T) {
 	}
 }
 
-// With less than one shard free the count is one, never none (which would read as "no limit"), and that shard waits
-// for its memory like any request.
-func TestCountFitsNowWithLessThanOneShardFree(t *testing.T) {
+// What does not fit now waits for its memory like any request: the one shard of an automatic count with less than one
+// free (never none, which would read as "no limit"), and every shard of a fixed count, at the level it has on a free
+// machine.
+func TestCountThatDoesNotFitNowWaits(t *testing.T) {
+	fixed := strings.Replace(fakeSuite(strings.Replace(tenantKeys, "isolation: tenant", "isolation: auto", 1)), "shards: 2", "shards: 6", 1)
 	for _, c := range []struct {
 		name       string
 		vm         uint64
 		idle, full machine.Sample
 		by         string
+		yaml       string // "" for autoRig's suite
+		shards     int
 	}{
 		// 3 GiB free less the reserve is under one shard.
-		{"host memory", 0, quiet(24*gib, 8*gib), quiet(24*gib, 3*gib), shard.LimitMemory},
+		{"host memory", 0, quiet(24*gib, 8*gib), quiet(24*gib, 3*gib), shard.LimitMemory, "", 1},
 		// 15 of 16 GiB used and 2 kept back: nothing is left.
 		{"Docker VM", 16 * gib, withVM(quiet(64*gib, 60*gib), 16*gib, 2*gib),
-			withVM(quiet(64*gib, 60*gib), 16*gib, 15*gib), shard.LimitDocker},
+			withVM(quiet(64*gib, 60*gib), 16*gib, 15*gib), shard.LimitDocker, "", 1},
+		// 4.5 GiB are free: five tenant shards would fit, and the six isolated ones it has room for otherwise do not.
+		{"fixed count", 0, quiet(64*gib, 60*gib), quiet(64*gib, 13*gib/2), shard.LimitTests, fixed, 6},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := autoRig(t)
+			if c.yaml != "" {
+				g = newRig(t, c.yaml, manyTests(), 8)
+			}
 			g.sc.WithDockerMemory(c.vm)
 			clock := machine.NewFakeClock(time.Unix(1_000_000, 0))
 			probe := machine.NewFake(clock, c.idle)
@@ -121,12 +132,12 @@ func TestCountFitsNowWithLessThanOneShardFree(t *testing.T) {
 			}
 
 			id := mustSubmit(t, g, Request{Suite: "e2e", Heads: mainHead()})
-			waitFor(t, "the shard to wait for memory", func() bool {
+			waitFor(t, "the shards to wait for memory", func() bool {
 				q := g.sc.Stats().Queue
 				return len(q) == 1 && q[0].Label == id && q[0].Why == sched.WhyMemory
 			})
-			if n, by := g.planned(id); n != 1 || by != c.by {
-				t.Fatalf("planned %d shards limited by %q, want 1 by %s", n, by, c.by)
+			if n, by := g.planned(id); n != c.shards || by != c.by {
+				t.Fatalf("planned %d shards limited by %q, want %d by %q", n, by, c.shards, c.by)
 			}
 
 			probe.Set(func(s *machine.Sample) { *s = c.idle })

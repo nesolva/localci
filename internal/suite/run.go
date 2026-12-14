@@ -596,21 +596,28 @@ func (ex *execution) history(ids []shard.TestID) (map[shard.TestID]time.Duration
 }
 
 // liveMachine is the machine a shard count is sized to: its CPUs, and the memory and the Docker VM memory that the
-// scheduler could give this run now (see sched.Scheduler.Room); where it has no figure, what it hands out in all and the
-// whole VM. Nothing is read here, so it costs no process.
+// scheduler could give this run now (see sched.Scheduler.Room), never over `capacity.docker_memory`; where it has no
+// figure, those of wholeMachine. Nothing is read here, so it costs no process.
 func (ex *execution) liveMachine() capacity.Machine {
-	sc := ex.r.d.Sched
-	c := sc.Capacity()
-	m := capacity.Machine{CPUs: c.CPUs, FreeMemory: c.Memory, DockerMemory: sc.DockerMemory()}
-	memory, docker := sc.Room(ex.prep)
+	m := ex.wholeMachine()
+	memory, docker := ex.r.d.Sched.Room(ex.prep)
 	// To the count a 0 means no limit: with nothing free it gets one byte, and plans the one shard that waits.
 	if v, ok := memory.Get(); ok {
 		m.FreeMemory = max(v, 1)
 	}
 	if v, ok := docker.Get(); ok {
+		if m.DockerMemory > 0 {
+			v = min(v, m.DockerMemory)
+		}
 		m.DockerMemory = max(v, 1)
 	}
 	return m
+}
+
+// wholeMachine is what the scheduler hands out in all and the whole Docker VM, whatever is free now.
+func (ex *execution) wholeMachine() capacity.Machine {
+	c := ex.r.d.Sched.Capacity()
+	return capacity.Machine{CPUs: c.CPUs, FreeMemory: c.Memory, DockerMemory: ex.r.d.Sched.DockerMemory()}
 }
 
 // shardCost is what one shard of this suite asks of the machine: what it needed last time, else the suite's `cost:`,

@@ -80,6 +80,17 @@ func TestRoomIsGrantedOnceOtherWorkEnds(t *testing.T) {
 	r.until(next, 10*time.Second)
 }
 
+// With `capacity.memory` set by hand, what other work holds of it is not there to plan with, however much is free: the
+// admission would make a count sized to the whole limit wait for that work to end.
+func TestRoomUnderAMemoryLimit(t *testing.T) {
+	r := newRig(t, 8, WithMemoryLimit(10*gibBytes))
+	r.set(func(s *machine.Sample) { s.MemTotal = machine.Known(uint64(64 * gibBytes)) })
+	r.free(60)
+	own := r.admitted(r.start(cpus(1, 2*gibBytes)))
+	r.admitted(r.start(cpus(1, 4*gibBytes)))
+	r.wantRoom(own, 10-4, unknown)
+}
+
 // The Docker VM's figure has the same shape: what running work has reserved and no container of localci's holds is
 // taken off what is free.
 func TestRoomDockerVM(t *testing.T) {
