@@ -542,6 +542,26 @@ func TestWarnReportsAndAdmitsAnyway(t *testing.T) {
 	}
 }
 
+// In warn mode an old reading holds nothing back, as without a machine, and says nothing: a warning built from a
+// reading that is not fresh would describe a machine that is gone, and one said earlier is dropped.
+func TestWarnAdmitsOnAnOldReading(t *testing.T) {
+	r := newRig(t, 4, WithMode(ModeWarn))
+	r.set(func(s *machine.Sample) { s.Load1 = machine.Known(30.0) })
+	r.admitted(r.start(cpus(1, gibBytes))).Release()
+	r.clock.Advance(time.Hour) // the reading is now old
+
+	w := &waiter{req: cpus(1, gibBytes), milli: 1000, memory: gibBytes, ready: make(chan struct{}), why: WhyQueued,
+		warning: "the machine would have made this wait (load): earlier"}
+	r.s.mu.Lock()
+	r.s.queue = append(r.s.queue, w)
+	r.s.dispatch()
+	granted, warning := w.granted, w.warning
+	r.s.mu.Unlock()
+	if !granted || warning != "" {
+		t.Fatalf("granted = %v, warning = %q, want granted at once and no warning", granted, warning)
+	}
+}
+
 func TestModeOffReadsNothing(t *testing.T) {
 	r := newRig(t, 4, WithMode(ModeOff))
 	r.admitted(r.start(cpus(1, gibBytes))).Release()

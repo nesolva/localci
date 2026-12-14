@@ -329,7 +329,7 @@ func (s *Scheduler) dispatch() {
 			head = hold{WhyQueued, "waiting for work that runs alone"}
 			break
 		}
-		if m != nil && !m.fresh(s.wantsDocker()) {
+		if s.gating() && !m.fresh(s.wantsDocker()) {
 			return // the reading is old: whoever reads next dispatches again, and the loop does within a second
 		}
 		w := s.queue[0]
@@ -348,9 +348,12 @@ func (s *Scheduler) dispatch() {
 		default:
 			if m != nil {
 				// Said again at every look: what the machine would say now, not what it said while the line was long.
+				// A reading that is not fresh says nothing about now; the request starts as it would without one.
 				w.warning = ""
-				if would := s.decide(w); !would.ok() {
-					w.warning = fmt.Sprintf("the machine would have made this wait (%s): %s", would.why, would.detail)
+				if m.fresh(s.wantsDocker()) {
+					if would := s.decide(w); !would.ok() {
+						w.warning = fmt.Sprintf("the machine would have made this wait (%s): %s", would.why, would.detail)
+					}
 				}
 			}
 			held = s.staticHold(w)
