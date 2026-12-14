@@ -76,10 +76,17 @@ type Entry struct {
 	Problem error // why it cannot be read; it then counts as the whole machine
 }
 
+// Place is another's place in the line.
+type Place struct {
+	Seq   uint64
+	Label string
+}
+
 // View is what the others hold.
 type View struct {
 	Others []Entry // reservations, and every entry that cannot be read
 	First  uint64  // the lowest place of another that waits, NoTicket when none does
+	Line   []Place // the places of the others that wait, the lowest first
 }
 
 // Account is one holder's view of the directory. It is not safe for concurrent use, save Wait.
@@ -216,11 +223,13 @@ func (t *Tx) View() (View, error) {
 			if problem == nil && err != nil {
 				e.Problem = errors.New("its name gives no place in line")
 			}
+			var waits ticket
 			if e.Problem == nil {
-				_, e.Problem = parseTicket(data)
+				waits, e.Problem = parseTicket(data)
 			}
 			if e.Problem == nil {
 				v.First = min(v.First, seq)
+				v.Line = append(v.Line, Place{seq, clean(waits.Label)}) // the names, and so the places, are in order
 				continue
 			}
 		} else if problem == nil {
