@@ -254,7 +254,7 @@ func sayWaiting(s *sched.Scheduler, said string, w io.Writer) string {
 		return r
 	}, q[0].Detail)
 	var holders []string
-	for _, e := range s.Others() {
+	for _, e := range s.LastSeen() {
 		if e.Problem == nil { // one that cannot be read is named by the reason itself
 			news += " " + e.ID
 			holders = append(holders, holderText(e))

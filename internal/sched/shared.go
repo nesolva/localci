@@ -30,8 +30,8 @@ func WithShared(account *state.Account, logf func(format string, args ...any)) M
 	}
 }
 
-// Others is what every other localci on the machine held when the account was last looked at; nil without an account.
-func (s *Scheduler) Others() []state.Entry {
+// LastSeen is what every other localci on the machine held when the account was last looked at; nil without an account.
+func (s *Scheduler) LastSeen() []state.Entry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.live == nil || s.live.shared == nil {
