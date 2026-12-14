@@ -668,6 +668,39 @@ func TestWarnHungProbeDelaysNothing(t *testing.T) {
 	}
 }
 
+// In warn the loop reads the machine as often as in on, also when a read takes a while: a look that comes while the
+// reading is younger than that does not read, so a loop that does not wait for its read would skip every other one, and
+// what arrives in between would get no warning.
+func TestWarnSlowReadKeepsTheCadence(t *testing.T) {
+	r := newRig(t, 8, WithMode(ModeWarn))
+	g := r.admitted(r.start(cpus(1, gibBytes)))
+	defer g.Release()
+	h := newHanging(t, r)
+	h.hang.Store(true)
+
+	r.timer()
+	r.clock.Advance(sampleEvery) // the loop begins a read, and it is slow
+	<-h.entered
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := r.clock.AwaitGuards(ctx, 1); err != nil {
+		t.Fatal("the read has no deadline")
+	}
+	// While the read is in progress nobody may have set the timer of the next look.
+	early, stop := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer stop()
+	if r.clock.AwaitTimers(early, 1) == nil {
+		t.Fatal("the loop set its next look before the read was over")
+	}
+	r.clock.Advance(300 * time.Millisecond)
+	h.hang.Store(false)
+	h.release()
+	r.timer()
+	before := r.probe.reads.Load()
+	r.clock.Advance(sampleEvery)
+	waitFor(t, func() bool { return r.probe.reads.Load() > before })
+}
+
 func TestModeOffReadsNothing(t *testing.T) {
 	r := newRig(t, 4, WithMode(ModeOff))
 	r.admitted(r.start(cpus(1, gibBytes))).Release()
