@@ -11,6 +11,7 @@ package sched
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -178,6 +179,27 @@ func (g *Grant) Observe(rss uint64) {
 	// An observation counts from the next reading on, for the readings made so far did not see this memory yet. A
 	// smaller one counts at once: that memory is free.
 	w.observed, w.pending, w.counted = rss, min(w.pending, rss), min(w.counted, rss)
+}
+
+// Correct books memory in place of what the grant reserved, once the work says what it needs. The work is already
+// running, so nothing is refused: what does not fit only makes later requests wait. As for work that runs alone, a
+// grant holds no more than the scheduler may hand out. After Release it does nothing.
+func (g *Grant) Correct(memory uint64) {
+	s, w := g.s, g.w
+	s.mu.Lock()
+	if !slices.Contains(s.grants, w) {
+		s.mu.Unlock()
+		return
+	}
+	if s.live != nil {
+		if lim := s.limits(); lim.memCeilKnown {
+			memory = min(memory, lim.memCeil)
+		}
+	}
+	s.usedMemory = s.usedMemory - w.memory + memory
+	w.memory = memory
+	s.mu.Unlock()
+	s.pump(false) // a smaller booking may let the head of the line start
 }
 
 // Note is what the scheduler has to say about this grant: "runs alone: ..." when it took the whole machine because it

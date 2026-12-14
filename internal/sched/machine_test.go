@@ -743,3 +743,25 @@ func TestStressGatedAdmissionServesEveryoneAndCleansUp(t *testing.T) {
 		t.Fatalf("stats after drain = %+v", st)
 	}
 }
+
+// A booking corrected while the work runs counts at once for what is asked next, never refuses the work itself, and
+// is given back as corrected.
+func TestCorrectRebooksARunningGrant(t *testing.T) {
+	r := newRig(t, 8)
+	first := r.admitted(r.start(cpus(1, gibBytes)))
+	first.Correct(100 * gibBytes) // more than the machine: it holds all localci may use
+	if got, ceil := r.s.Stats().UsedMemory, r.s.Capacity().Memory; got != ceil {
+		t.Fatalf("used = %d, want the ceiling %d", got, ceil)
+	}
+	next := r.start(cpus(1, gibBytes))
+	r.notAdmitted(next)
+
+	first.Correct(gibBytes)
+	second := r.admitted(next)
+	first.Release()
+	first.Correct(4 * gibBytes)
+	second.Release()
+	if got := r.s.Stats().UsedMemory; got != 0 {
+		t.Fatalf("used = %d after every release, want 0", got)
+	}
+}

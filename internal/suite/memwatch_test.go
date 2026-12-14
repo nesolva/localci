@@ -3,13 +3,20 @@ package suite
 import (
 	"context"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/nesolva/localci/internal/event"
 	"github.com/nesolva/localci/internal/exec"
 	"github.com/nesolva/localci/internal/machine"
 	"github.com/nesolva/localci/internal/sched"
+	"github.com/nesolva/localci/internal/store"
 )
 
 type tellings struct{ got []uint64 }
@@ -167,3 +174,68 @@ func TestObserveNoNewPs(t *testing.T) {
 		t.Fatal("nothing was observed")
 	}
 }
+
+// heard records what a shard's observer is told and, on the first size above zero, lets the test command end.
+type heard struct {
+	tellings
+	once sync.Once
+	seen func()
+}
+
+func (h *heard) Observe(rss uint64) {
+	h.tellings.Observe(rss)
+	if rss > 0 {
+		h.once.Do(h.seen)
+	}
+}
+
+// A worker's shard tells its observer what the test command's process tree holds, from the samples already taken,
+// and ends at nothing.
+func TestRunShardTellsItsObserver(t *testing.T) {
+	src := t.TempDir()
+	git(t, src, "init", "-q", "-b", "main")
+	git(t, src, "commit", "-q", "--allow-empty", "-m", "one")
+	sha, err := osexec.Command("git", "-C", src, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	st, err := store.Open(filepath.Join(data, "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	w, err := NewWorkerRunner(Deps{Store: st, Log: event.NewLog(st, event.NewBus()), Sched: sched.New(1, 0), DataDir: data,
+		RepoURL: func(string) string { return src }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(w.Close)
+
+	// The test command blocks on a pipe until the observer has heard from it.
+	pipe := filepath.Join(t.TempDir(), "seen")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o := &heard{seen: func() { os.WriteFile(pipe, []byte("seen"), 0o600) }}
+	job := RemoteJob{Run: "r1", Suite: "e2e", Shard: 1, Gen: 1,
+		Heads: []RemoteHead{{Repo: "acme/web", SHA: strings.TrimSpace(string(sha))}},
+		Config: map[string]any{"repos": []any{"acme/web"}, "test": map[string]any{"repo": "acme/web", "list": "true",
+			"run": "cat '" + pipe + "'"}}}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res, err := w.RunShard(WithMemoryObserver(ctx, o), job, discard{})
+	if err != nil || res.Error != "" || res.ExitCode != 0 {
+		t.Fatalf("RunShard: %+v, %v", res, err)
+	}
+	if !slices.ContainsFunc(o.got, func(n uint64) bool { return n > 0 }) || o.last() != 0 {
+		t.Fatalf("told %v, want the running tree's size and then nothing", o.got)
+	}
+}
+
+// discard is a primary that takes a shard's output and keeps none of it.
+type discard struct{}
+
+func (discard) Report([]byte) error    { return nil }
+func (discard) Log([]byte) error       { return nil }
+func (discard) Artifacts(string) error { return nil }
