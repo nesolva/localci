@@ -388,7 +388,7 @@ func gateOf(g sched.Gate) *Gate {
 
 // explainWaits says what each run waits for. A run whose admission is labelled with its id gets the reason the
 // scheduler gives for its place in the line, whatever its state: a suite run is still `preparing` while it waits for
-// its shards' grant. A closed gate holds back every queued run, labelled or not; a run that is past the queue and not
+// its shards' grant. A closed gate that binds holds back every queued run, labelled or not (in warn it holds nothing); a run that is past the queue and not
 // in the line is not waiting for anything.
 func explainWaits(runs []Run, st sched.Stats) {
 	byLabel := map[string]int{}
@@ -410,7 +410,7 @@ func explainWaits(runs []Run, st sched.Stats) {
 			if w.Detail == "" {
 				r.Waiting.Detail = fmt.Sprintf("%d ahead", at)
 			}
-		} else if r.State == store.StateQueued && st.Gate.State == sched.GateClosed {
+		} else if r.State == store.StateQueued && st.Gating && st.Gate.State == sched.GateClosed {
 			r.Waiting = &Waiting{Why: string(closedWhy), Detail: st.Gate.Reason}
 		}
 	}

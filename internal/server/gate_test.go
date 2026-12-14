@@ -102,6 +102,28 @@ func TestQueueCarriesTheGateAndWhyARunWaits(t *testing.T) {
 	}
 }
 
+// In warn the machine holds nothing back, so a queued run that is not in the line is not waiting for the gate even
+// though it is closed: only its report says so.
+func TestQueueInWarnDoesNotBlameTheGate(t *testing.T) {
+	clock := machine.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	s := sched.New(4, 0).WithMachine(busyMachine(clock, 40), clock, sched.WithMode(sched.ModeWarn))
+	r := newRigWith(t, func(d *Deps) { d.Sched = s })
+	putRuns(t, r, map[string]string{"8": store.StateQueued})
+	g, err := s.AdmitGrant(t.Context(), sched.Request{Cost: sched.Cost{CPUs: 1}, Label: "7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Release()
+
+	q := getQueue(t, r)
+	if q.Gate == nil || q.Gate.State != "closed" {
+		t.Fatalf("gate = %+v, want it reported closed", q.Gate)
+	}
+	if w := runByID(q, "8").Waiting; w != nil {
+		t.Errorf("run 8 waiting = %+v, want nothing: the gate holds nothing in warn", w)
+	}
+}
+
 // With the gate open, a labelled admission says what its place in the line is.
 func TestQueueSaysWhoIsAhead(t *testing.T) {
 	clock := machine.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))

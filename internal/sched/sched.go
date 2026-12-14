@@ -137,6 +137,7 @@ type Stats struct {
 	Waiting    int
 	PeakCPUs   int // highest UsedCPUs seen
 	Gate       Gate
+	Gating     bool     // the gate binds: a closed gate holds work back (false in warn, which only says)
 	Queue      []Waiter // oldest first
 }
 
@@ -145,7 +146,7 @@ func (s *Scheduler) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := Stats{Capacity: s.capacity(), UsedCPUs: wholeCPUs(s.usedMilli), UsedMemory: s.usedMemory, Running: len(s.grants),
-		Waiting: len(s.queue), PeakCPUs: wholeCPUs(s.peakMilli), Gate: Gate{State: GateOff}}
+		Waiting: len(s.queue), PeakCPUs: wholeCPUs(s.peakMilli), Gate: Gate{State: GateOff}, Gating: s.gating()}
 	if m := s.live; m != nil {
 		st.Gate = Gate{State: GateOpen, Since: m.gate.since}
 		if m.gate.closed {
