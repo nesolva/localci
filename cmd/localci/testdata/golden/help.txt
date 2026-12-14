@@ -1,0 +1,33 @@
+localci runs e2e suites and pull-request checks on your own machines, for people and agents.
+
+Usage: localci <command> [flags]
+
+For agents (one line per item, --json for NDJSON, exit 0 passed, 1 tests failed, 2 usage, 3 infrastructure, 4 timeout):
+  eta       how long a run still needs
+  findings  what the nightly exploratory agent found: title, goal, run; with steps and files on request
+  flows     reusable flows the runs called: inputs, outputs, use, time, checkpoint hit rate
+  logs      the failing lines of a run's log and the path of the whole file
+  map       which tests reach a file, and what a test reaches, from the stored coverage (runs nothing)
+  queue     what is running or waiting
+  run       run a suite (or the checks) on this checkout's working tree
+  runs      recent runs, newest first
+  show      what failed in a run: step, expected vs actual, aria, console, network, files
+  status    one screen: what is running, what is waiting, how the last runs ended
+  triage    why each failed test failed (product bug, test bug, flaky, infrastructure), with a patch for a broken selector
+  wait      wait for runs to finish and say how they ended
+  workers   the machines that run shards and how busy they are; `workers token` lets another machine join, `workers revoke <name>` removes it
+
+For people:
+  config    show the effective configuration and where each value comes from
+  doctor    check this machine and report what it can run
+  explore   start the exploratory agent now, as the nightly schedule would (it uses the agent's quota)
+  lease     run a command once the machine has room for it
+  menubar   menu bar output for SwiftBar or xbar (see examples/menubar); `menubar retry <id>` reruns a run
+  plan      list the checks a pull request would run, and why others are skipped
+  serve     run the dashboard, the local API, the suite runner and the pull request watcher
+  service   install, remove or check the background service: service install|uninstall|status
+  skill     install the agent skill: skill install [--dir d]
+  version   print the version
+  worker    join another machine's localci with a token and run shards for it (`worker join <url> …`, then `worker run`)
+
+Run "localci <command> -h" for the flags of a command.

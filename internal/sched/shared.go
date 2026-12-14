@@ -3,6 +3,7 @@ package sched
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nesolva/localci/internal/machine/state"
@@ -27,6 +28,16 @@ func WithShared(account *state.Account, logf func(format string, args ...any)) M
 		}
 		m.shared = &machineShare{account: account, logf: logf, view: state.View{First: state.NoTicket}}
 	}
+}
+
+// Others is what every other localci on the machine held when the account was last looked at; nil without an account.
+func (s *Scheduler) Others() []state.Entry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.live == nil || s.live.shared == nil {
+		return nil
+	}
+	return slices.Clone(s.live.shared.view.Others)
 }
 
 type machineShare struct {
