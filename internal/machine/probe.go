@@ -38,6 +38,22 @@ type systemClock struct{}
 func (systemClock) Now() time.Time                         { return time.Now() }
 func (systemClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
+func (systemClock) NewTimer(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTimer(d)
+	return t.C, func() { t.Stop() }
+}
+
+// NewTimer is After with a way to give the timer up: stop releases it before it comes due. A clock that cannot stop
+// its timers gets After and a stop that does nothing.
+func NewTimer(c Clock, d time.Duration) (<-chan time.Time, func()) {
+	if t, ok := c.(interface {
+		NewTimer(d time.Duration) (<-chan time.Time, func())
+	}); ok {
+		return t.NewTimer(d)
+	}
+	return c.After(d), func() {}
+}
+
 // Value is a measurement that may be missing. The zero Value is missing, and the number can only be had together with
 // whether it is there, so a missing one is never mistaken for a measured zero.
 type Value[T any] struct {

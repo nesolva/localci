@@ -234,7 +234,7 @@ func (s *Scheduler) AdmitGrant(ctx context.Context, r Request) (*Grant, error) {
 	s.mu.Lock()
 	s.queue = append(s.queue, w)
 	s.mu.Unlock()
-	s.pump(false)
+	s.pumpFor(ctx, false, true)
 
 	g := &Grant{s: s, w: w}
 	select {
@@ -287,14 +287,17 @@ func (s *Scheduler) remove(w *waiter) {
 // keeps the loop alive exactly while there is something to watch. An admission, a cancel and a release only read
 // when someone waits; the loop (tick) also reads while work runs, so that a reading is never old when the next
 // request arrives.
-func (s *Scheduler) pump(tick bool) {
+func (s *Scheduler) pump(tick bool) { s.pumpFor(context.Background(), tick, false) }
+
+// pumpFor is pump for a caller that can give up (ctx) and may be the request being admitted (first).
+func (s *Scheduler) pumpFor(ctx context.Context, tick, first bool) {
 	for {
 		if s.live != nil {
 			s.mu.Lock()
 			read := len(s.queue) > 0 || (tick && len(s.grants) > 0)
 			s.mu.Unlock()
 			if read {
-				s.refresh()
+				s.refresh(ctx, first)
 			}
 		}
 		s.mu.Lock()

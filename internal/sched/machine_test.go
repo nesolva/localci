@@ -562,6 +562,112 @@ func TestWarnAdmitsOnAnOldReading(t *testing.T) {
 	}
 }
 
+// hanging is a probe that can be made to stop answering. A read that has begun stays in Read until release is called.
+type hanging struct {
+	*counted
+	hang    atomic.Bool
+	entered chan struct{} // receives once for each read that hangs
+	free    chan struct{}
+	once    sync.Once
+}
+
+func newHanging(t *testing.T, r *rig) *hanging {
+	h := &hanging{counted: r.probe, entered: make(chan struct{}, 8), free: make(chan struct{})}
+	t.Cleanup(h.release)
+	r.s.live.probe = h
+	return h
+}
+
+func (h *hanging) release() { h.once.Do(func() { close(h.free) }) }
+
+func (h *hanging) Read(ctx context.Context) (machine.Sample, error) {
+	if h.hang.Load() {
+		h.entered <- struct{}{}
+		<-h.free
+	}
+	return h.counted.Read(ctx)
+}
+
+// probing says whether a read of the probe is still in progress.
+func probing(s *Scheduler) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.live.probing
+}
+
+// A probe that stops answering is a failed reading once its time is up, not a scheduler that stops: work starts one
+// at a time and says why. Only one read is ever in progress, and what a read that comes back late says is not taken
+// for the machine as it is now.
+func TestOnHungProbeIsAFailedReading(t *testing.T) {
+	r := newRig(t, 8, WithMode(ModeOn))
+	h := newHanging(t, r)
+	h.hang.Store(true)
+	r.set(func(s *machine.Sample) { s.Load1 = machine.Known(30.0) }) // what the late read will say
+	first := r.start(cpus(1, gibBytes))
+	<-h.entered
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := r.clock.AwaitGuards(ctx, 1); err != nil {
+		t.Fatal("the read has no deadline")
+	}
+	r.clock.Advance(time.Minute)
+	g := r.admitted(first)
+	second := r.start(cpus(1, gibBytes))
+	if head := r.waitsFor(WhyProbe); !strings.Contains(head.Detail, "did not answer") {
+		t.Fatalf("detail = %q, want the probe's silence as the reason", head.Detail)
+	}
+	r.pass(3 * time.Second)
+	if n := len(h.entered); n != 0 {
+		t.Fatalf("%d more reads began while one was hanging", n)
+	}
+	h.release()
+	waitFor(t, func() bool { return !probing(r.s) })
+	if st := r.s.Stats(); st.Gate.State == GateClosed {
+		t.Fatalf("gate = %+v: a read that came back late was taken as the machine now", st.Gate)
+	}
+	r.notAdmitted(second)
+	g.Release()
+	r.until(second, 10*time.Second).Release()
+}
+
+// In warn a probe that hangs delays nothing: a request that gives up leaves at once, the next one starts, and a
+// release returns, all without the clock moving.
+func TestWarnHungProbeDelaysNothing(t *testing.T) {
+	r := newRig(t, 8, WithMode(ModeWarn))
+	h := newHanging(t, r)
+	h.hang.Store(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	gone := make(chan error, 1)
+	go func() {
+		g, err := r.s.AdmitGrant(ctx, cpus(1, gibBytes))
+		if err == nil {
+			g.Release() // it was admitted as it was cancelled: warn holds nothing back
+		}
+		gone <- err
+	}()
+	<-h.entered
+	cancel()
+	select {
+	case err := <-gone:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a cancelled request is stuck behind the hanging probe")
+	}
+	var g *Grant
+	within(t, 2*time.Second, "a request starts although the probe hangs", func() {
+		g = r.admitted(r.start(cpus(1, gibBytes)))
+	})
+	within(t, 2*time.Second, "release returns", g.Release)
+	if g.Warning() != "" {
+		t.Fatalf("warning = %q, want none: nothing was read", g.Warning())
+	}
+	if n := len(h.entered); n != 0 {
+		t.Fatalf("%d more reads began while one was hanging", n)
+	}
+}
+
 func TestModeOffReadsNothing(t *testing.T) {
 	r := newRig(t, 4, WithMode(ModeOff))
 	r.admitted(r.start(cpus(1, gibBytes))).Release()

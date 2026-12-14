@@ -2,7 +2,7 @@ package sched
 
 import (
 	"context"
-	"sync"
+	"errors"
 	"time"
 
 	"github.com/nesolva/localci/internal/machine"
@@ -19,9 +19,8 @@ type live struct {
 	memoryLimit   uint64 // an upper limit of the user's on what localci holds, in bytes; 0 = none
 	memoryUnknown bool   // the machine's memory could not be worked out when the scheduler was set up
 
-	// reading serializes the reads of the probe. It is taken before mu and never while holding it, so a slow
-	// probe does not hold up Stats.
-	reading sync.Mutex
+	op      *readOp // the read in progress that has not passed its deadline; nil when none
+	probing bool    // a read of the probe has not returned, though it may be past its deadline
 
 	at     time.Time // when the last reading finished; zero while there has been none
 	asked  bool      // whether that reading included Docker
@@ -89,37 +88,116 @@ func (m *live) take(now time.Time, smp machine.Sample, err error, asked bool, cp
 	m.gate.update(now, m.th, signals(m.th, cpus, smp, sw))
 }
 
-// refresh reads the machine unless the last reading is still fresh. It is called without mu.
-func (s *Scheduler) refresh() {
-	m := s.live
-	m.reading.Lock()
-	defer m.reading.Unlock()
+// readDeadline is how long the probe has to answer; a read that takes longer is recorded as a failed one. warnGrace is
+// how long, in warn, the request that began a read waits for it to be able to say what the machine said: a probe that
+// answers does so far sooner, and one that does not is not waited for any longer.
+const (
+	readDeadline = 5 * time.Second
+	warnGrace    = 100 * time.Millisecond
+)
 
-	s.mu.Lock()
-	docker := s.wantsDocker()
-	if m.fresh(docker) {
+var errProbeSilent = errors.New("the probe did not answer in time")
+
+// readOp is a read of the probe that is in progress.
+type readOp struct{ done chan struct{} } // closed once the reading is recorded
+
+type readResult struct {
+	smp machine.Sample
+	err error
+}
+
+// refresh reads the machine unless the last reading is still fresh, and returns when there is a reading to decide on
+// (or ctx is done). The probe is read on a goroutine of its own, one read at a time: a read that is not over within
+// readDeadline is recorded as a failed reading, and while it hangs no other read begins and the later refreshes record
+// the failure again at once instead of waiting. What a read that comes back after its deadline says is dropped. In
+// warn, where nothing waits for the machine, only first (the request being admitted) waits at all, and only warnGrace
+// for a read it began. It is called without mu.
+func (s *Scheduler) refresh(ctx context.Context, first bool) {
+	m := s.live
+	for {
+		s.mu.Lock()
+		docker := s.wantsDocker()
+		if m.fresh(docker) {
+			s.mu.Unlock()
+			return
+		}
+		op, began := m.op, false
+		if op == nil {
+			if m.probing {
+				// The read that passed its deadline has not come back: the machine is still unreadable.
+				m.take(m.clock.Now(), machine.Sample{}, errProbeSilent, docker, s.cpus)
+				s.mu.Unlock()
+				return
+			}
+			op, began = s.beginRead(docker), true
+		}
 		s.mu.Unlock()
-		return
+
+		if m.mode == ModeWarn {
+			if first && began {
+				grace, stop := machine.NewTimer(m.clock, warnGrace)
+				defer stop()
+				select {
+				case <-op.done:
+				case <-grace:
+				case <-ctx.Done():
+				}
+			}
+			return
+		}
+		select {
+		case <-op.done:
+		case <-ctx.Done():
+			return
+		}
+		if began {
+			return
+		}
+		// The read that was joined may have been begun without what this caller needs (Docker): look again.
 	}
+}
+
+// beginRead starts a read of the probe and the goroutine that records it. The caller holds mu.
+func (s *Scheduler) beginRead(docker bool) *readOp {
+	m := s.live
 	// What a grant has used by now is in the reading about to be made; what it uses later is not.
 	for _, w := range s.grants {
 		w.pending = w.observed
 	}
-	s.mu.Unlock()
-
+	op := &readOp{done: make(chan struct{})}
+	m.op, m.probing = op, true
 	// The probe gets its own context: a waiter that gives up is no failure of the machine.
 	ctx := context.Background()
 	if docker {
 		ctx = machine.WithDocker(ctx)
 	}
-	smp, err := m.probe.Read(ctx)
-
-	s.mu.Lock()
-	m.take(m.clock.Now(), smp, err, docker, s.cpus)
-	for _, w := range s.grants {
-		w.counted = w.pending
-	}
-	s.mu.Unlock()
+	res := make(chan readResult, 1)
+	go func() {
+		smp, err := m.probe.Read(ctx)
+		s.mu.Lock()
+		m.probing = false
+		s.mu.Unlock()
+		res <- readResult{smp, err}
+	}()
+	go func() {
+		late, stop := machine.NewTimer(m.clock, readDeadline)
+		var r readResult
+		select {
+		case r = <-res:
+			stop()
+		case <-late:
+			r = readResult{err: errProbeSilent}
+		}
+		s.mu.Lock()
+		m.take(m.clock.Now(), r.smp, r.err, docker, s.cpus)
+		for _, w := range s.grants {
+			w.counted = w.pending
+		}
+		m.op = nil
+		s.mu.Unlock()
+		close(op.done)
+	}()
+	return op
 }
 
 // watch keeps the loop running exactly while something runs or waits. The caller holds mu.
