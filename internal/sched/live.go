@@ -250,12 +250,14 @@ func (s *Scheduler) loop(stop chan struct{}, next <-chan time.Time) {
 	}
 }
 
-// Room is what a count of shards can be sized to now, by the figures the admission decides on: memory is what localci
-// may hold, and no more than what would be free once its running work gave back what it has used; docker is the same
-// for the Docker VM. own is the grant the caller gives back before it asks for more (nil for none): what it reserved
-// and has not used is not held against the figures. A figure can be 0. It is unknown when there is nothing to size by:
-// the gate does not bind, there is no recent reading, or the reading does not say (for Docker's, see
-// Request.CountsDocker). It reads nothing.
+// Room is what a count of shards can be sized to now, by the figures the admission decides on: memory is what is free
+// less the reserve and what running work has reserved and not used yet, never over what localci may hold; docker is the
+// same for the Docker VM. What running work has used is not counted as coming back: memory that processes share is in
+// the figure of each of them, and a count sized to more than is ever free waits for ever. So what is asked for by these
+// figures fits at the latest when nothing else runs. own is the grant the caller gives back before it asks for more
+// (nil for none): what it reserved is not held against the figures. A figure can be 0. It is unknown when there is
+// nothing to size by: the gate does not bind, there is no recent reading, or the reading does not say (for Docker's,
+// see Request.CountsDocker). It reads nothing.
 func (s *Scheduler) Room(own *Grant) (memory, docker machine.Value[uint64]) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -267,23 +269,21 @@ func (s *Scheduler) Room(own *Grant) (memory, docker machine.Value[uint64]) {
 	if !lim.availKnown {
 		return
 	}
-	var used, unused, usedDocker uint64
+	var unused, usedDocker uint64
 	for _, g := range s.grants {
-		used += min(g.counted, g.memory)
 		if own == nil || g != own.w {
 			unused += satSub(g.memory, g.counted)
 			usedDocker += g.docker
 		}
 	}
-	room := satSub(satAdd(lim.avail, used), satAdd(lim.reserve, unused))
+	room := satSub(lim.avail, satAdd(lim.reserve, unused))
 	if lim.memCeilKnown {
 		room = min(room, lim.memCeil)
 	}
 	memory = machine.Known(room)
 	if lim.dockerOK {
-		free := satAdd(lim.dockerFree, min(lim.dockerLocalci, usedDocker))
 		held := satAdd(lim.dockerReserve, satSub(usedDocker, lim.dockerLocalci))
-		docker = machine.Known(min(lim.dockerCeil, satSub(free, held)))
+		docker = machine.Known(min(lim.dockerCeil, satSub(lim.dockerFree, held)))
 	}
 	return
 }

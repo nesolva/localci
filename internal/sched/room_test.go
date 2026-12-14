@@ -32,8 +32,8 @@ func (r *rig) free(n uint64) {
 	r.set(func(s *machine.Sample) { s.MemAvailable = machine.Known(n * gibBytes) })
 }
 
-// Memory that running work holds comes back when it ends, so it counts towards what fits; what it has reserved and not
-// used yet does not. The caller's own grant goes back before the figure is asked for, so it is not held against it.
+// What running work has used is out of the free memory already, and what it has reserved and not used yet is taken off
+// it: each once. The caller's own grant goes back before the figure is asked for, so it is not held against it.
 func TestRoomCountsUsedOnceAndUnusedOnce(t *testing.T) {
 	r := newRig(t, 8) // 16 GiB, 2 kept back, 11 free
 	own := r.admitted(r.start(cpus(1, 2*gibBytes)))
@@ -43,48 +43,54 @@ func TestRoomCountsUsedOnceAndUnusedOnce(t *testing.T) {
 	other.Observe(3 * gibBytes) // and 3 GiB less are free
 	r.free(8)
 	r.pass(2 * time.Second)
-	r.wantRoom(own, 8+3-2-1, unknown)
+	r.wantRoom(own, 8-2-1, unknown)
 
-	other.Observe(6 * gibBytes) // past what it reserved: no more than the reservation counts as coming back
+	other.Observe(6 * gibBytes) // past what it reserved
 	r.free(5)
 	r.pass(2 * time.Second)
-	r.wantRoom(own, 5+4-2, unknown)
-
-	r.free(15) // never over what localci may hold in all
-	r.pass(2 * time.Second)
-	r.wantRoom(own, 14, unknown)
-
-	// The other work ends and gives its memory back: the figure worked out while it ran is admitted at once.
-	r.free(5)
-	r.pass(2 * time.Second)
-	m, _ := r.s.Room(own)
-	figure, _ := m.Get()
-	other.Release()
-	own.Release()
-	r.free(11)
-	r.clock.Advance(3 * time.Second)
-	r.admitted(r.start(cpus(1, figure)))
+	r.wantRoom(own, 5-2, unknown)
 }
 
-// The Docker VM's figure has the same shape: what localci's own containers use counts towards it, what running work
-// has reserved and no container of its own holds does not.
-func TestRoomDockerVM(t *testing.T) {
-	r := newRig(t, 8)
-	vm := func(used, ours uint64) func(*machine.Sample) {
-		return func(s *machine.Sample) {
+// What is asked for by the figure starts, at the latest when nothing else runs. What the other work was seen to use is
+// no promise of what comes back: processes that share memory each count it, and containers left behind stay.
+func TestRoomIsGrantedOnceOtherWorkEnds(t *testing.T) {
+	r := newRig(t, 8) // 2 kept back, 11 free
+	vm := func(used, ours uint64) {
+		r.set(func(s *machine.Sample) {
 			s.Docker, s.DockerTotal = machine.DockerOK, machine.Known(uint64(16*gibBytes))
 			s.DockerUsed, s.DockerLocalci = machine.Known(used*gibBytes), machine.Known(ours*gibBytes)
-		}
+		})
 	}
-	r.set(vm(9, 3))
+	vm(6, 4) // 4 of localci's own, left behind by work that ended badly
+	other := r.admitted(r.start(Request{Cost: Cost{CPUs: 1, Memory: 6 * gibBytes, Docker: 4 * gibBytes}}))
+	own := r.admitted(r.start(Request{Cost: Cost{CPUs: 1, Memory: gibBytes}, CountsDocker: true}))
+	other.Observe(6 * gibBytes) // the sum of its processes: the machine has 3 less
+	r.free(8)
+	vm(8, 6)
+	r.pass(2 * time.Second)
+	memory, docker := r.s.Room(own)
+	m, _ := memory.Get()
+	d, _ := docker.Get()
+
+	own.Release()
+	next := r.start(Request{Cost: Cost{CPUs: 1, Memory: m, Docker: d}})
+	other.Release()
+	r.free(11)
+	vm(6, 4)
+	r.until(next, 10*time.Second)
+}
+
+// The Docker VM's figure has the same shape: what running work has reserved and no container of localci's holds is
+// taken off what is free.
+func TestRoomDockerVM(t *testing.T) {
+	r := newRig(t, 8)
+	r.set(func(s *machine.Sample) {
+		s.Docker, s.DockerTotal = machine.DockerOK, machine.Known(uint64(16*gibBytes))
+		s.DockerUsed, s.DockerLocalci = machine.Known(uint64(9*gibBytes)), machine.Known(uint64(3*gibBytes))
+	})
 	r.admitted(r.start(Request{Cost: Cost{CPUs: 1, Memory: gibBytes, Docker: 4 * gibBytes}}))
 	own := r.admitted(r.start(Request{Cost: Cost{CPUs: 1, Memory: gibBytes}, CountsDocker: true}))
-	// Docker: 7 free, 3 of localci's own coming back, 2 kept back, 1 reserved and not in a container yet.
-	r.wantRoom(own, 11-2-1, 7+3-2-1)
-
-	r.set(vm(9, 6)) // labelled containers past what running work reserved give back no more than that
-	r.pass(2 * time.Second)
-	r.wantRoom(own, 11-2-1, 7+4-2)
+	r.wantRoom(own, 11-2-1, 7-2-1)
 }
 
 // The figures come from the readings the scheduler makes anyway. Work that will count Docker stacks has them there

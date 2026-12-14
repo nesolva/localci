@@ -65,10 +65,10 @@ Reruns of failed tests are not checked: a threshold meant for the whole suite do
 
 With `shards: auto` a run gets as many shards as the machine can feed: as many as fit its CPUs, its memory and the
 memory of the Docker VM, and never more than the tests. With `capacity.gate: on` (see [config](config.md)) memory counts
-as it is when the count is made, not as the machine's size: what is free, plus what localci's running work holds and
-gives back when it ends, less `capacity.reserve` and what that work has reserved and not used yet, and never more than
-the RAM less the reserve. The Docker VM counts the same way. So next to other running work a run may wait for it to end
-before its shards start. With less than one shard free the run plans one shard, which waits.
+as it is when the count is made, not as the machine's size: what is free, less `capacity.reserve` and what localci's
+running work has reserved and not used yet, and never more than the RAM less the reserve. The Docker VM counts the same
+way. So next to other running work a run plans fewer shards instead of waiting for that work to end. With less than one
+shard free the run plans one shard, which waits.
 
 A shard that used 1.1 CPUs counts as 1.1, and a run that reran tests does not make the next run look more expensive.
 The `run.planned` event says what held the count down in `limited_by`: `cpu`, `memory`, `docker` or `tests`. When the
