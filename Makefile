@@ -42,3 +42,11 @@ ci-pytest:
 	python3 -m venv packages/pytest/.venv
 	packages/pytest/.venv/bin/pip install -q -e "packages/pytest[test]" "$(PYTEST_REQ)"
 	packages/pytest/.venv/bin/python -m pytest -q packages/pytest/tests
+
+# The TLA+ models in specs/. Nothing else runs them; set TLA_JAR (see specs/README.md).
+.PHONY: model model-nightly
+model:
+	@scripts/model.sh
+
+model-nightly:
+	@scripts/model.sh --all
