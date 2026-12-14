@@ -82,15 +82,19 @@ func dockerCost(per shard.Cost, declared costKey, hasStack bool) shard.Cost {
 	return per
 }
 
-// admission is the scheduler's cost for count shards of per. dockerShards is how many of them pay for the Docker
-// VM: all, or one when they share a stack.
-func admission(per shard.Cost, count, dockerShards int) sched.Cost {
-	c := sched.Cost{MilliCPUs: count * per.Milli(), Memory: uint64(count) * memoryOf(per)}
+// layoutCost is the scheduler's cost for the shards of a run: shared of them run at level, and own more have a stack
+// and database of their own. The memory is what an automatic count plans with (see shard.DemandOf).
+func layoutCost(per shard.Cost, level string, shared, own int) sched.Cost {
+	s, o := shard.DemandOf(level, per).Of(shared), shard.DemandOf(shard.LevelIsolated, per).Of(own)
+	c := sched.Cost{MilliCPUs: (shared + own) * per.Milli(), Memory: s.Memory + o.Memory, Docker: s.Docker + o.Docker}
 	c.CPUs = (c.MilliCPUs + 999) / 1000
-	if d := per.DockerMemory(); d > 0 {
-		c.Docker = uint64(dockerShards) * d
-	}
 	return c
+}
+
+// admission is layoutCost for count shards that are all on their own. The last argument is not read: explore still
+// passes it.
+func admission(per shard.Cost, count, _ int) sched.Cost {
+	return layoutCost(per, shard.LevelIsolated, 0, count)
 }
 
 func memoryOf(c shard.Cost) uint64 {

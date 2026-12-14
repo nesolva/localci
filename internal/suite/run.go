@@ -390,11 +390,15 @@ func (ex *execution) run() error {
 		release()
 		count := max(ex.localShards, 1)
 		ex.pauseTimeout()
-		dockerShards := count
-		if ex.iso != nil && ex.iso.tenant != "" {
-			dockerShards = 1 // the shards share one stack
+		// The first nShared of the layout share a database (with tenant, the stack too); the rest are on their own.
+		level, shared := shard.LevelSharedDB, 0
+		if ex.iso != nil {
+			shared = min(ex.iso.nShared, count)
+			if ex.iso.tenant != "" {
+				level = shard.LevelTenant
+			}
 		}
-		g, err = d.Sched.AdmitGrant(ex.ctx, sched.Request{Cost: admission(per, count, dockerShards), Label: ex.id})
+		g, err = d.Sched.AdmitGrant(ex.ctx, sched.Request{Cost: layoutCost(per, level, shared, count-shared), Label: ex.id})
 		ex.resumeTimeout()
 		if err != nil {
 			release = func() {}

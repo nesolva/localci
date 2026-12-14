@@ -216,8 +216,12 @@ func TestDockerCost(t *testing.T) {
 		}
 	}
 	// Shards that share one stack pay for it once.
-	if got := admission(dockerCost(per, costKey{}, true), 3, 1).Docker; got != 2*gib {
+	if got := layoutCost(dockerCost(per, costKey{}, true), shard.LevelTenant, 3, 0).Docker; got != 2*gib {
 		t.Errorf("tenant: %d Docker bytes, want one stack's 2 GiB", got)
+	}
+	// In a shared-db layout the shards on the shared database ask the VM once, the others once each.
+	if got := layoutCost(dockerCost(per, costKey{}, true), shard.LevelSharedDB, 2, 2).Docker; got != 6*gib {
+		t.Errorf("shared-db with two shards on their own: %d Docker bytes, want 6 GiB", got)
 	}
 }
 

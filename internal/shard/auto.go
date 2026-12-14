@@ -57,10 +57,10 @@ func Choose(in AutoInput) Choice {
 	}
 	best := iso
 	if in.Measured && allTrusted(in) {
-		m := in.Machine
-		m.DockerMemory = 0
 		ids := knownIDs(in)
-		f := PlanMachine(m, ask)
+		shared := ask
+		shared.Level = LevelSharedDB
+		f := PlanMachine(in.Machine, shared)
 		if c := len(Components(ids, in.Known)) + len(in.Tests) - len(ids); c < f.Shards {
 			f = Fit{c, LimitTests}
 		}
@@ -70,7 +70,7 @@ func Choose(in AutoInput) Choice {
 	}
 	// Tenant wins only when it fits more shards than both of the others.
 	if in.Tenant {
-		ask.Tenant = true
+		ask.Level = LevelTenant
 		if n, by := capTo(PlanMachine(in.Machine, ask)); n > best.Shards {
 			best = Choice{LevelTenant, n, by}
 		}
