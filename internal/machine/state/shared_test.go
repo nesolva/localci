@@ -5,6 +5,9 @@ package state_test
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -154,5 +157,63 @@ func TestNothingIsWrittenOutsideTheMachineDir(t *testing.T) {
 	a.release("x")
 	if des, err := os.ReadDir(home); err != nil || len(des) != 0 {
 		t.Fatalf("HOME = %v, %v; want it empty", des, err)
+	}
+}
+
+// The directory is removed while two localci wait, and the place of the first in line is taken before its owner puts it
+// back. Each keeps its own order when it takes new places: otherwise each ends up behind a waiter of the other that
+// cannot start either, and the line never moves again.
+func TestFifoLineMovesAfterTheDirectoryWasRemoved(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "machine")
+	a, b := newLocal(t, state.Open(dir)), newLocal(t, state.Open(dir))
+	running := a.admitted(a.start(16, 0))
+	a1 := a.start(16, 0)
+	a.held(a1)
+	a2 := a.start(16, 0)
+	places := func(n int) {
+		t.Helper()
+		for deadline := time.Now().Add(2 * time.Second); ; runtime.Gosched() {
+			if got, _ := filepath.Glob(filepath.Join(dir, "t-*")); len(got) == n {
+				return
+			} else if time.Now().After(deadline) {
+				t.Fatalf("places in line: %v, want %d", got, n)
+			}
+		}
+	}
+	places(2)
+	b1 := b.start(16, 0)
+	places(3)
+
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gone := hold(t, filepath.Join(dir, "t-00000000000000000001"), `{"label":"quick"}`)
+	b.tick()
+	a.tick() // its loop began when nothing waited: it looks every two seconds
+	a.tick()
+	places(4)
+	gone()
+	running.Release()
+
+	left := []<-chan *sched.Grant{a1, a2, b1}
+	for looks := 0; len(left) > 0; looks++ {
+		if looks == 50 {
+			t.Fatalf("%d wait and none starts; lines: %+v and %+v", len(left), a.s.Stats().Queue, b.s.Stats().Queue)
+		}
+		a.clock.Advance(time.Second) // not tick: one of them may have nothing left
+		b.clock.Advance(time.Second)
+		left = slices.DeleteFunc(left, func(ch <-chan *sched.Grant) bool {
+			select {
+			case g := <-ch:
+				g.Release()
+				looks = 0
+				return true
+			case <-time.After(5 * time.Millisecond):
+				return false
+			}
+		})
 	}
 }

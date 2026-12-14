@@ -112,10 +112,14 @@ func (s *Scheduler) look() (tx *state.Tx, busy bool) {
 	for _, g := range s.grants {
 		s.book(tx, g)
 	}
+	// One that loses its place takes another when the look ends, and so does everyone behind it: with an older place
+	// than the head's, they would hold back others that the head waits for.
+	lost := false
 	for _, w := range s.queue {
-		if w.ticket != nil && tx.Keep(w.ticket) != nil {
+		if w.ticket != nil && (lost || tx.Keep(w.ticket) != nil) {
+			lost = true
 			w.ticket.Release()
-			w.ticket = nil // taken again when the look ends
+			w.ticket = nil
 		}
 	}
 	return tx, false

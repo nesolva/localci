@@ -282,7 +282,7 @@ func holderText(e state.Entry) string {
 	}
 	// The id of a reservation is r-<pid>-<random>.
 	if parts := strings.Split(e.ID, "-"); len(parts) == 3 {
-		name += " (pid " + parts[1] + ")"
+		name += " (pid " + printable(parts[1]) + ")"
 	}
 	cpus := fmt.Sprintf("%g CPUs", float64(e.Cost.MilliCPUs)/1000)
 	if e.Cost.MilliCPUs == 1000 {

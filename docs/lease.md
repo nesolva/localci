@@ -34,7 +34,8 @@ The `--` is required. Everything after it is the command and its arguments, star
   `reserve` and `max_load`, and so does a machine that is short of memory or swapping.
 - **localci's own runs wait for leases only with `capacity.gate: on`.** With `warn`, the default, `serve` and workers
   log what they would have held back and start anyway. A lease still counts what they hold, so it can wait for as long as
-  they keep the machine full.
+  they keep the machine full. With `off` they neither write what they hold nor read what others do, so a
+  lease does not see them.
 - A request larger than the machine runs alone, when nothing else holds anything.
 
 ## Exit codes
@@ -101,18 +102,19 @@ waits for, on lines that start with `other localci`.
 
 ## The shared account, and its limits
 
-What is reserved is written in a directory of your user's cache directory, `localci/machine`; `LOCALCI_MACHINE_DIR` names
-another one. It has to be the same for everything that shares the machine, and on a local disk: several machines that use
-one home directory would count each other's reservations. Each reservation is a file that its owner keeps locked, so
-nothing is left behind when a process ends, however it ends.
+What is reserved is written in a directory of your user's cache directory, `localci/machine`; `LOCALCI_MACHINE_DIR`
+names another one, which is made private to your user. It has to be the same for everything that shares the machine, and
+on a local disk: several machines that use one home directory would count each other's reservations. Each reservation is
+a file that its owner keeps locked, so nothing is left behind when a process ends, however it ends.
 
 - **A worker reserves the memory of the shard it runs, not its CPUs.**
 - **A localci that cannot write there starts one thing at a time, and only while it sees no other holding anything.**
-  The others do not see what it started. (This is with `capacity.gate: on`; `lease` refuses with exit 3, and `warn` starts
-  as always.)
+  The others do not see what it started. (This is with `capacity.gate: on`; `lease` refuses with exit 3, and `warn`
+  starts as always.)
 - **Removing the directory while localci runs** is repaired within a few seconds. Until then two of them can start work
   that does not fit together, and a `lease` or a `serve` inside a run can be refused.
-- **A localci that is suspended** keeps its reservation, or its place in line with everyone behind it waiting.
+- **A localci that is suspended** keeps its reservation, or its place in line with everyone behind it waiting. Suspended
+  at the instant it writes to the account, it keeps the others from using it until it goes on or ends.
 - **A directory that does not answer**, as on a network disk that is gone, holds up every localci that reads it,
   `localci queue` included.
 - **Two versions side by side:** an entry that one of them cannot read counts as the whole machine until it is gone.
