@@ -122,7 +122,27 @@ func (e *shardEnv) coreEnv() []string {
 	if e.dbURL != "" {
 		out = append(out, "LOCALCI_DB_URL="+e.dbURL, "LOCALCI_DB_NAME="+e.dbName)
 	}
-	return out
+	return append(out, e.ex.leaseEnv()...)
+}
+
+// hold makes g the reservation that the run is inside from here on.
+func (ex *execution) hold(g *sched.Grant) {
+	ex.grant = g
+	if ex.dbCommand != nil {
+		ex.dbCommand.Env = ex.leaseEnv()
+	}
+}
+
+// leaseEnv names the run's reservation to a command it starts, so that a `localci lease` or `serve` inside it works
+// within that room instead of waiting for it. Empty when none is written in the machine's account; on a worker too.
+func (ex *execution) leaseEnv() []string {
+	if ex.grant == nil {
+		return nil
+	}
+	if id := ex.grant.ID(); id != "" {
+		return []string{"LOCALCI_LEASE=" + id}
+	}
+	return nil
 }
 
 func (e *shardEnv) userEnv(m map[string]string) ([]string, error) {

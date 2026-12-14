@@ -118,6 +118,8 @@ func (g *fakeGrant) Observe(rss uint64) {
 	g.observed = append(g.observed, rss)
 }
 
+func (g *fakeGrant) ID() string { return "" }
+
 // fixture is a source repository standing in for the code host, with pull
 // requests as refs, and a Runner wired to it.
 type fixture struct {

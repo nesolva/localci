@@ -58,6 +58,10 @@ type execution struct {
 	// prep is the slot held while the repositories are prepared: given back before the shards are admitted, so never
 	// held against their count (see liveMachine).
 	prep *sched.Grant
+	// grant is the room the run holds now, which what it starts is inside (see leaseEnv); dbCommand is the database
+	// driver that runs commands of the suite, nil for any other. Both change only while nothing of the run is running.
+	grant     *sched.Grant
+	dbCommand *shard.Command
 
 	mu       sync.Mutex
 	attempts map[string]int // test id -> attempts so far in this run
@@ -293,6 +297,7 @@ func (ex *execution) run() error {
 	}
 	ex.prep = g
 	ex.warned(g)
+	ex.hold(g)
 	release = ex.mem.track(g)
 	defer func() { release() }()
 	ex.resumeTimeout()
@@ -405,6 +410,7 @@ func (ex *execution) run() error {
 			return err
 		}
 		ex.warned(g)
+		ex.hold(g)
 		release = ex.mem.track(g)
 	}
 	ex.openSlots()
@@ -489,7 +495,7 @@ type listedTest struct {
 func (ex *execution) listTests() ([]listedTest, error) {
 	s := ex.suite
 	log := filepath.Join(ex.logDir, "list.log")
-	res, err := exec.Run(ex.ctx, exec.Spec{Cmd: s.Test.List, Dir: ex.dirs[s.Test.Repo], LogPath: log, KillGrace: 5 * time.Second})
+	res, err := exec.Run(ex.ctx, exec.Spec{Cmd: s.Test.List, Dir: ex.dirs[s.Test.Repo], Env: ex.leaseEnv(), LogPath: log, KillGrace: 5 * time.Second})
 	if err != nil {
 		return nil, err
 	}

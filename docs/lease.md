@@ -64,10 +64,26 @@ An interrupt, a termination or a hang-up that ends the command ends `lease` by t
 
 The command gets `LOCALCI_LEASE`, which names the reservation it runs inside.
 
+## A lease inside a run
+
+What a run starts gets `LOCALCI_LEASE` too, naming what the run itself holds: a suite's prepare, seed, database, list,
+service and test commands, the exploring agent, and the steps of a check that runs on the host. So a `lease` or a
+`localci serve` in any of them works as inside a lease, below, instead of waiting for its own run.
+
+- A check whose steps run in a container gets nothing: a container cannot see what the machine has reserved.
+- With `capacity.gate: off`, or when the reservation cannot be written, the variable is not set by localci.
+- When it is set, it replaces a `LOCALCI_LEASE` written in the suite's or the check's `env`.
+- A `serve` started there is cut to the CPUs and memory the run holds, which can be as little as one shard or one check.
+- It names the run's reservation only while the run holds it. A process that outlives the run, or the preparation it was
+  started in, is refused (exit 3).
+- Shards that run on a worker get nothing.
+
+In all of them:
+
 - A `lease` inside it takes nothing more, whatever it asks for: waiting for what the outer one holds would never end.
-- A `localci serve` or worker started inside it does not join the line. It works within the lease's CPUs and memory.
-  Stop it before the lease ends: what it does afterwards is reserved by nobody.
-- When the lease it names is no longer held, `lease`, `serve` and `worker` refuse to start (exit 3). Unset the variable
+- A `localci serve` or worker started inside it does not join the line. It works within the reservation's CPUs and
+  memory. Stop it before the reservation ends: what it does afterwards is reserved by nobody.
+- When the reservation it names is no longer held, `lease`, `serve` and `worker` refuse to start (exit 3). Unset the variable
   to run outside a lease.
 
 ## What not to wrap
@@ -75,4 +91,3 @@ The command gets `LOCALCI_LEASE`, which names the reservation it runs inside.
 A lease around something that waits for localci can wait for itself:
 
 - `localci lease -- localci run --wait`: the run is done by `serve`, which may be waiting for your lease.
-- A suite or a check that localci runs, taking a lease: the lease waits for the room that its own run holds.
