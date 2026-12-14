@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,8 +57,10 @@ type Request struct {
 
 // Deps is everything a Runner needs from the outside.
 type Deps struct {
-	Store   *store.Store
-	Log     *event.Log
+	Store *store.Store
+	Log   *event.Log
+	// Logger is where the process says what the scheduler warned about an admission; nil says nothing.
+	Logger  *log.Logger
 	Sched   *sched.Scheduler
 	DataDir string // mirrors, workspaces, logs and per-suite state live below it
 	Suites  []*Suite

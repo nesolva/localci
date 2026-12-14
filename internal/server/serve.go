@@ -101,7 +101,7 @@ func Start(ctx context.Context, o Options) error {
 		return fmt.Errorf("suites: %w", err)
 	}
 	hub := NewWorkerHub(0)
-	runner, err := suite.New(suite.Deps{Store: st, Log: elog, Sched: sc, DataDir: o.DataDir, Suites: suites, API: base,
+	runner, err := suite.New(suite.Deps{Store: st, Log: elog, Sched: sc, Logger: o.Log, DataDir: o.DataDir, Suites: suites, API: base,
 		Remote: hub, RemoteForks: cfg.Workers.Forks, RepoURL: localRepoURL(cfg.Repos)})
 	if err != nil {
 		l.Close()

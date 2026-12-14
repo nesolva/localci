@@ -287,6 +287,7 @@ func (ex *execution) run() error {
 	if err != nil {
 		return err
 	}
+	ex.warned(g)
 	release = ex.mem.track(g)
 	defer func() { release() }()
 	ex.resumeTimeout()
@@ -394,6 +395,7 @@ func (ex *execution) run() error {
 			release = func() {}
 			return err
 		}
+		ex.warned(g)
 		release = ex.mem.track(g)
 	}
 	ex.openSlots()
@@ -682,4 +684,12 @@ func tail(path string, n int) []string {
 		l = l[len(l)-n:]
 	}
 	return l
+}
+
+// warned logs what the scheduler said the machine would have made this run wait for (the gate is in warn), with the
+// run's id. Nothing when it said nothing.
+func (ex *execution) warned(g *sched.Grant) {
+	if w := g.Warning(); w != "" && ex.r.d.Logger != nil {
+		ex.r.d.Logger.Printf("run %s: %s", ex.id, w)
+	}
 }

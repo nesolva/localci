@@ -51,6 +51,7 @@ func (ex *execution) exploreRun() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	ex.warned(g)
 	defer ex.mem.track(g)()
 	ex.setState(store.StatePreparing)
 	if err := ex.checkout(); err != nil {

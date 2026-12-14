@@ -1,9 +1,12 @@
 package suite
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -268,3 +271,54 @@ func TestSuiteThatDeclaresItsCostAsksForNoMore(t *testing.T) {
 		})
 	}
 }
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// With the gate in warn, what the machine would have said about each admission of a run is logged with the run's id:
+// that line is the record to calibrate the gate from. A run is admitted twice, to prepare and to run its shards.
+func TestWarnedAdmissionsOfARunAreLogged(t *testing.T) {
+	g := newRig(t, fakeSuite(""), manyTests(), 8)
+	busy := probeFunc(func() machine.Sample {
+		s := machine.Sample{Load1: machine.Known(50.0), MemTotal: machine.Known(uint64(16 * gib)), MemAvailable: machine.Known(uint64(11 * gib))}
+		return s
+	})
+	g.sc.WithMachine(busy, frozenClock{}, sched.WithMode(sched.ModeWarn))
+	var out lockedBuffer
+	g.r.d.Logger = log.New(&out, "", 0)
+
+	run := g.run(Request{Suite: "e2e", Heads: mainHead()})
+	g.mustPass(run)
+	var lines []string
+	for _, l := range strings.Split(out.String(), "\n") {
+		if strings.Contains(l, "the machine would have made this wait (") {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) != 2 {
+		t.Fatalf("warning lines = %q, want one for each of the two admissions", lines)
+	}
+	for _, l := range lines {
+		if !strings.Contains(l, run.ID) {
+			t.Fatalf("line %q does not say which run", l)
+		}
+	}
+}
+
+type probeFunc func() machine.Sample
+
+func (f probeFunc) Read(context.Context) (machine.Sample, error) { return f(), nil }
