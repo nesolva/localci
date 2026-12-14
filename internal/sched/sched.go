@@ -284,6 +284,7 @@ func (s *Scheduler) AdmitGrant(ctx context.Context, r Request) (*Grant, error) {
 	g := &Grant{s: s, w: w}
 	select {
 	case <-w.ready:
+		s.written(ctx, w)
 		return g, nil
 	case <-ctx.Done():
 		s.mu.Lock()

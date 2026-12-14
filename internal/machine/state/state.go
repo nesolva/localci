@@ -8,7 +8,8 @@
 // every change of the directory, save a holder removing its own file, is made under it.
 //
 // The files are read by other processes and are not trusted: one that cannot be read counts as taking the whole
-// machine, and is removed only once its lock is free.
+// machine, and is removed only once its lock is free. So a field added to an entry makes every older localci on the
+// machine wait for it: add one only with a way for them to read the entry.
 package state
 
 import (

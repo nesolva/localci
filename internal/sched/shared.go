@@ -1,11 +1,14 @@
 package sched
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/nesolva/localci/internal/machine"
 	"github.com/nesolva/localci/internal/machine/state"
 )
 
@@ -130,6 +133,48 @@ func (s *Scheduler) book(tx *state.Tx, w *waiter) {
 	}
 	if err != nil {
 		s.live.shared.broken = err
+	}
+}
+
+// written waits, in warn, for the reservation of work just admitted to be in the account when another had the guard at
+// that moment: the commands the work starts are told its name (Grant.ID), and a lease in one that was not would wait
+// for its own run. An account that stays held is waited for warnGrace at most; the reservation is then written when
+// the guard is free. It is called without mu.
+func (s *Scheduler) written(ctx context.Context, w *waiter) {
+	if s.live == nil || s.live.shared == nil || s.gating() {
+		return // in on, nothing starts before it is written
+	}
+	sh := s.live.shared
+	var grace <-chan time.Time
+	for {
+		s.mu.Lock()
+		if w.booked != nil {
+			s.mu.Unlock()
+			return
+		}
+		tx, err := sh.account.Begin()
+		if err == nil {
+			s.book(tx, w)
+			tx.End()
+		}
+		if !errors.Is(err, state.ErrBusy) {
+			s.mu.Unlock()
+			return
+		}
+		freed := sh.whenFree(s)
+		s.mu.Unlock()
+		if grace == nil {
+			c, stop := machine.NewTimer(s.live.clock, warnGrace)
+			defer stop()
+			grace = c
+		}
+		select {
+		case <-freed:
+		case <-grace:
+			return
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 
