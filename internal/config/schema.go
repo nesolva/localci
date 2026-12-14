@@ -132,7 +132,7 @@ var Fields = []Field{
 		Doc: "Memory localci may use, such as `8GiB`. `auto` is the machine's total memory minus `capacity.reserve`, so it does not change with what happens to be free. A value you set is an upper limit; with `capacity.gate: on`, what the machine has free right now still applies too. If the machine's memory cannot be read, `auto` stays unset and, with `capacity.gate: on`, checks run one at a time. `0` set by hand means no memory limit, as before.",
 		ref: func(c *Config) any { return &c.Capacity.Memory }},
 	{Key: "capacity.reserve", Kind: kSize, Default: "auto", Auto: true,
-		Doc: "Memory kept for everything else on the machine, such as `2GiB`. `auto` is a sixth of the machine's memory, between 1 GiB and 2 GiB.",
+		Doc: "Memory kept for everything else on the machine, such as `2GiB`. `auto` is a sixth of the machine's memory, between 1 GiB and 2 GiB and never more than half of it (without `capacity.gate: on`, `capacity.memory: auto` still leaves at least 1 GiB out). With `capacity.gate: on`, a size set by hand that is not less than the machine's memory is a configuration error.",
 		ref: func(c *Config) any { return &c.Capacity.Reserve }},
 	{Key: "capacity.docker_memory", Kind: kSize, Default: "auto", Auto: true,
 		Doc: "Memory available to Docker, such as `6GiB`. `auto` asks `docker info`; 0 when Docker is not running.",

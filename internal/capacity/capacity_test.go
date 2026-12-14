@@ -54,7 +54,7 @@ Pages speculative:                         500.
 	}
 }
 
-func TestReserveIsASixthBetweenOneAndTwoGiB(t *testing.T) {
+func TestReserveIsASixthBetweenOneAndTwoGiBAndHalfAtMost(t *testing.T) {
 	cases := []struct {
 		total, want uint64
 	}{
@@ -62,11 +62,16 @@ func TestReserveIsASixthBetweenOneAndTwoGiB(t *testing.T) {
 		{24 * gib, 2 * gib},    // a sixth would be 4 GiB, and then nothing fits on a busy 24 GiB Mac
 		{4 * gib, gib},         // a sixth would be 0.67 GiB
 		{128 * gib, 2 * gib},
+		{2 * gib, gib},
+		{16 * gib, 2 * gib},
+		{64 * gib, 2 * gib},
+		{gib, gib / 2}, // never more than half: a 1 GiB machine has to run something
+		{3 * gib / 2, 3 * gib / 4},
 		{0, 0}, // unknown total: nothing to reserve against
 	}
 	for _, c := range cases {
 		if got := Reserve(c.total); got != c.want {
-			t.Errorf("Reserve(%d GiB) = %d, want %d", c.total/gib, got, c.want)
+			t.Errorf("Reserve(%d) = %d, want %d", c.total, got, c.want)
 		}
 	}
 }

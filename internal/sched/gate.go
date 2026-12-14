@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nesolva/localci/internal/capacity"
 	"github.com/nesolva/localci/internal/machine"
 )
 
@@ -23,7 +24,8 @@ const (
 // needs changing: a zero Thresholds closes on any load.
 type Thresholds struct {
 	// Reserve is the memory kept free for everything else on the machine. 0 means a sixth of the RAM, no less than
-	// 1 GiB and no more than 2 GiB. The Docker VM always uses that rule on its own memory.
+	// 1 GiB, no more than 2 GiB and never more than half of the RAM. The Docker VM always uses that rule on its own
+	// memory.
 	Reserve uint64
 
 	// Load closes the gate above this one-minute load average per CPU; LoadReopen is where it counts as calm again.
@@ -65,12 +67,15 @@ const (
 	tickEvery   = time.Second      // how often a waiting line looks again
 	staleAfter  = 30 * time.Second // what was read longer ago than this says nothing about now
 	swapWindow  = 10 * time.Second // swapping is averaged over this long
-	minReserve  = 1 << 30
-	maxReserve  = 2 << 30
 )
 
-// derivedReserve is a sixth of total, kept between 1 and 2 GiB.
-func derivedReserve(total uint64) uint64 { return min(max(total/6, minReserve), maxReserve) }
+// derivedReserve is capacity.Reserve; without a total it is the smallest reserve.
+func derivedReserve(total uint64) uint64 {
+	if total == 0 {
+		return capacity.MinReserve
+	}
+	return capacity.Reserve(total)
+}
 
 // Why a request waits.
 type Why string

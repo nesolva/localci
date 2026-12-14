@@ -202,6 +202,29 @@ func TestMemoryObservedUseIsNotCountedTwice(t *testing.T) {
 	r.admitted(five)
 }
 
+// A 1 GiB machine is no bigger than the smallest reserve of a larger one: it keeps half of itself, and work starts.
+func TestSmallMachineStillStartsWork(t *testing.T) {
+	r := newRig(t, 2)
+	r.set(func(s *machine.Sample) {
+		s.MemTotal, s.MemAvailable = machine.Known(uint64(gibBytes)), machine.Known(uint64(700<<20))
+	})
+	r.admitted(r.start(cpus(1, 3*gibBytes/2))).Release()
+}
+
+// Without the machine's total the smallest reserve still holds: not knowing the size is not keeping nothing free.
+func TestSmallMachineRuleKeepsAReserveWithoutATotal(t *testing.T) {
+	r := newRig(t, 2)
+	r.set(func(s *machine.Sample) {
+		s.MemTotal, s.MemAvailable = machine.Value[uint64]{}, machine.Known(uint64(700<<20))
+	})
+	ch := r.start(Request{Exclusive: true})
+	r.waitsFor(WhyMemory)
+	r.notAdmitted(ch)
+	r.set(func(s *machine.Sample) { s.MemAvailable = machine.Known(uint64(2 * gibBytes)) })
+	r.pass(2 * time.Second)
+	r.admitted(ch).Release()
+}
+
 // Memory that is free now decides, not the machine's size: 3 GiB free cannot take 2 GiB and the reserve.
 func TestMemoryFreeNowDecides(t *testing.T) {
 	r := newRig(t, 4)
