@@ -372,6 +372,9 @@ type Held struct {
 	data []byte // what the file says
 }
 
+// ID names the entry among those of every account on the machine: it is the Entry.ID that others read.
+func (h *Held) ID() string { return h.name }
+
 // Reserve writes a reservation and keeps it.
 func (t *Tx) Reserve(r Reservation) (*Held, error) {
 	var id [8]byte

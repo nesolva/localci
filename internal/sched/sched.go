@@ -220,6 +220,17 @@ func (g *Grant) Note() string { return g.w.note }
 // Warning is, in ModeWarn, what the machine would have made the request wait for. Empty when it would not have.
 func (g *Grant) Warning() string { return g.w.warning }
 
+// ID names the grant's reservation in the machine's account (see WithShared). Empty when none is written there: no
+// account, one that cannot be used, or after Release.
+func (g *Grant) ID() string {
+	g.s.mu.Lock()
+	defer g.s.mu.Unlock()
+	if g.w.booked == nil {
+		return ""
+	}
+	return g.w.booked.ID()
+}
+
 // Release gives the capacity back. Only the first call does anything.
 func (g *Grant) Release() {
 	g.once.Do(func() { g.s.release(g.w) })
