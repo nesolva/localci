@@ -26,8 +26,8 @@ const (
 	maxSlots    = 32
 
 	// The memory kept for the rest of the machine is a sixth of its RAM, never
-	// under minReserve or over maxReserve.
-	minReserve = gib
+	// under MinReserve or over maxReserve, and never more than half of the RAM.
+	MinReserve = gib
 	maxReserve = 2 * gib
 )
 
@@ -56,12 +56,11 @@ func Detect(ctx context.Context) Machine {
 }
 
 // Reserve is the memory `capacity.reserve: auto` keeps for the rest of the
-// machine: a sixth of total, between 1 and 2 GiB. Zero when total is unknown.
+// machine, and the gate for the Docker VM: a sixth of total, between 1 and
+// 2 GiB, and half of total at most, so that a small machine can still run
+// something. Zero when total is unknown.
 func Reserve(total uint64) uint64 {
-	if total == 0 {
-		return 0
-	}
-	return min(max(total/6, minReserve), maxReserve)
+	return min(max(total/6, MinReserve), maxReserve, total/2)
 }
 
 // UsableMemory is the memory `capacity.memory: auto` offers: the machine's RAM
