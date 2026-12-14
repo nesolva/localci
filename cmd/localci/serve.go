@@ -18,6 +18,7 @@ import (
 	"github.com/nesolva/localci/internal/config"
 	"github.com/nesolva/localci/internal/exec"
 	"github.com/nesolva/localci/internal/flock"
+	"github.com/nesolva/localci/internal/machine/state"
 	"github.com/nesolva/localci/internal/notify"
 	"github.com/nesolva/localci/internal/server"
 	"github.com/nesolva/localci/internal/store"
@@ -69,6 +70,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		Machine:  machine,
 		Log:      log.New(stderr, "", log.LstdFlags),
 		Notifier: notify.New(),
+		Shared:   state.Default(),
 		Reload: func() (*config.Effective, error) {
 			return eff, nil
 		},

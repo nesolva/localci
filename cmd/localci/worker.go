@@ -19,6 +19,7 @@ import (
 	"github.com/nesolva/localci/internal/capacity"
 	"github.com/nesolva/localci/internal/config"
 	"github.com/nesolva/localci/internal/machine"
+	"github.com/nesolva/localci/internal/machine/state"
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/server"
 	"github.com/nesolva/localci/internal/worker"
@@ -116,7 +117,7 @@ func cmdWorker(args []string, stdout, stderr io.Writer) int {
 	logger.Printf("worker %s taking shards from %s", c.Name, c.URL)
 	o := worker.Options{DataDir: *dataDir, Config: c, Capacity: workerCapacity(*capFlag, view().machine, view().reserve), Log: logger}
 	if g := workerGate(view().settings); g != nil {
-		o.Machine, o.GateOptions = machine.New(machine.SystemClock), g
+		o.Machine, o.GateOptions = machine.New(machine.SystemClock), append(g, sched.WithShared(state.Default(), logger.Printf))
 	}
 	err = worker.Run(ctx, o)
 	switch {
