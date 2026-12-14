@@ -8,8 +8,11 @@ GOVULNCHECK ?= golang.org/x/vuln/cmd/govulncheck@v1.10.0
 build:
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/localci ./cmd/localci
 
+# Empty by default. Set it to make the tests take their place in this machine's line, see CONTRIBUTING.md.
+LEASE =
+
 test:
-	go test ./...
+	$(LEASE) go test ./...
 
 generate:
 	go generate ./...
