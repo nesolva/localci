@@ -326,3 +326,74 @@ func TestGateWarnLogsOnlyAClaimedShard(t *testing.T) {
 		t.Fatalf("log = %q, want one line saying the shard was claimed although the machine said wait", got)
 	}
 }
+
+// Two running shards that use what was set aside for them are in the machine's free memory already: once they have
+// been observed their reservation is not held back a second time. Until then it is, in full.
+func TestObservedShardsAreNotCountedTwice(t *testing.T) {
+	const used = 3 * gib / 2
+	observers := make(chan interface{ Observe(uint64) }, 3)
+	finish := make(chan struct{})
+	t.Cleanup(func() { close(finish) })
+	shard := func(ctx context.Context, j *suite.RemoteJob) {
+		observers <- suite.MemoryObserver(ctx)
+		<-finish
+	}
+	g := startGated(t, 3, shard, func(f *machine.Fake) {
+		f.Set(func(s *machine.Sample) {
+			s.MemTotal, s.MemAvailable = machine.Known(8*gib), machine.Known(67*gib/10)
+		})
+	})
+	var running []interface{ Observe(uint64) }
+	for i := range 2 {
+		if !g.claimsWithin(10 * time.Second) {
+			t.Fatalf("shard %d was not claimed", i+1)
+		}
+		if i == 1 { // the second claim is waiting for its job: by now the first two shards will hold their memory
+			g.probe.Set(func(s *machine.Sample) { s.MemAvailable = machine.Known(37 * gib / 10) })
+			g.pass(3 * time.Second)
+		}
+		g.p.jobs <- suite.RemoteJob{Run: "r", Shard: i + 1}
+		running = append(running, <-observers)
+	}
+	g.noClaimFor(10 * time.Second) // never sampled: both keep their whole reservation
+
+	for _, o := range running {
+		if o != nil {
+			o.Observe(used)
+		}
+	}
+	if !g.claimsWithin(10 * time.Second) {
+		t.Fatal("both shards have been observed and the third, which fits, was not claimed")
+	}
+}
+
+// A job that says what its shard needs is booked at that, after the claim: the shard starts all the same, and the
+// next claim is the one that waits.
+func TestGateBooksTheCostTheJobDeclares(t *testing.T) {
+	for name, declared := range map[string]any{"size": "4GiB", "bytes": 4 * gib} {
+		t.Run(name, func(t *testing.T) {
+			started := make(chan struct{}, 2)
+			finish := make(chan struct{})
+			t.Cleanup(func() { close(finish) })
+			shard := func(context.Context, *suite.RemoteJob) {
+				started <- struct{}{}
+				<-finish
+			}
+			g := startGated(t, 2, shard, func(f *machine.Fake) {
+				f.Set(func(s *machine.Sample) {
+					s.MemTotal, s.MemAvailable = machine.Known(8*gib), machine.Known(67*gib/10)
+				})
+			})
+			if !g.claimsWithin(10 * time.Second) {
+				t.Fatal("the first shard was not claimed")
+			}
+			g.p.jobs <- suite.RemoteJob{Run: "r", Shard: 1, Config: map[string]any{"cost": map[string]any{"memory": declared}}}
+			select {
+			case <-started:
+			case <-time.After(10 * time.Second):
+				t.Fatal("a claimed shard did not start")
+			}
+			g.noClaimFor(10 * time.Second) // 1.5 GiB would have fitted beside 1.5 GiB, not beside 4
+		})
+	}
+}

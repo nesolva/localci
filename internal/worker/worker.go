@@ -154,17 +154,25 @@ func Run(ctx context.Context, o Options) error {
 			}
 			continue
 		}
+		sctx := ctx
 		if held != nil {
 			if w := held.Warning(); w != "" {
 				o.Log.Printf("claimed a shard although the machine says wait (capacity.gate is warn): %s", w)
 			}
+			// The job may say what it needs: book that before the next claim asks the gate. The shard itself starts
+			// whatever it says.
+			if m := job.DeclaredMemory(); m > 0 {
+				held.Correct(m)
+			}
+			// What the shard is seen to hold is in the machine's free memory, so it is not held back again.
+			sctx = suite.WithMemoryObserver(ctx, held)
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
 			defer release(held)
-			o.runShard(ctx, job)
+			o.runShard(sctx, job)
 		}()
 	}
 	wg.Wait()
