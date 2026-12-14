@@ -308,3 +308,61 @@ func TestTwoUseOfAnotherCountsFromTheNextReading(t *testing.T) {
 	b.admitted(ch).Release()
 	g.Release()
 }
+
+// A localci that cannot write its own reservation is not the only one on the machine: with others holding, it waits.
+func TestDegradeFullDiskWaitsForWhatOthersHold(t *testing.T) {
+	dir := t.TempDir()
+	a := newLocal(t, state.Open(dir))
+	g := a.admitted(a.start(10, 0))
+	account := state.Open(dir)
+	account.FailWrites(syscall.ENOSPC)
+	b := newLocal(t, account)
+	ch := b.start(6, 0) // it fits beside the 10, and nobody would see it
+	if w := b.held(ch); w.Why != sched.WhyProbe || !strings.Contains(w.Detail, "shared account") {
+		t.Fatalf("waits %+v, want the shared account named", w)
+	}
+	g.Release()
+	b.tick()
+	b.admitted(ch).Release()
+}
+
+// The directory can be replaced between opening the guard and locking it: the lock must be on the file that is there,
+// or two are inside at once.
+func TestDegradeGuardReplacedWhileBeingTaken(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "machine")
+	a, b := state.Open(dir), state.Open(dir)
+	var theirs *state.Tx
+	a.BeforeLock(func() {
+		if theirs != nil {
+			return
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if theirs, err = b.Begin(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	mine, err := a.Begin()
+	if !errors.Is(err, state.ErrBusy) {
+		t.Fatalf("Begin = %v, %v while another holds the guard that is there; want ErrBusy", mine, err)
+	}
+	theirs.End()
+}
+
+// Linux over NFS takes an exclusive lock only on a descriptor open for writing: an entry of a dead owner is still
+// told apart there, and removed.
+func TestDegradeDeadEntryWhereLocksNeedWriting(t *testing.T) {
+	t.Cleanup(state.LocksNeedWriting())
+	dir := t.TempDir()
+	path := filepath.Join(dir, "r-dead")
+	if err := os.WriteFile(path, []byte(whole), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := newLocal(t, state.Open(dir))
+	l.admitted(l.start(1, 0)).Release()
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the entry of a dead owner is still there: %v", err)
+	}
+}

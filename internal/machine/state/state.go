@@ -87,8 +87,9 @@ type Account struct {
 	dir string
 	err error // why there is no directory
 
-	own   map[string]*Held // by file name
-	write func(*os.File, []byte) error
+	own        map[string]*Held // by file name
+	write      func(*os.File, []byte) error
+	beforeLock func() // for tests
 }
 
 // Dir is the directory of the account: LOCALCI_MACHINE_DIR, else localci/machine under the user's cache directory.
@@ -124,19 +125,30 @@ type Tx struct {
 
 // Begin makes the directory when it is missing and takes the guard without waiting: ErrBusy when another has it.
 func (a *Account) Begin() (*Tx, error) {
-	f, err := a.openGuard()
-	if err != nil {
-		return nil, err
-	}
-	switch err := flock(f, syscall.LOCK_EX|syscall.LOCK_NB); {
-	case errors.Is(err, syscall.EWOULDBLOCK):
+	// The directory can be replaced between the opening and the lock, and a lock on a file that is no longer there
+	// keeps nobody out: what is there now is opened instead.
+	for range 3 {
+		f, err := a.openGuard()
+		if err != nil {
+			return nil, err
+		}
+		if a.beforeLock != nil {
+			a.beforeLock()
+		}
+		switch err := flock(f, syscall.LOCK_EX|syscall.LOCK_NB); {
+		case errors.Is(err, syscall.EWOULDBLOCK):
+			f.Close()
+			return nil, ErrBusy
+		case err != nil:
+			f.Close()
+			return nil, fmt.Errorf("lock %s: %w", f.Name(), err)
+		}
+		if sameFile(f, f.Name()) {
+			return &Tx{a, f}, nil
+		}
 		f.Close()
-		return nil, ErrBusy
-	case err != nil:
-		f.Close()
-		return nil, fmt.Errorf("lock %s: %w", f.Name(), err)
 	}
-	return &Tx{a, f}, nil
+	return nil, ErrBusy
 }
 
 // Wait returns once the guard has been free. The kernel wakes it: it does not look again and again.
@@ -170,7 +182,8 @@ func (a *Account) openGuard() (*os.File, error) {
 	return os.OpenFile(filepath.Join(a.dir, guardName), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 }
 
-func flock(f *os.File, how int) error {
+// flock is a variable for tests.
+var flock = func(f *os.File, how int) error {
 	for {
 		if err := syscall.Flock(int(f.Fd()), how); err != syscall.EINTR {
 			return err
@@ -190,7 +203,7 @@ func (t *Tx) View() (View, error) {
 	}
 	for _, name := range names {
 		path := filepath.Join(t.a.dir, name)
-		if h := t.a.own[name]; h != nil && h.at(path) {
+		if h := t.a.own[name]; h != nil && sameFile(h.f, path) {
 			continue
 		}
 		data, held, problem := inspect(path)
@@ -248,7 +261,8 @@ func inspect(path string) (data []byte, held bool, problem error) {
 	case !fi.Mode().IsRegular():
 		return nil, true, errors.New("not a regular file")
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	// Open for writing: Linux over NFS refuses an exclusive lock otherwise, and a dead entry would hold for ever.
+	f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, false, nil
@@ -385,7 +399,7 @@ func (t *Tx) Keep(h *Held) error { return t.keep(h, h.data) }
 
 func (t *Tx) keep(h *Held, data []byte) error {
 	path := filepath.Join(t.a.dir, h.name)
-	if !h.at(path) {
+	if !sameFile(h.f, path) {
 		f, err := t.a.lockedFile(path, data)
 		if err != nil {
 			return err
@@ -439,20 +453,20 @@ func writeFile(f *os.File, data []byte) error {
 	return f.Truncate(int64(len(data)))
 }
 
-// at reports whether the file at path is still the one held.
-func (h *Held) at(path string) bool {
+// sameFile reports whether the file at path is still the one that f has open.
+func sameFile(f *os.File, path string) bool {
 	there, err := os.Lstat(path)
 	if err != nil {
 		return false
 	}
-	mine, err := h.f.Stat()
+	mine, err := f.Stat()
 	return err == nil && os.SameFile(there, mine)
 }
 
 // Release removes the entry. It needs no guard: nobody else removes or writes a file that is locked.
 func (h *Held) Release() {
 	path := filepath.Join(h.a.dir, h.name)
-	if h.at(path) {
+	if sameFile(h.f, path) {
 		os.Remove(path)
 	}
 	h.f.Close()

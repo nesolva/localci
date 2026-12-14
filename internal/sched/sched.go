@@ -426,7 +426,7 @@ func (s *Scheduler) dispatch() {
 		w.holdsAll = alone
 		if tx != nil {
 			s.book(tx, w)
-			if s.gating() && shared.broken != nil && len(s.grants) > 0 {
+			if s.gating() && shared.broken != nil && len(s.grants)+s.elsewhere().holders > 0 {
 				head = s.brokenHold()
 				break
 			}
@@ -494,7 +494,7 @@ func (s *Scheduler) decide(w *waiter) verdict {
 	switch {
 	case m.gate.closed:
 		v.hold = hold{m.gate.why, m.gate.detail}
-	case m.shared != nil && m.shared.broken != nil && len(s.grants) > 0:
+	case m.shared != nil && m.shared.broken != nil && running > 0:
 		v.hold = s.brokenHold()
 	case other.unreadable != nil:
 		v.hold = hold{WhyProbe, unreadableText(other.unreadable)}
