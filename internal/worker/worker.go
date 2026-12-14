@@ -140,9 +140,6 @@ func Run(ctx context.Context, o Options) error {
 				<-slots // the worker is stopping
 				continue
 			}
-			if w := held.Warning(); w != "" {
-				o.Log.Printf("claiming although the machine says wait (capacity.gate is warn): %s", w)
-			}
 		}
 		job, err := r.claim(ctx)
 		if err != nil || job == nil {
@@ -156,6 +153,11 @@ func Run(ctx context.Context, o Options) error {
 				sleep(ctx, 2*time.Second)
 			}
 			continue
+		}
+		if held != nil {
+			if w := held.Warning(); w != "" {
+				o.Log.Printf("claimed a shard although the machine says wait (capacity.gate is warn): %s", w)
+			}
 		}
 		wg.Add(1)
 		go func() {

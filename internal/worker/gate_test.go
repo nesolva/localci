@@ -1,18 +1,23 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nesolva/localci/internal/machine"
+	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/suite"
 )
 
@@ -268,4 +273,56 @@ func TestGateCancelEndsTheWait(t *testing.T) {
 			t.Fatal("a revoked worker kept waiting for its machine")
 		}
 	})
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// In warn the worker says it claimed although the machine said wait only when it did claim a shard: an idle long poll
+// that comes back empty says nothing, however busy the machine is.
+func TestGateWarnLogsOnlyAClaimedShard(t *testing.T) {
+	p := newPrimary(t)
+	clock := machine.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	probe := machine.NewFake(clock, calm())
+	busy(probe)
+	var out lockedBuffer
+	started := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go Run(ctx, Options{DataDir: t.TempDir(), Config: p.cfg, Capacity: 1, ClaimWait: time.Minute, HeartbeatEvery: time.Hour,
+		Machine: probe, Clock: clock, GateOptions: []sched.MachineOption{sched.WithMode(sched.ModeWarn)},
+		Log:      log.New(&out, "", 0),
+		runShard: func(context.Context, *suite.RemoteJob) { started <- struct{}{} }})
+
+	select {
+	case <-p.claims: // the claim is waiting for a shard that does not come
+	case <-time.After(10 * time.Second):
+		t.Fatal("the worker did not claim in warn")
+	}
+	if got := out.String(); got != "" {
+		t.Fatalf("log = %q, want nothing while no shard was claimed", got)
+	}
+	p.jobs <- suite.RemoteJob{Run: "r", Shard: 1}
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the shard did not start")
+	}
+	if got := out.String(); !strings.Contains(got, "the machine would have made this wait (") || strings.Count(got, "\n") != 1 {
+		t.Fatalf("log = %q, want one line saying the shard was claimed although the machine said wait", got)
+	}
 }
