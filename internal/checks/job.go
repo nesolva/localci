@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nesolva/localci/internal/capacity"
 	"github.com/nesolva/localci/internal/exec"
 	"github.com/nesolva/localci/internal/forge"
 	"github.com/nesolva/localci/internal/store"
@@ -45,7 +46,8 @@ type job struct {
 	head    headInfo
 	logDir  string
 	logFile *os.File
-	queued  bool // still counted in Runner.waiting
+	queued  bool  // still counted in Runner.waiting
+	held    Grant // the room this check was admitted into, nil before it is
 }
 
 type outcome struct {
@@ -243,7 +245,10 @@ func (j *job) execute(ctx context.Context) outcome {
 	if cost == (Cost{}) {
 		cost = Cost{CPU: 1, Mem: 1 << 30}
 	}
-	release, err := j.r.Admit.Admit(ctx, cost)
+	if c.NeedsActions || c.Container != nil || len(c.Services) > 0 || tc.Image != "" {
+		cost.Docker = capacity.DockerMemPerCheck // it starts containers
+	}
+	held, err := j.r.Admit.Admit(ctx, j.id, cost)
 	j.leaveQueue()
 	if err != nil {
 		if o, ok := j.stopped(ctx); ok {
@@ -251,7 +256,8 @@ func (j *job) execute(ctx context.Context) outcome {
 		}
 		return j.infra(err)
 	}
-	defer release()
+	defer held.Release()
+	j.held = held
 
 	ws := exec.OpenWorkspace(filepath.Join(j.r.Options.DataDir, "workspaces"), "check", j.req.Repo+"/"+j.name)
 	lk, _ := j.r.wsLocks.LoadOrStore(ws.Dir, &sync.Mutex{})
@@ -504,6 +510,21 @@ func (j *job) runStep(ctx context.Context, sid string, st workflow.Step, ws, con
 	j.r.Store.PutStep(ctx, store.Step{Run: j.id, ID: sid, Title: title, Kind: "step", Start: begin.UnixMilli()})
 	j.emit(ctx, 1, "step.begin", sid, map[string]any{"title": title})
 	j.logf("==> %s", title)
+	var over struct {
+		sync.Mutex
+		done bool
+	}
+	if container == "" && j.held != nil {
+		// A step on the host is a process tree localci can see. One in a container is a `docker exec`, whose own
+		// size says nothing about the container, so that check stays unobserved.
+		spec.OnSample = func(s exec.Sample) {
+			over.Lock()
+			defer over.Unlock()
+			if !over.done { // a sample that arrives after the step ended must not bring its tree back
+				j.held.Observe(uint64(max(s.RSSKB, 0)) * 1024)
+			}
+		}
+	}
 	p, err := exec.Start(ctx, spec)
 	if err != nil {
 		return false, false, fmt.Errorf("step %q: %w", st.Name, err)
@@ -512,6 +533,12 @@ func (j *job) runStep(ctx context.Context, sid string, st workflow.Step, ws, con
 		j.logf("%s", line)
 	}
 	res := p.Wait()
+	if spec.OnSample != nil {
+		over.Lock()
+		over.done = true
+		j.held.Observe(0) // the step's processes are gone
+		over.Unlock()
+	}
 	ms := time.Since(begin).Milliseconds()
 	j.r.Store.EndStep(context.WithoutCancel(ctx), j.id, "", sid, ms, res.OK())
 	j.emit(context.WithoutCancel(ctx), 1, "step.end", sid, map[string]any{"ms": ms, "ok": res.OK()})

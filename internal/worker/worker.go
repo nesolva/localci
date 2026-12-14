@@ -13,12 +13,15 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
 	"github.com/nesolva/localci/internal/event"
+	"github.com/nesolva/localci/internal/machine"
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/server"
+	"github.com/nesolva/localci/internal/shard"
 	"github.com/nesolva/localci/internal/store"
 	"github.com/nesolva/localci/internal/suite"
 )
@@ -32,6 +35,23 @@ type Options struct {
 	// HeartbeatEvery and ClaimWait have defaults (10s, 20s); tests shorten them.
 	HeartbeatEvery time.Duration
 	ClaimWait      time.Duration
+
+	// Machine, when set, makes the worker ask the machine before it claims a shard: it claims only when one more
+	// shard fits memory, load, swapping and pressure as they are now, so a shard it cannot run stays with the
+	// primary, which gives it to another machine. A machine that cannot be read lets one shard run at a time. Nil
+	// is the worker as it was: it claims whenever it has a free slot. GateOptions set the gate's mode and limits
+	// (see sched.WithMode and sched.WithThresholds); with sched.ModeOff nothing is read.
+	//
+	// The gate sees this machine only through what the machine reports and what this worker has claimed. A worker
+	// that runs on the primary's own machine is counted twice, once by each side, until the two share one view.
+	Machine     machine.Probe
+	Clock       machine.Clock // times the gate; nil is the real time
+	GateOptions []sched.MachineOption
+	// ShardMemory is the memory the gate reserves for a shard it is about to claim. A shard's own cost is not
+	// known before it is claimed, so the default is the cost every shard is assumed to have until measured.
+	ShardMemory uint64
+
+	runShard func(ctx context.Context, j *suite.RemoteJob) // replaced by tests; nil runs the shard
 }
 
 type runner struct {
@@ -41,6 +61,15 @@ type runner struct {
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc // shard key -> stop it
+}
+
+// claimCost is what the gate sets aside for a shard about to be claimed. Only memory counts: the load the shards
+// already put on the CPUs is read from the machine itself.
+func (o Options) claimCost() sched.Cost {
+	if o.ShardMemory > 0 {
+		return sched.Cost{Memory: o.ShardMemory}
+	}
+	return sched.Cost{Memory: shard.DefaultCost.Memory}
 }
 
 // Run takes shards from the primary until ctx ends or the primary revokes this worker's credential.
@@ -76,6 +105,18 @@ func Run(ctx context.Context, o Options) error {
 	}
 	defer wr.Close()
 	r := &runner{o: o, client: PinnedClient(o.Config.Fingerprint), wr: wr, running: map[string]context.CancelFunc{}}
+	if o.runShard == nil {
+		o.runShard = r.runJob
+	}
+	var gate *sched.Scheduler
+	if o.Machine != nil {
+		clock := o.Clock
+		if clock == nil {
+			clock = machine.SystemClock
+		}
+		// Only memory is booked here (see claimCost), so the CPUs given are for the load limit alone.
+		gate = sched.New(runtime.NumCPU(), 0).WithMachine(o.Machine, clock, o.GateOptions...)
+	}
 
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -89,8 +130,21 @@ func Run(ctx context.Context, o Options) error {
 		case <-ctx.Done():
 			continue
 		}
+		// The wait for the machine comes before the claim: a shard that has been claimed is never refused, so the
+		// only place to say "not now" is before asking for it. The place held stays held while the shard runs, so
+		// the next claim counts it.
+		var held *sched.Grant
+		if gate != nil {
+			var err error
+			if held, err = gate.AdmitGrant(ctx, sched.Request{Cost: o.claimCost(), Label: "claim"}); err != nil {
+				<-slots // the worker is stopping
+				continue
+			}
+		}
 		job, err := r.claim(ctx)
 		if err != nil || job == nil {
+			// Nothing was claimed: give the place back, so an idle worker holds nothing.
+			release(held)
 			<-slots
 			if errors.Is(err, ErrRevoked) {
 				cancel(err)
@@ -100,11 +154,25 @@ func Run(ctx context.Context, o Options) error {
 			}
 			continue
 		}
+		sctx := ctx
+		if held != nil {
+			if w := held.Warning(); w != "" {
+				o.Log.Printf("claimed a shard although the machine says wait (capacity.gate is warn): %s", w)
+			}
+			// The job may say what it needs: book that before the next claim asks the gate. The shard itself starts
+			// whatever it says.
+			if m := job.DeclaredMemory(); m > 0 {
+				held.Correct(m)
+			}
+			// What the shard is seen to hold is in the machine's free memory, so it is not held back again.
+			sctx = suite.WithMemoryObserver(ctx, held)
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			r.runJob(ctx, job)
+			defer release(held)
+			o.runShard(sctx, job)
 		}()
 	}
 	wg.Wait()
@@ -112,6 +180,13 @@ func Run(ctx context.Context, o Options) error {
 		return c
 	}
 	return nil
+}
+
+// release gives a gate place back; no place was taken when the gate is off.
+func release(g *sched.Grant) {
+	if g != nil {
+		g.Release()
+	}
 }
 
 func sleep(ctx context.Context, d time.Duration) {

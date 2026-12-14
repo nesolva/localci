@@ -112,35 +112,147 @@ func median(tests []TestID, medians map[TestID]time.Duration) time.Duration {
 	return (known[mid-1] + known[mid]) / 2
 }
 
-// Cost is what one shard needs: its CPUs and memory, stack included.
+// Cost is what one shard needs: its CPUs, memory and Docker memory, stack included.
 type Cost struct {
-	CPUs   int
-	Memory uint64 // bytes
+	CPUs      int    // whole CPUs; used when MilliCPUs is 0
+	MilliCPUs int    // thousandths of a CPU, so a shard that peaked at 1.11 CPUs counts as 1.11
+	Memory    uint64 // bytes
+	// Docker is the Docker VM memory one shard asks for. 0 means Memory: a shard's stack lives in the VM.
+	Docker uint64
+	// NoDocker says a shard asks for no Docker memory at all (a suite without a stack, or `docker_memory: 0`):
+	// the VM then never limits the count.
+	NoDocker bool
 }
 
 // DefaultCost is used until a shard's real cost has been measured.
 var DefaultCost = Cost{CPUs: 1, Memory: 3 << 29} // 1 CPU, 1.5 GiB
 
-// Count is the shard number for `shards: auto`: as many shards as the machine
-// can feed (CPUs, free memory and Docker VM memory, each divided by the cost
-// of one shard; an unknown budget does not limit), never more than tests and
-// never fewer than one. Zero cost fields fall back to DefaultCost.
-func Count(m capacity.Machine, perShard Cost, tests int) int {
-	if perShard.CPUs <= 0 {
-		perShard.CPUs = DefaultCost.CPUs
+// Milli is the CPU cost in thousandths of a CPU, the default when nothing is set.
+func (c Cost) Milli() int {
+	switch {
+	case c.MilliCPUs > 0:
+		return c.MilliCPUs
+	case c.CPUs > 0:
+		return c.CPUs * 1000
 	}
-	if perShard.Memory == 0 {
-		perShard.Memory = DefaultCost.Memory
+	return DefaultCost.CPUs * 1000
+}
+
+// DockerMemory is the Docker VM memory one shard asks for, 0 when it asks for none.
+func (c Cost) DockerMemory() uint64 {
+	switch {
+	case c.NoDocker:
+		return 0
+	case c.Docker > 0:
+		return c.Docker
 	}
-	n := max(tests, 1)
-	if m.CPUs > 0 {
-		n = min(n, m.CPUs/perShard.CPUs)
+	return c.memory()
+}
+
+func (c Cost) memory() uint64 {
+	if c.Memory == 0 {
+		return DefaultCost.Memory
 	}
-	if m.FreeMemory > 0 {
-		n = min(n, int(m.FreeMemory/perShard.Memory))
+	return c.Memory
+}
+
+// What bounded an automatic shard count (`limited_by` of the run.planned event).
+const (
+	LimitCPU    = "cpu"
+	LimitMemory = "memory"
+	LimitDocker = "docker"
+	LimitTests  = "tests"
+)
+
+// Load is memory a run asks for: the host's and the Docker VM's, in bytes.
+type Load struct{ Memory, Docker uint64 }
+
+// Demand is the memory that the shards of a run ask for at one isolation level. The automatic count and the
+// admission both take their figures from it, so a run sized to fit asks for what it was sized with.
+type Demand struct {
+	Once Load // paid once by the run, however many shards it has
+	Each Load // what every shard adds
+}
+
+// DemandOf is the demand of shards that cost per at level. With tenant they share one stack: its share of the memory
+// and its Docker memory are paid once. With shared-db each has a stack of its own and they ask the Docker VM once,
+// for they share the database. Otherwise ("" or isolated) every shard pays for all of it.
+func DemandOf(level string, per Cost) Demand {
+	mem, docker := per.memory(), per.DockerMemory()
+	switch level {
+	case LevelTenant:
+		stack := uint64(float64(mem) * StackShare)
+		return Demand{Once: Load{stack, docker}, Each: Load{Memory: mem - stack}}
+	case LevelSharedDB:
+		return Demand{Once: Load{Docker: docker}, Each: Load{Memory: mem}}
 	}
-	if m.DockerMemory > 0 {
-		n = min(n, int(m.DockerMemory/perShard.Memory))
+	return Demand{Each: Load{mem, docker}}
+}
+
+// Of is what n shards ask for; none ask for nothing.
+func (d Demand) Of(n int) Load {
+	if n <= 0 {
+		return Load{}
 	}
-	return max(n, 1)
+	return Load{d.Once.Memory + uint64(n)*d.Each.Memory, d.Once.Docker + uint64(n)*d.Each.Docker}
+}
+
+// Ask is what a run asks of the machine when it sizes its shards.
+type Ask struct {
+	Per   Cost // one shard
+	Tests int  // the parallel tests: never more shards than these
+	// Level is the isolation level the shards will run at ("" is isolated); it says what they ask for (see
+	// DemandOf). Where they share a database the Docker VM's memory does not limit the count, except that the one
+	// stack of tenant must fit in it.
+	Level string
+	// MemoryUnknown says the machine's memory could not be worked out and the scheduler admits one at a time:
+	// unknown is not unlimited. A memory of 0 without it is a limit the user set to none.
+	MemoryUnknown bool
+}
+
+// Fit is an automatic shard count and what bounded it.
+type Fit struct {
+	Shards    int
+	LimitedBy string // LimitCPU, LimitMemory, LimitDocker or LimitTests
+}
+
+// PlanMachine is where automatic shard counts come from: as many shards as live (the CPUs, the memory the
+// scheduler hands out now and the Docker VM's memory, each 0 when unlimited or unknown) can feed, never more than
+// the tests and never fewer than one. An automatic count never exceeds what the scheduler would admit; a
+// `shards: N` fixed in the suite is not sized here and is never changed.
+func PlanMachine(live capacity.Machine, ask Ask) Fit {
+	per := ask.Per
+	if ask.MemoryUnknown {
+		return Fit{1, LimitMemory}
+	}
+	d := DemandOf(ask.Level, per)
+	if ask.Level == LevelTenant {
+		if live.DockerMemory > 0 && live.DockerMemory < d.Once.Docker {
+			return Fit{1, LimitDocker} // not even one stack fits the VM
+		}
+		if live.FreeMemory > 0 {
+			if live.FreeMemory <= d.Once.Memory {
+				return Fit{1, LimitMemory}
+			}
+			live.FreeMemory -= d.Once.Memory
+		}
+	}
+	mem, docker := d.Each.Memory, d.Each.Docker
+
+	n, by := max(ask.Tests, 1), LimitTests
+	bound := func(limit int, name string) {
+		if limit < n {
+			n, by = limit, name
+		}
+	}
+	if live.CPUs > 0 {
+		bound(live.CPUs*1000/per.Milli(), LimitCPU)
+	}
+	if live.FreeMemory > 0 && mem > 0 {
+		bound(int(live.FreeMemory/mem), LimitMemory)
+	}
+	if live.DockerMemory > 0 && docker > 0 {
+		bound(int(live.DockerMemory/docker), LimitDocker)
+	}
+	return Fit{max(n, 1), by}
 }

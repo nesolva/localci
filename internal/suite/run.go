@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -53,6 +54,11 @@ type execution struct {
 	iso *isoRun // isolation level state, nil for isolated
 	wr  writeLearning
 
+	mem memWatch // what the run's sampled processes hold now, told to its grant
+	// prep is the slot held while the repositories are prepared: given back before the shards are admitted, so never
+	// held against their count (see liveMachine).
+	prep *sched.Grant
+
 	mu       sync.Mutex
 	attempts map[string]int // test id -> attempts so far in this run
 	results  []attempt
@@ -60,7 +66,12 @@ type execution struct {
 	laneOf   map[string]int // test id -> the shard it first ran on
 	layout   shard.Layout
 	moved    int
-	remote   map[string]bool // test id -> it runs on a worker now (guarded by mu)
+	cost     shard.Cost // what one shard asks of the machine, worked out once (see shardCost)
+	costErr  error
+	costOnce sync.Once
+	// limitedBy is what bounded an automatic shard count, "" for `shards: N` (the `limited_by` of run.planned).
+	limitedBy string
+	remote    map[string]bool // test id -> it runs on a worker now (guarded by mu)
 	// localShards is how many of the layout's shards run here: the first ones, the rest go to workers.
 	localShards int
 	infra       string // why the stack or the tenant flow broke, "" while it did not (see setInfra)
@@ -266,17 +277,23 @@ func (ex *execution) run() error {
 		return err
 	}
 
-	// One slot while the repos are prepared; an exclusive suite holds the whole machine for the whole run.
-	var release func()
-	var err error
-	if s.Exclusive {
-		release, err = d.Sched.AdmitExclusive(ex.ctx)
-	} else {
-		release, err = d.Sched.Admit(ex.ctx, sched.Cost{CPUs: 1, Memory: shard.DefaultCost.Memory})
-	}
+	per, err := ex.shardCost()
 	if err != nil {
 		return err
 	}
+
+	// One slot while the repos are prepared, as big as one shard of this suite (its declared or learned cost, the
+	// default only when it has neither); an exclusive suite holds the whole machine for the whole run. The
+	// admission carries the run's id, so the queue says why this run waits.
+	var release func()
+	g, err := d.Sched.AdmitGrant(ex.ctx, sched.Request{Cost: sched.Cost{CPUs: 1, Memory: memoryOf(per)}, Label: ex.id, Exclusive: s.Exclusive,
+		CountsDocker: s.Shards == 0 && per.DockerMemory() > 0})
+	if err != nil {
+		return err
+	}
+	ex.prep = g
+	ex.warned(g)
+	release = ex.mem.track(g)
 	defer func() { release() }()
 	ex.resumeTimeout()
 	ex.setState(store.StatePreparing)
@@ -327,7 +344,6 @@ func (ex *execution) run() error {
 	if err != nil {
 		return err
 	}
-	per := ex.shardCost()
 	n := s.Shards
 	// The shards past the first localN go to workers: every slot they offer when the count is automatic, and with
 	// a fixed count all but at least one, which stays here.
@@ -340,8 +356,8 @@ func (ex *execution) run() error {
 				parallel++
 			}
 		}
-		c := d.Sched.Capacity()
-		localN = shard.Count(capacity.Machine{CPUs: c.CPUs, FreeMemory: c.Memory}, shard.Cost{CPUs: per.CPUs, Memory: per.Memory}, parallel)
+		fit := shard.PlanMachine(ex.liveMachine(), shard.Ask{Per: per, Tests: parallel, MemoryUnknown: d.Sched.MemoryUnknown()})
+		localN, ex.limitedBy = fit.Shards, fit.LimitedBy
 		n = localN + remoteN
 	} else {
 		remoteN = min(remoteN, n-1)
@@ -357,10 +373,14 @@ func (ex *execution) run() error {
 	if remoteN > 0 {
 		ex.localShards = min(localN, ex.localShards)
 	}
-	ex.emit(0, "run.planned", "", "", map[string]any{
+	planned := map[string]any{
 		"tests": len(ids), "shards": len(ex.layout.Shards), "serial": len(ex.layout.Serial),
 		"makespan_ms": ex.layout.Makespan.Milliseconds(), "alone_ms": ex.layout.Alone.Milliseconds(),
-	})
+	}
+	if ex.limitedBy != "" {
+		planned["limited_by"] = ex.limitedBy
+	}
+	ex.emit(0, "run.planned", "", "", planned)
 	if len(ids) == 0 {
 		return nil
 	}
@@ -370,12 +390,22 @@ func (ex *execution) run() error {
 		release()
 		count := max(ex.localShards, 1)
 		ex.pauseTimeout()
-		release, err = d.Sched.Admit(ex.ctx, sched.Cost{CPUs: count * per.CPUs, Memory: uint64(count) * per.Memory})
+		// The first nShared of the layout share a database (with tenant, the stack too); the rest are on their own.
+		level, shared := shard.LevelSharedDB, 0
+		if ex.iso != nil {
+			shared = min(ex.iso.nShared, count)
+			if ex.iso.tenant != "" {
+				level = shard.LevelTenant
+			}
+		}
+		g, err = d.Sched.AdmitGrant(ex.ctx, sched.Request{Cost: layoutCost(per, level, shared, count-shared), Label: ex.id})
 		ex.resumeTimeout()
 		if err != nil {
 			release = func() {}
 			return err
 		}
+		ex.warned(g)
+		release = ex.mem.track(g)
 	}
 	ex.openSlots()
 	ex.setState(store.StateRunning)
@@ -565,33 +595,86 @@ func (ex *execution) history(ids []shard.TestID) (map[shard.TestID]time.Duration
 	return medians, serial, nil
 }
 
-// shardCost is what one shard of this suite needed last time, else the default.
-func (ex *execution) shardCost() sched.Cost {
+// liveMachine is the machine a shard count is sized to: its CPUs, and the memory and the Docker VM memory that the
+// scheduler could give this run now (see sched.Scheduler.Room), never over `capacity.docker_memory`; where it has no
+// figure, those of wholeMachine. Nothing is read here, so it costs no process.
+func (ex *execution) liveMachine() capacity.Machine {
+	m := ex.wholeMachine()
+	memory, docker := ex.r.d.Sched.Room(ex.prep)
+	// To the count a 0 means no limit: with nothing free it gets one byte, and plans the one shard that waits.
+	if v, ok := memory.Get(); ok {
+		m.FreeMemory = max(v, 1)
+	}
+	if v, ok := docker.Get(); ok {
+		if m.DockerMemory > 0 {
+			v = min(v, m.DockerMemory)
+		}
+		m.DockerMemory = max(v, 1)
+	}
+	return m
+}
+
+// wholeMachine is what the scheduler hands out in all and the whole Docker VM, whatever is free now.
+func (ex *execution) wholeMachine() capacity.Machine {
+	c := ex.r.d.Sched.Capacity()
+	return capacity.Machine{CPUs: c.CPUs, FreeMemory: c.Memory, DockerMemory: ex.r.d.Sched.DockerMemory()}
+}
+
+// shardCost is what one shard of this suite asks of the machine: what it needed last time, else the suite's `cost:`,
+// else the default; the Docker memory follows the suite's stack and its `cost.docker_memory` (see dockerCost). It is
+// worked out once per run, so every count and every admission of the run agree.
+func (ex *execution) shardCost() (shard.Cost, error) {
+	ex.costOnce.Do(func() { ex.cost, ex.costErr = ex.workOutShardCost() })
+	return ex.cost, ex.costErr
+}
+
+func (ex *execution) workOutShardCost() (shard.Cost, error) {
+	key, err := readCostKey(ex.suite)
+	if err != nil {
+		return shard.Cost{}, fmt.Errorf("suite %s: %w", ex.suite.Name, err)
+	}
+	per := shard.DefaultCost
+	if key.CPUs > 0 {
+		per.CPUs, per.MilliCPUs = 0, int(math.Round(key.CPUs*1000))
+	}
+	if key.Memory > 0 {
+		per.Memory = key.Memory
+	}
+	if cpu, mem, ok := ex.learnedCost(); ok {
+		// Learned costs are as measured: 1.11 CPUs is 1.11, not 2. A shard is never taken for less than one CPU.
+		per.CPUs, per.MilliCPUs, per.Memory = 0, max(int(math.Round(cpu*1000)), 1000), uint64(mem)
+	}
+	return dockerCost(per, key, len(ex.suite.Stack) > 0), nil
+}
+
+// learnedCost is the largest shard of the last runs of this suite that has a cost.
+func (ex *execution) learnedCost() (cpu float64, mem int64, ok bool) {
 	runs, err := ex.r.d.Store.Runs(ex.bg, 0)
-	if err == nil {
-		seen := 0
-		for _, run := range runs {
-			if run.Suite != ex.suite.Name || run.Kind != store.KindSuite || run.ID == ex.id {
-				continue
-			}
-			if seen++; seen > 20 {
-				break
-			}
-			shards, err := ex.r.d.Store.Shards(ex.bg, run.ID)
-			if err != nil {
-				continue
-			}
-			var cpu float64
-			var mem int64
-			for _, sh := range shards {
-				cpu, mem = max(cpu, sh.CostCPU), max(mem, sh.CostMem)
-			}
-			if mem > 0 {
-				return sched.Cost{CPUs: max(int(cpu+0.999), 1), Memory: uint64(mem)}
-			}
+	if err != nil {
+		return 0, 0, false
+	}
+	seen := 0
+	for _, run := range runs {
+		if run.Suite != ex.suite.Name || run.Kind != store.KindSuite || run.ID == ex.id {
+			continue
+		}
+		if seen++; seen > 20 {
+			break
+		}
+		shards, err := ex.r.d.Store.Shards(ex.bg, run.ID)
+		if err != nil {
+			continue
+		}
+		var runCPU float64 // declared per run: what one run measured, not a mix of several
+		var runMem int64
+		for _, sh := range shards {
+			runCPU, runMem = max(runCPU, sh.CostCPU), max(runMem, sh.CostMem)
+		}
+		if runMem > 0 {
+			return runCPU, runMem, true
 		}
 	}
-	return sched.Cost{CPUs: shard.DefaultCost.CPUs, Memory: shard.DefaultCost.Memory}
+	return 0, 0, false
 }
 
 func (ex *execution) putShard(n int, state string, log string, cost sched.Cost, cpu float64) {
@@ -630,4 +713,12 @@ func tail(path string, n int) []string {
 		l = l[len(l)-n:]
 	}
 	return l
+}
+
+// warned logs what the scheduler said the machine would have made this run wait for (the gate is in warn), with the
+// run's id. Nothing when it said nothing.
+func (ex *execution) warned(g *sched.Grant) {
+	if w := g.Warning(); w != "" && ex.r.d.Logger != nil {
+		ex.r.d.Logger.Printf("run %s: %s", ex.id, w)
+	}
 }

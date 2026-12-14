@@ -40,6 +40,23 @@ type Run struct {
 	Affected bool `json:"affected,omitempty"`
 	// ETAMS is the time still needed, from earlier runs' medians; 0 when unknown.
 	ETAMS int64 `json:"eta_ms,omitempty"`
+	// Waiting is what a queued run waits for; absent once it runs.
+	Waiting *Waiting `json:"waiting,omitempty"`
+}
+
+// Waiting says what keeps a queued run from starting. Why is one of queued, load, memory, swap, pressure, probe or
+// alone; Detail is a line a person can read, with the figures.
+type Waiting struct {
+	Why    string `json:"why"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// Gate is whether the machine lets new work start. State is open or closed; Reason names the signal that holds it
+// closed. Since is when it got into that state (unix ms).
+type Gate struct {
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+	Since  int64  `json:"since,omitempty"`
 }
 
 // ShardLabel is the label of shard n: "serial" for 0, the lane of the serial group and the reruns.
@@ -148,6 +165,8 @@ type SubmitResult struct {
 type Queue struct {
 	Runs    []Run `json:"runs"`
 	Waiting int   `json:"waiting"` // admissions waiting for machine capacity
+	// Gate is the machine's say on new work; absent when localci does not read the machine (`capacity.gate: off`).
+	Gate *Gate `json:"gate,omitempty"`
 }
 
 // Worker is a machine that runs shards: this one first, then every worker that joined.

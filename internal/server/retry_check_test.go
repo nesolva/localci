@@ -19,7 +19,14 @@ import (
 // openAdmit lets every check start at once.
 type openAdmit struct{}
 
-func (openAdmit) Admit(context.Context, checks.Cost) (func(), error) { return func() {}, nil }
+func (openAdmit) Admit(context.Context, string, checks.Cost) (checks.Grant, error) {
+	return openGrant{}, nil
+}
+
+type openGrant struct{}
+
+func (openGrant) Release()       {}
+func (openGrant) Observe(uint64) {}
 
 const threeChecks = `name: CI
 on: [pull_request]

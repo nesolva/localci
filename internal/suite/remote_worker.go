@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nesolva/localci/internal/config"
 	"github.com/nesolva/localci/internal/exec"
 	"github.com/nesolva/localci/internal/forge"
 	"github.com/nesolva/localci/internal/shard"
@@ -26,6 +27,37 @@ type WorkerOutput interface {
 	Log(p []byte) error
 	// Artifacts sends the files under dir (which may not exist).
 	Artifacts(dir string) error
+}
+
+type memoryKey struct{}
+
+// WithMemoryObserver makes RunShard tell o how much memory its shard holds, as the process trees of its stack and of
+// its test command are sampled. It stops telling before RunShard returns.
+func WithMemoryObserver(ctx context.Context, o interface{ Observe(rss uint64) }) context.Context {
+	return context.WithValue(ctx, memoryKey{}, o)
+}
+
+// MemoryObserver is what WithMemoryObserver put in ctx, or nil.
+func MemoryObserver(ctx context.Context) interface{ Observe(rss uint64) } {
+	o, _ := ctx.Value(memoryKey{}).(interface{ Observe(rss uint64) })
+	return o
+}
+
+// DeclaredMemory is the memory the job's suite says one shard needs (its `cost.memory`), or 0 when it says none. A
+// cost the primary learned from earlier runs does not travel with the job.
+func (rj RemoteJob) DeclaredMemory() uint64 {
+	cost, _ := rj.Config["cost"].(map[string]any)
+	switch v := cost["memory"].(type) {
+	case string:
+		if n, err := config.ParseSize(v); err == nil {
+			return n
+		}
+	case float64: // a number of bytes, as the job's JSON carries it
+		if v > 0 && v < 1<<62 {
+			return uint64(v)
+		}
+	}
+	return 0
 }
 
 // WorkerRunner runs shards for a primary on this machine.
@@ -130,7 +162,14 @@ func (w *WorkerRunner) RunShard(ctx context.Context, rj RemoteJob, out WorkerOut
 	for i, t := range rj.Tests {
 		ids[i] = shard.TestID(t)
 	}
-	e, err := ex.openEnv(ctx, rj.Shard, ids)
+	// One memWatch per shard, not the run's: a worker's run is shared by all its shards, and each has a grant of its
+	// own. The stack's services and the test command feed it.
+	var mem memWatch
+	if o := MemoryObserver(ctx); o != nil {
+		mem.hold(o)
+		defer mem.hold(nil) // nothing is told after this returns, and then the grant goes back
+	}
+	e, err := ex.openEnvIn(ctx, rj.Shard, ids, &mem)
 	if err != nil {
 		if ctx.Err() != nil {
 			return RemoteResult{}, ctx.Err()
@@ -155,6 +194,8 @@ func (w *WorkerRunner) RunShard(ctx context.Context, rj RemoteJob, out WorkerOut
 		cancel() // the primary stopped listening: nothing this shard does matters
 	}
 	rewrite := func(b []byte) []byte { return bytes.ReplaceAll(b, []byte(is.outDir), []byte(rj.OutDir)) }
+	src := mem.source()
+	is.spec.OnSample = mem.onSample(src)
 	stopReport := shipFile(sctx, is.reportFile, true, func(b []byte) error { return out.Report(rewrite(b)) }, onErr)
 	stopLog := shipFile(sctx, is.spec.LogPath, false, out.Log, onErr)
 	p, err := exec.Start(sctx, is.spec)
@@ -164,6 +205,7 @@ func (w *WorkerRunner) RunShard(ctx context.Context, rj RemoteJob, out WorkerOut
 		return RemoteResult{Error: err.Error()}, nil
 	}
 	res := p.Wait()
+	mem.drop(src)
 	stopReport()
 	stopLog()
 	e.measure(res)

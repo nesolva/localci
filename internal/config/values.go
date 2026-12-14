@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -54,6 +55,15 @@ func applyString(c *Config, f *Field, raw string) (auto bool, err error) {
 		n, err := ParseSize(raw)
 		if err != nil {
 			return false, err
+		}
+		*p = n
+	case *float64:
+		n, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			return false, fmt.Errorf("%q is not a number (example: 1.5)", raw)
+		}
+		if n < f.MinF || n > f.MaxF {
+			return false, fmt.Errorf("%s is out of range (%s to %s)", raw, formatFloat(f.MinF), formatFloat(f.MaxF))
 		}
 		*p = n
 	case *[]string:
@@ -160,6 +170,8 @@ func FormatSize(b uint64) string {
 	}
 	return trimFloat(v) + " TiB"
 }
+
+func formatFloat(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
 func trimFloat(v float64) string {
 	return strings.TrimSuffix(strings.TrimSuffix(strconv.FormatFloat(v, 'f', 1, 64), "0"), ".")

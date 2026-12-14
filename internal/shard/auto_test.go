@@ -34,15 +34,15 @@ func TestChooseLevel(t *testing.T) {
 		fixed             int
 		want              Choice
 	}{
-		{"docker memory limits isolated, shared fits more", tight, 20, 20, 8, 0, true, 0, Choice{LevelSharedDB, 8}},
-		{"tie goes to isolated", roomy, 20, 20, 8, 0, true, 0, Choice{LevelIsolated, 8}},
-		{"one test without a set", tight, 20, 19, 8, 0, true, 0, Choice{LevelIsolated, 2}},
-		{"one set not from the default branch", tight, 20, 20, 8, 1, true, 0, Choice{LevelIsolated, 2}},
-		{"every set from a branch", tight, 20, 20, 8, 20, true, 0, Choice{LevelIsolated, 2}},
-		{"engine cannot be measured", tight, 20, 20, 8, 0, false, 0, Choice{LevelIsolated, 2}},
-		{"one conflict component caps the shards", tight, 20, 20, 1, 0, true, 0, Choice{LevelIsolated, 2}},
-		{"shards: N caps both", tight, 20, 20, 8, 0, true, 4, Choice{LevelSharedDB, 4}},
-		{"no tests", tight, 0, 0, 1, 0, true, 0, Choice{LevelIsolated, 1}},
+		{"docker memory limits isolated, shared fits more", tight, 20, 20, 8, 0, true, 0, Choice{Level: LevelSharedDB, Shards: 8}},
+		{"tie goes to isolated", roomy, 20, 20, 8, 0, true, 0, Choice{Level: LevelIsolated, Shards: 8}},
+		{"one test without a set", tight, 20, 19, 8, 0, true, 0, Choice{Level: LevelIsolated, Shards: 2}},
+		{"one set not from the default branch", tight, 20, 20, 8, 1, true, 0, Choice{Level: LevelIsolated, Shards: 2}},
+		{"every set from a branch", tight, 20, 20, 8, 20, true, 0, Choice{Level: LevelIsolated, Shards: 2}},
+		{"engine cannot be measured", tight, 20, 20, 8, 0, false, 0, Choice{Level: LevelIsolated, Shards: 2}},
+		{"one conflict component caps the shards", tight, 20, 20, 1, 0, true, 0, Choice{Level: LevelIsolated, Shards: 2}},
+		{"shards: N caps both", tight, 20, 20, 8, 0, true, 4, Choice{Level: LevelSharedDB, Shards: 4}},
+		{"no tests", tight, 0, 0, 1, 0, true, 0, Choice{Level: LevelIsolated, Shards: 1}},
 	}
 	for _, c := range cases {
 		ids, known := mk(c.tests, c.known, max(c.cmp, 1))
@@ -51,7 +51,7 @@ func TestChooseLevel(t *testing.T) {
 			trusted[id] = i < c.known-c.untrusted
 		}
 		got := Choose(AutoInput{Machine: c.m, Cost: cost, Tests: ids, Known: known, Trusted: trusted, Measured: c.measured, Fixed: c.fixed})
-		if got != c.want {
+		if got.Level != c.want.Level || got.Shards != c.want.Shards {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
 		}
 	}
@@ -77,14 +77,14 @@ func TestChooseTenant(t *testing.T) {
 		fixed    int
 		want     Choice
 	}{
-		{"no tenant flow stays isolated", false, true, 0, Choice{LevelIsolated, 4}},
-		{"tenant flow fits more shards", true, true, 0, Choice{LevelTenant, 7}},
-		{"tenant needs no write sets", true, false, 0, Choice{LevelTenant, 7}},
-		{"shards: N caps tenant, then isolated is as good", true, true, 4, Choice{LevelIsolated, 4}},
+		{"no tenant flow stays isolated", false, true, 0, Choice{Level: LevelIsolated, Shards: 4}},
+		{"tenant flow fits more shards", true, true, 0, Choice{Level: LevelTenant, Shards: 7}},
+		{"tenant needs no write sets", true, false, 0, Choice{Level: LevelTenant, Shards: 7}},
+		{"shards: N caps tenant, then isolated is as good", true, true, 4, Choice{Level: LevelIsolated, Shards: 4}},
 	}
 	for _, c := range cases {
 		got := Choose(AutoInput{Machine: tight, Cost: cost, Tests: ids, Known: known, Measured: c.measured, Fixed: c.fixed, Tenant: c.tenant})
-		if got != c.want {
+		if got.Level != c.want.Level || got.Shards != c.want.Shards {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
 		}
 	}

@@ -146,7 +146,14 @@ func TestShowOfTheBrokenSampleHasEverythingInUnderTwentyFiveLines(t *testing.T) 
 
 type openAdmit struct{}
 
-func (openAdmit) Admit(_ context.Context, _ checks.Cost) (func(), error) { return func() {}, nil }
+func (openAdmit) Admit(context.Context, string, checks.Cost) (checks.Grant, error) {
+	return openGrant{}, nil
+}
+
+type openGrant struct{}
+
+func (openGrant) Release()       {}
+func (openGrant) Observe(uint64) {}
 
 // `run --checks` plans the checkout's workflows and runs each job through the checks runner: one line per check.
 func TestRunChecksQueuesEveryPlannedCheck(t *testing.T) {

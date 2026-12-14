@@ -36,6 +36,9 @@ type Effective struct {
 	File      string            // config file consulted
 	FileFound bool              // false when the default file does not exist
 	Sources   map[string]Source // by dotted key
+	// ReserveTooLarge says that the reserve set by hand is not less than the machine's memory. With the gate on Load
+	// fails with it instead, so it is set only when the gate is warn or off. Nil when there is nothing to say.
+	ReserveTooLarge *Error
 }
 
 // EnvName is the environment variable that overrides a key.
@@ -54,7 +57,7 @@ func Load(o Options) (*Effective, error) {
 	if o.Env == nil {
 		o.Env = os.Getenv
 	}
-	l := &loader{o: o, auto: map[string]bool{}, src: map[string]Source{}}
+	l := &loader{o: o, auto: map[string]bool{}, src: map[string]Source{}, where: map[string]Error{}}
 	l.defaults()
 
 	explicit := o.Path != ""
@@ -90,7 +93,24 @@ func Load(o Options) (*Effective, error) {
 		return nil, l.errs
 	}
 	l.resolveAuto()
-	return &Effective{Config: l.cfg, File: path, FileFound: l.found, Sources: l.src}, nil
+	tooLarge := l.reserveTooLarge()
+	if tooLarge != nil && l.cfg.Capacity.Gate == "on" {
+		return nil, Errors{tooLarge}
+	}
+	return &Effective{Config: l.cfg, File: path, FileFound: l.found, Sources: l.src, ReserveTooLarge: tooLarge}, nil
+}
+
+// reserveTooLarge is the problem of a hand-set reserve that leaves nothing of the machine to run in: nil when it
+// leaves something, or when the machine's memory is unknown. An `auto` reserve is half the machine at most.
+func (l *loader) reserveTooLarge() *Error {
+	reserve, total := l.cfg.Capacity.Reserve, l.o.Machine.TotalMemory
+	if l.auto["capacity.reserve"] || total == 0 || reserve < total {
+		return nil
+	}
+	e := l.where["capacity.reserve"]
+	e.Msg = fmt.Sprintf("%s is not less than the machine's memory (%s), so `capacity.gate: on` could start nothing; set a smaller size or `auto`",
+		FormatSize(reserve), FormatSize(total))
+	return &e
 }
 
 // Validate checks what a running service needs but inspection does not.
@@ -108,6 +128,7 @@ type loader struct {
 	found bool
 	auto  map[string]bool
 	src   map[string]Source
+	where map[string]Error // by dotted key: the place that set it, for a problem found after loading
 	errs  Errors
 }
 
@@ -146,6 +167,7 @@ func (l *loader) applyLayer(src Source, get func(*Field) (raw, where string, ok 
 			continue
 		}
 		l.set(f, src, auto)
+		l.where[f.Key] = Error{File: where, Field: f.Key}
 	}
 }
 
@@ -158,20 +180,32 @@ func (l *loader) set(f *Field, src Source, auto bool) {
 	}
 }
 
-// resolveAuto fills "auto" values from the machine. Slots follow the effective
-// CPU and memory budgets, including ones the user set by hand.
+// resolveAuto fills "auto" values from the machine. Memory is the total minus
+// the reserve, not what was free at startup. Slots follow the effective CPU and
+// memory budgets, including ones the user set by hand.
 func (l *loader) resolveAuto() {
 	m, c := l.o.Machine, &l.cfg
 	if l.auto["capacity.cpus"] {
 		c.Capacity.CPUs = m.CPUs
 	}
+	if l.auto["capacity.reserve"] {
+		c.Capacity.Reserve = capacity.Reserve(m.TotalMemory)
+	}
 	if l.auto["capacity.memory"] {
-		c.Capacity.Memory = m.FreeMemory
+		// Memory that cannot be worked out is unknown, which is not a hand-set 0 ("no limit").
+		kept := c.Capacity.Reserve
+		// Without the gate this figure is the only limit on the memory of what runs: a machine under 2 GiB keeps the
+		// one it had when the auto reserve was never under 1 GiB.
+		if l.auto["capacity.reserve"] && c.Capacity.Gate != "on" {
+			kept = max(kept, capacity.MinReserve)
+		}
+		c.Capacity.Memory = capacity.UsableMemory(m.TotalMemory, kept)
+		c.Capacity.MemoryUnknown = c.Capacity.Memory == 0
 	}
 	if l.auto["capacity.docker_memory"] {
 		c.Capacity.DockerMemory = m.DockerMemory
 	}
-	check, _ := capacity.Slots(c.Capacity.CPUs, c.Capacity.Memory, c.Capacity.DockerMemory)
+	check, _ := capacity.SlotsFor(c.Capacity.CPUs, c.Capacity.Memory, c.Capacity.DockerMemory, c.Capacity.MemoryUnknown)
 	if l.auto["capacity.check_slots"] {
 		c.Capacity.CheckSlots = check
 	}
@@ -291,6 +325,7 @@ func (l *loader) setNode(f *Field, n *yaml.Node) {
 	if n.Kind == yaml.ScalarNode && n.Tag == "!!null" {
 		return // `key:` with no value: leave unset
 	}
+	l.where[f.Key] = Error{File: l.file, Line: n.Line, Field: f.Key}
 	switch f.Kind {
 	case kMap:
 		if n.Kind != yaml.MappingNode {
