@@ -16,6 +16,7 @@ import (
 
 	"github.com/nesolva/localci/internal/event"
 	"github.com/nesolva/localci/internal/forge"
+	"github.com/nesolva/localci/internal/machine/state"
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
 )
@@ -25,8 +26,17 @@ func TestMain(m *testing.M) {
 		fakeMain(os.Args[2:])
 		return
 	}
+	// The tests stay away from the real account of whoever runs them, and outside any lease or run that started them.
+	dir, err := os.MkdirTemp("", "machine")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv(state.EnvDir, dir)
+	os.Unsetenv("LOCALCI_LEASE")
 	os.Setenv("FAKE_BIN", os.Args[0])
-	os.Exit(m.Run())
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 // fakeSuite is a suite of the fake framework with a command database, one stack service and 2 shards;
