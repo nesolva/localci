@@ -370,9 +370,22 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 		q.Waiting = st.Waiting
 		q.Gate = gateOf(st.Gate)
 		explainWaits(q.Runs, st)
-		q.Others = holders(s.d.Sched.Others(ctx))
+		q.Others = s.others(ctx)
 	}
 	writeJSON(w, http.StatusOK, q)
+}
+
+// others is what the other localci on the machine hold and wait for. It waits OthersWait at most for their account:
+// one that stays held must not take this server's own runs with it. An account that cannot be read is one row that
+// says so, for nothing listed would read as nobody else.
+func (s *Server) others(ctx context.Context) []Holder {
+	ctx, cancel := context.WithTimeout(ctx, s.d.OthersWait)
+	defer cancel()
+	others, err := s.d.Sched.Others(ctx)
+	if err != nil {
+		return []Holder{{State: "unknown", Problem: err.Error()}}
+	}
+	return holders(others)
 }
 
 // holders is what the other localci hold and wait for as the API says it.

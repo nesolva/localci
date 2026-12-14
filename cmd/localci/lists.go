@@ -130,6 +130,9 @@ func (e *env) holders(shown []server.Holder, total int) {
 // holderLine is a holder on one line. Its label and why its entry cannot be read are another process's text, so both
 // are cleaned before they reach the terminal.
 func holderLine(h server.Holder) string {
+	if h.State == "unknown" {
+		return "other localci: " + trim(h.Problem, 200)
+	}
 	parts := []string{"other localci"}
 	switch h.State {
 	case "waiting":

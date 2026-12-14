@@ -35,7 +35,8 @@ func sharedServe(t *testing.T, runs map[string]string) (string, *sched.Scheduler
 			t.Fatal(err)
 		}
 	}
-	srv := server.New(server.Deps{Store: st, Bus: event.NewBus(), Sched: sc, DataDir: t.TempDir(), Token: "t"})
+	srv := server.New(server.Deps{Store: st, Bus: event.NewBus(), Sched: sc, DataDir: t.TempDir(), Token: "t",
+		OthersWait: 50 * time.Millisecond})
 	return onSocket(t, srv.SocketHandler()), sc
 }
 
@@ -152,6 +153,34 @@ func TestQueueMachineTwoServesAndALease(t *testing.T) {
 			if n := len(linesStarting(jsonOut, `{"type":"holder",`)); n != len(c.others) {
 				t.Errorf("%s %s --json: %d holders, want %d\n%s", c.name, cmd, n, len(c.others), jsonOut)
 			}
+		}
+	}
+}
+
+// Another that stays inside the account (stopped, say) does not take the serve's own runs with it: the list gives up
+// after a short while and says so, which is not the same as nobody else.
+func TestQueueMachineBusyAccount(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(state.EnvDir, dir)
+	url, _ := sharedServe(t, map[string]string{"41": store.StateRunning})
+	tx, err := state.Open(dir).Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.End()
+
+	for _, cmd := range []string{"queue", "status"} {
+		out, errb, code := cli(t, url, cmd)
+		if code != 0 {
+			t.Fatalf("%s: exit %d: %s", cmd, code, errb)
+		}
+		want := map[string]int{"other localci: the shared account is busy": 1}
+		if got := linesStarting(out, "other localci"); fmt.Sprint(got) != fmt.Sprint(want) || len(linesStarting(out, "#41 ")) != 1 {
+			t.Errorf("%s:\n%s", cmd, out)
+		}
+		jsonOut, _, _ := cli(t, url, cmd, "--json")
+		if !strings.Contains(jsonOut, `{"type":"holder","label":"","state":"unknown",`) {
+			t.Errorf("%s --json:\n%s", cmd, jsonOut)
 		}
 	}
 }

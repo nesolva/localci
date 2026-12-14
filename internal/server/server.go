@@ -58,11 +58,17 @@ type Deps struct {
 	WorkerPort        int
 	WorkerListen      string
 	LostAfter         time.Duration
+	// OthersWait is the longest the queue waits for the machine's shared account while another holds it; zero means
+	// defaultOthersWait.
+	OthersWait time.Duration
 	// Workers tracks connected workers and hands them shards; it is also the suite runner's Remote. Nil: New makes one.
 	Workers *WorkerHub
 	// GitRepos are the repositories whose mirrors workers may fetch from (those of the configured suites).
 	GitRepos []string
 }
+
+// defaultOthersWait is far longer than any read of the shared account takes, and far shorter than a client waits.
+const defaultOthersWait = time.Second
 
 var (
 	extraMu sync.Mutex
@@ -98,6 +104,9 @@ func New(d Deps) *Server {
 	}
 	if d.Workers == nil {
 		d.Workers = NewWorkerHub(d.LostAfter)
+	}
+	if d.OthersWait == 0 {
+		d.OthersWait = defaultOthersWait
 	}
 	s := &Server{d: d, hub: d.Workers}
 	s.workerSrv = s.buildWorkerServer()

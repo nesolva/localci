@@ -174,7 +174,8 @@ type Queue struct {
 }
 
 // Holder is a reservation of another localci on this machine, or its place in line for one. State is running,
-// waiting or unreadable (an entry of the shared account that cannot be read, so it counts as the whole machine).
+// waiting, unreadable (an entry of the shared account that cannot be read, so it counts as the whole machine) or
+// unknown (the account itself could not be read: it is then the only row, and says nothing of who is there).
 type Holder struct {
 	// Label is what the holder calls its work, such as a run id of its own. It is another process's text.
 	Label     string `json:"label"`
@@ -185,7 +186,7 @@ type Holder struct {
 	Alone     bool   `json:"alone,omitempty"` // nothing else may run beside it
 	// Waiting is how far back in the line a waiting one is.
 	Waiting *Waiting `json:"waiting,omitempty"`
-	// Problem is why an unreadable entry cannot be read.
+	// Problem is why an unreadable entry, or for unknown the account, cannot be read.
 	Problem string `json:"problem,omitempty"`
 }
 

@@ -17,13 +17,15 @@ type Holder struct {
 	Problem error // why its entry cannot be read; it then counts as the whole machine
 }
 
+var errAccountBusy = errors.New("the shared account is busy")
+
 // Others lists what the other localci on this machine hold and wait for: what runs first, then the line in order. An
 // entry whose owner has died is not listed. It holds the account's guard for one read, and waits for the guard
-// without keeping this scheduler from admitting. Nil when nothing is shared, when the account cannot be used, or when
-// ctx is done before the guard is free.
-func (s *Scheduler) Others(ctx context.Context) []Holder {
+// without keeping this scheduler from admitting. Nil when nothing is shared. An error, which says why in a line, when
+// the account cannot be used or is still held by another when ctx is done.
+func (s *Scheduler) Others(ctx context.Context) ([]Holder, error) {
 	if s.live == nil || s.live.shared == nil {
-		return nil
+		return nil, nil
 	}
 	sh := s.live.shared
 	for {
@@ -36,12 +38,12 @@ func (s *Scheduler) Others(ctx context.Context) []Holder {
 			case <-freed:
 				continue
 			case <-ctx.Done():
-				return nil
+				return nil, errAccountBusy
 			}
 		}
 		if err != nil {
 			s.mu.Unlock()
-			return nil
+			return nil, unusableAccount(err)
 		}
 		v, err := tx.View()
 		tx.End()
@@ -53,10 +55,14 @@ func (s *Scheduler) Others(ctx context.Context) []Holder {
 		}
 		s.mu.Unlock()
 		if err != nil {
-			return nil
+			return nil, unusableAccount(err)
 		}
-		return holdersOf(v, own)
+		return holdersOf(v, own), nil
 	}
+}
+
+func unusableAccount(err error) error {
+	return errors.New("the shared account cannot be used: " + firstLine(err))
 }
 
 // whenFree is a channel that closes once the guard has been free. One goroutine waits for it however many ask. The
