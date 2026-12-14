@@ -63,8 +63,8 @@ Reruns of failed tests are not checked: a threshold meant for the whole suite do
 
 ## How many shards
 
-With `shards: auto` a run gets as many shards as the machine can feed right now: as many as fit its CPUs, its memory
-and the memory of the Docker VM, and never more than the tests. A shard that used 1.1 CPUs counts as 1.1, and a run
+With `shards: auto` a run gets as many shards as the machine can feed: as many as fit its CPUs, its memory (the
+machine's RAM less `capacity.reserve`, not what happens to be free at that moment) and the memory of the Docker VM, and never more than the tests. A shard that used 1.1 CPUs counts as 1.1, and a run
 that reran tests does not make the next run look more expensive. The `run.planned` event says what held the count
 down in `limited_by`: `cpu`, `memory`, `docker` or `tests`. When the machine's memory cannot be read, a run plans one
 shard at a time. A fixed `shards: N` is never changed. With `capacity.gate: off` in the [config](config.md) the count follows the

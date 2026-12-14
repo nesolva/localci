@@ -129,7 +129,7 @@ var Fields = []Field{
 		Doc: "CPUs localci may use. `auto` is the machine's logical CPUs.",
 		ref: func(c *Config) any { return &c.Capacity.CPUs }},
 	{Key: "capacity.memory", Kind: kSize, Default: "auto", Auto: true,
-		Doc: "Memory localci may use, such as `8GiB`. `auto` is the machine's total memory minus `capacity.reserve`, so it does not change with what happens to be free. A value you set is an upper limit: what the machine has free right now still applies. If the machine's memory cannot be read, `auto` stays unset and checks run one at a time. `0` set by hand means no memory limit, as before.",
+		Doc: "Memory localci may use, such as `8GiB`. `auto` is the machine's total memory minus `capacity.reserve`, so it does not change with what happens to be free. A value you set is an upper limit; with `capacity.gate: on`, what the machine has free right now still applies too. If the machine's memory cannot be read, `auto` stays unset and, with `capacity.gate: on`, checks run one at a time. `0` set by hand means no memory limit, as before.",
 		ref: func(c *Config) any { return &c.Capacity.Memory }},
 	{Key: "capacity.reserve", Kind: kSize, Default: "auto", Auto: true,
 		Doc: "Memory kept for everything else on the machine, such as `2GiB`. `auto` is a sixth of the machine's memory, between 1 GiB and 2 GiB.",

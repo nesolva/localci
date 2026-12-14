@@ -40,9 +40,9 @@ func Markdown() string {
 	b.WriteString("## What changed for memory and the gate\n\n" +
 		"- `capacity.memory: auto` used to be the memory free when localci started, so it changed with whatever else was running. " +
 		"It is now the machine's total memory minus `capacity.reserve`, the same on every start. " +
-		"A value you set by hand keeps meaning an upper limit; what the machine has free right now still applies on top of it.\n" +
+		"A value you set by hand keeps meaning an upper limit; with `capacity.gate: on`, what the machine has free right now still applies on top of it.\n" +
 		"- If the machine's total memory cannot be read, `auto` memory stays unset (`localci config` shows `unknown`) and localci runs one check at a time. " +
-		"Unknown is never treated as unlimited. A memory you set by hand is used as given.\n" +
+		"With `capacity.gate: on`, unknown is never treated as unlimited; with `off` the capacity is used as configured. A memory you set by hand is used as given.\n" +
 		"- `capacity.reserve`, `capacity.max_load` and `capacity.gate` are new. `gate: off` is how localci behaved before them; the default, `gate: warn`, only logs what would have waited. " +
 		"No setting was removed or renamed, and a config file written before them loads unchanged.\n" +
 		"- `capacity.check_slots` and `capacity.job_slots` are informative today: `localci doctor` and the settings page show them, " +
