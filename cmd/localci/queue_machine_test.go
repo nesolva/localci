@@ -160,7 +160,7 @@ func TestQueueMachineTwoServesAndALease(t *testing.T) {
 // status stays one screen however many there are.
 func TestQueueMachineRowsAreSafeAndBounded(t *testing.T) {
 	others := []server.Holder{
-		{Label: "\x1b[31mred\nsecond‮line", State: "running", Alone: true},
+		{Label: "\x1b[31mred\nsecond\u202eline", State: "running", Alone: true},
 		{State: "unreadable", Problem: "/x/r-1-\x1b]0;t\x07: larger than 4096 bytes"},
 	}
 	for i := range 12 {
@@ -178,7 +178,7 @@ func TestQueueMachineRowsAreSafeAndBounded(t *testing.T) {
 	status, _, _ := cli(t, url, "status")
 	for _, out := range []string{queue, status} {
 		for _, r := range out {
-			if r < 0x20 && r != '\n' || r == 0x7f || r == '‮' {
+			if r < 0x20 && r != '\n' || r == 0x7f || r == '\u202e' {
 				t.Fatalf("control character %q in %q", r, out)
 			}
 		}
