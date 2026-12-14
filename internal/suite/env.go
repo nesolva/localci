@@ -24,7 +24,8 @@ type shardEnv struct {
 	n      int
 	dbName string
 	dbURL  string
-	shared bool // dbName is the run's shared database: the run owns it, close() leaves it
+	shared bool      // dbName is the run's shared database: the run owns it, close() leaves it
+	mem    *memWatch // what the services' samples feed: the run's, or on a worker the shard's own
 
 	mu       sync.Mutex
 	ports    map[string]int
@@ -41,10 +42,15 @@ type shardEnv struct {
 
 // openEnv clones the database and starts the stack, ready to take the tests in ids.
 func (ex *execution) openEnv(ctx context.Context, n int, ids []shard.TestID) (*shardEnv, error) {
+	return ex.openEnvIn(ctx, n, ids, &ex.mem)
+}
+
+// openEnvIn is openEnv for a stack whose memory feeds mem.
+func (ex *execution) openEnvIn(ctx context.Context, n int, ids []shard.TestID, mem *memWatch) (*shardEnv, error) {
 	if e, ok := ex.borrowStack(n, ids); ok {
 		return e, nil
 	}
-	e := &shardEnv{ex: ex, n: n, ports: map[string]int{}}
+	e := &shardEnv{ex: ex, n: n, ports: map[string]int{}, mem: mem}
 	ex.mu.Lock()
 	for _, id := range ids {
 		ex.envOf[string(id)] = e
@@ -164,11 +170,11 @@ func (e *shardEnv) startService(ctx context.Context, sv Service) error {
 	spec := exec.Spec{Cmd: cmd, Dir: e.ex.dirs[sv.Repo], Env: append(user, e.coreEnv()...),
 		LogPath:   filepath.Join(e.ex.logDir, fmt.Sprintf("shard-%d.%s.log", e.n, slug(sv.Name))),
 		KillGrace: 5 * time.Second, SampleEvery: time.Second}
-	src := e.ex.mem.source()
-	spec.OnSample = e.ex.mem.onSample(src)
+	src := e.mem.source()
+	spec.OnSample = e.mem.onSample(src)
 	svc, err := exec.StartService(ctx, spec, ready)
 	if err != nil {
-		e.ex.mem.drop(src)
+		e.mem.drop(src)
 		if e.ex.ctx.Err() == nil { // a run that was cancelled while it waited did not meet a broken stack
 			why := err.Error()
 			var se *exec.ServiceError
@@ -182,7 +188,7 @@ func (e *shardEnv) startService(ctx context.Context, sv Service) error {
 	e.mu.Lock()
 	e.svcs = append(e.svcs, svc)
 	e.mu.Unlock()
-	go func() { <-svc.Done(); e.ex.mem.drop(src) }()
+	go func() { <-svc.Done(); e.mem.drop(src) }()
 	svc.OnExit(func(r exec.Result) { e.serviceDied(sv.Name, r) })
 	return nil
 }

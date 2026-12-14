@@ -31,8 +31,8 @@ type WorkerOutput interface {
 
 type memoryKey struct{}
 
-// WithMemoryObserver makes RunShard tell o how much memory its shard holds, as the test command's process tree is
-// sampled. It stops telling before RunShard returns.
+// WithMemoryObserver makes RunShard tell o how much memory its shard holds, as the process trees of its stack and of
+// its test command are sampled. It stops telling before RunShard returns.
 func WithMemoryObserver(ctx context.Context, o interface{ Observe(rss uint64) }) context.Context {
 	return context.WithValue(ctx, memoryKey{}, o)
 }
@@ -162,7 +162,14 @@ func (w *WorkerRunner) RunShard(ctx context.Context, rj RemoteJob, out WorkerOut
 	for i, t := range rj.Tests {
 		ids[i] = shard.TestID(t)
 	}
-	e, err := ex.openEnv(ctx, rj.Shard, ids)
+	// One memWatch per shard, not the run's: a worker's run is shared by all its shards, and each has a grant of its
+	// own. The stack's services and the test command feed it.
+	var mem memWatch
+	if o := MemoryObserver(ctx); o != nil {
+		mem.hold(o)
+		defer mem.hold(nil) // nothing is told after this returns, and then the grant goes back
+	}
+	e, err := ex.openEnvIn(ctx, rj.Shard, ids, &mem)
 	if err != nil {
 		if ctx.Err() != nil {
 			return RemoteResult{}, ctx.Err()
@@ -187,16 +194,8 @@ func (w *WorkerRunner) RunShard(ctx context.Context, rj RemoteJob, out WorkerOut
 		cancel() // the primary stopped listening: nothing this shard does matters
 	}
 	rewrite := func(b []byte) []byte { return bytes.ReplaceAll(b, []byte(is.outDir), []byte(rj.OutDir)) }
-	// One memWatch per shard, not the run's: a worker's run is shared by all its shards, and each has a grant of its
-	// own. Only the test command's process tree feeds it; the stack's services are sampled into the run's (see
-	// shardEnv.startService), so their memory stays reserved in full.
-	var mem memWatch
 	src := mem.source()
-	if o := MemoryObserver(ctx); o != nil {
-		is.spec.OnSample = mem.onSample(src)
-		mem.hold(o)
-		defer mem.hold(nil) // nothing is told after this returns, and then the grant goes back
-	}
+	is.spec.OnSample = mem.onSample(src)
 	stopReport := shipFile(sctx, is.reportFile, true, func(b []byte) error { return out.Report(rewrite(b)) }, onErr)
 	stopLog := shipFile(sctx, is.spec.LogPath, false, out.Log, onErr)
 	p, err := exec.Start(sctx, is.spec)

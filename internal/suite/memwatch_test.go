@@ -189,9 +189,33 @@ func (h *heard) Observe(rss uint64) {
 	}
 }
 
-// A worker's shard tells its observer what the test command's process tree holds, from the samples already taken,
-// and ends at nothing.
+// A worker's shard tells its observer what it holds, from the samples already taken: the test command's process tree,
+// and the services of its stack.
 func TestRunShardTellsItsObserver(t *testing.T) {
+	// What is observed blocks on a pipe until the observer has heard from it.
+	t.Run("test command", func(t *testing.T) {
+		told := observeShard(t, func(pipe string) map[string]any {
+			return map[string]any{"repos": []any{"acme/web"}, "test": map[string]any{"repo": "acme/web", "list": "true",
+				"run": "cat '" + pipe + "'"}}
+		})
+		if told.last() != 0 {
+			t.Fatalf("told %v, want nothing at the end", told.got)
+		}
+	})
+	t.Run("stack service", func(t *testing.T) {
+		observeShard(t, func(pipe string) map[string]any {
+			// Ready once it was heard, then it stays up: nobody writes to the pipe a second time.
+			return map[string]any{"repos": []any{"acme/web"}, "test": map[string]any{"repo": "acme/web", "list": "true", "run": "true"},
+				"stack": []any{map[string]any{"name": "api", "repo": "acme/web", "run": "cat '" + pipe + "'; echo; cat '" + pipe + "'",
+					"ready": map[string]any{"log": "seen", "timeout": "10s"}}}}
+		})
+	})
+}
+
+// observeShard runs a shard of the suite that config gives and returns what its observer was told. The pipe passed to
+// config can be read to its end once the observer has heard of a size above zero.
+func observeShard(t *testing.T, config func(pipe string) map[string]any) *heard {
+	t.Helper()
 	src := t.TempDir()
 	git(t, src, "init", "-q", "-b", "main")
 	git(t, src, "commit", "-q", "--allow-empty", "-m", "one")
@@ -212,25 +236,24 @@ func TestRunShardTellsItsObserver(t *testing.T) {
 	}
 	t.Cleanup(w.Close)
 
-	// The test command blocks on a pipe until the observer has heard from it.
 	pipe := filepath.Join(t.TempDir(), "seen")
 	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	o := &heard{seen: func() { os.WriteFile(pipe, []byte("seen"), 0o600) }}
 	job := RemoteJob{Run: "r1", Suite: "e2e", Shard: 1, Gen: 1,
-		Heads: []RemoteHead{{Repo: "acme/web", SHA: strings.TrimSpace(string(sha))}},
-		Config: map[string]any{"repos": []any{"acme/web"}, "test": map[string]any{"repo": "acme/web", "list": "true",
-			"run": "cat '" + pipe + "'"}}}
+		Heads:  []RemoteHead{{Repo: "acme/web", SHA: strings.TrimSpace(string(sha))}},
+		Config: config(pipe)}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	res, err := w.RunShard(WithMemoryObserver(ctx, o), job, discard{})
 	if err != nil || res.Error != "" || res.ExitCode != 0 {
 		t.Fatalf("RunShard: %+v, %v", res, err)
 	}
-	if !slices.ContainsFunc(o.got, func(n uint64) bool { return n > 0 }) || o.last() != 0 {
-		t.Fatalf("told %v, want the running tree's size and then nothing", o.got)
+	if !slices.ContainsFunc(o.got, func(n uint64) bool { return n > 0 }) {
+		t.Fatalf("told %v, want a running tree's size", o.got)
 	}
+	return o
 }
 
 // discard is a primary that takes a shard's output and keeps none of it.
