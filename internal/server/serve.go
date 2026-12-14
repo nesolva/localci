@@ -23,6 +23,7 @@ import (
 	"github.com/nesolva/localci/internal/flow"
 	"github.com/nesolva/localci/internal/forge"
 	"github.com/nesolva/localci/internal/machine"
+	"github.com/nesolva/localci/internal/machine/state"
 	"github.com/nesolva/localci/internal/notify"
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
@@ -51,6 +52,9 @@ type Options struct {
 	// Probe and Clock replace the readings of this machine and the time that dates them (tests); nil uses the real ones.
 	Probe machine.Probe
 	Clock machine.Clock
+	// Shared is the account through which every localci on this machine shares its capacity (see sched.WithShared);
+	// nil shares nothing.
+	Shared *state.Account
 }
 
 // Start serves until ctx is done: runs suites and checks, watches the configured repositories, and answers the API
@@ -350,7 +354,8 @@ func newScheduler(ctx context.Context, cfg *config.Config, o Options) *sched.Sch
 		th.LoadReopen = c.MaxLoad * th.LoadReopen / th.Load
 		th.Load = c.MaxLoad
 	}
-	opts := []sched.MachineOption{sched.WithMode(mode), sched.WithThresholds(th), sched.WithMemoryLimit(c.Memory)}
+	opts := []sched.MachineOption{sched.WithMode(mode), sched.WithThresholds(th), sched.WithMemoryLimit(c.Memory),
+		sched.WithShared(o.Shared, o.Log.Printf)}
 	if c.MemoryUnknown {
 		opts = append(opts, sched.WithMemoryUnknown())
 	}

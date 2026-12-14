@@ -35,8 +35,9 @@ func (ex *execution) setupDB() error {
 		if err := os.MkdirAll(dbDir, 0o755); err != nil {
 			return err
 		}
-		drv = &shard.Command{CreateCmd: d.Create, DropCmd: d.Drop, SnapshotCmd: d.Snapshot,
-			StateDir: filepath.Join(ex.state, "templates"), Dir: dbDir}
+		ex.dbCommand = &shard.Command{CreateCmd: d.Create, DropCmd: d.Drop, SnapshotCmd: d.Snapshot,
+			StateDir: filepath.Join(ex.state, "templates"), Dir: dbDir, Env: ex.leaseEnv()}
+		drv = ex.dbCommand
 		urlFor = func(name string) (string, error) {
 			if d.URL == "" {
 				return filepath.Join(dbDir, name), nil
@@ -81,7 +82,7 @@ func (ex *execution) setupDB() error {
 		}
 		log := filepath.Join(ex.logDir, "template.log")
 		res, err := exec.Run(ctx, exec.Spec{Cmd: cmd, Dir: ex.dirs[d.Template.Repo], LogPath: log, KillGrace: 5 * time.Second,
-			Env: []string{"LOCALCI_DB_NAME=" + name, "LOCALCI_DB_URL=" + url}})
+			Env: append(ex.leaseEnv(), "LOCALCI_DB_NAME="+name, "LOCALCI_DB_URL="+url)})
 		if err != nil {
 			return err
 		}

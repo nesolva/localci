@@ -4,9 +4,48 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nesolva/localci/internal/machine"
+	"github.com/nesolva/localci/internal/machine/state"
+	"github.com/nesolva/localci/internal/sched"
 )
+
+// The agent of an exploratory run takes leases like any command of a run: it is told of the run's reservation.
+func TestRunReservationIsToldToTheExploringAgent(t *testing.T) {
+	g := newRig(t, fakeSuite(""), []string{"a"}, 4)
+	account := t.TempDir()
+	t.Setenv(state.EnvDir, account)
+	calm := machine.Sample{Load1: machine.Known(0.0), MemTotal: machine.Known(uint64(16 << 30)),
+		MemAvailable: machine.Known(uint64(12 << 30))}
+	g.sc.WithMachine(machine.NewFake(machine.SystemClock, calm), machine.SystemClock, sched.WithMode(sched.ModeWarn),
+		sched.WithShared(state.Open(account), nil))
+	var told, held []string
+	var where bool
+	run := g.run(Request{Suite: "e2e", Trigger: ExploreTrigger, Explore: &ExploreRequest{BaseURL: "http://x",
+		Run: func(_ context.Context, env ExploreEnv) (string, error) {
+			where = slices.Contains(env.Env, state.EnvDir+"="+account)
+			for _, kv := range env.Env {
+				if id, ok := strings.CutPrefix(kv, "LOCALCI_LEASE="); ok {
+					told = append(told, id)
+				}
+			}
+			files, err := filepath.Glob(filepath.Join(account, "r-*"))
+			for _, f := range files {
+				held = append(held, filepath.Base(f))
+			}
+			return "", err
+		}}})
+	if run.State != "passed" || len(held) != 1 || !slices.Equal(told, held) {
+		t.Errorf("run %s %q: the agent was told of %q, the account holds %q", run.State, run.Reason, told, held)
+	}
+	if !where {
+		t.Error("the agent was not told where the account is, which it does not inherit")
+	}
+}
 
 // An exploratory run gets what a test shard gets (the workspace of the default branch, a database of its own, a
 // running stack), runs the agent instead of tests, and ends passed whatever the agent found. It teaches nothing.

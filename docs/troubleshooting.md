@@ -74,8 +74,9 @@ not be decided"), not a pass. When other checks pass, its description also says 
 `capacity.gate` is `warn` by default: nothing waits for the machine, and the serve log says what would have waited and
 why (`the machine would have made this wait (…)`). With `capacity.gate: on`, `localci queue` and `localci status` say why a
 run has not started, for example `waiting: load 21.3 is over 18.0` or `waiting: swapping out 31.6 MiB/s, over 20.0 for 20 s`.
-It starts by itself once the machine is calm again for a few seconds; nothing needs to be retried. `localci doctor` shows
-how `capacity.gate` is set.
+While it waits, `localci wait` and `localci run --wait` say the same on stderr, one line each time the kind of reason
+changes. It starts by itself once the machine is calm again for a few seconds; nothing needs to be retried.
+`localci doctor` shows how `capacity.gate` is set.
 
 If runs wait while the machine feels fine:
 

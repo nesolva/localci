@@ -115,8 +115,21 @@ func cmdWorker(args []string, stdout, stderr io.Writer) int {
 	logger := log.New(stderr, "", log.LstdFlags)
 	logger.Printf("worker %s taking shards from %s", c.Name, c.URL)
 	o := worker.Options{DataDir: *dataDir, Config: c, Capacity: workerCapacity(*capFlag, view().machine, view().reserve), Log: logger}
-	if g := workerGate(view().settings); g != nil {
-		o.Machine, o.GateOptions = machine.New(machine.SystemClock), g
+	// Inside a lease, the worker takes what fits in what the lease holds, and does not wait for it.
+	settings := view().settings
+	shared, err := joinMachine(&settings)
+	if err != nil {
+		fmt.Fprintf(stderr, "localci worker: %v\n", err)
+		return exitInfra
+	}
+	if shared == nil {
+		o.Capacity = min(o.Capacity, settings.Capacity.CPUs)
+	}
+	if g := workerGate(settings); g != nil {
+		if shared == nil {
+			g = append(g, sched.WithMemoryLimit(settings.Capacity.Memory))
+		}
+		o.Machine, o.GateOptions = machine.New(machine.SystemClock), append(g, sched.WithShared(shared, logger.Printf))
 	}
 	err = worker.Run(ctx, o)
 	switch {

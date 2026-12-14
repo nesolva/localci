@@ -63,12 +63,21 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	machine := capacity.Detect(ctx)
+	// Inside a lease, serve works within what the lease holds instead of waiting for it.
+	shared, err := joinMachine(&eff.Config)
+	if err != nil {
+		fmt.Fprintln(stderr, "localci:", err)
+		return exitInfra
+	}
 	err = server.Start(ctx, server.Options{
 		Config:   eff,
 		DataDir:  *dataDir,
 		Machine:  machine,
 		Log:      log.New(stderr, "", log.LstdFlags),
 		Notifier: notify.New(),
+		Shared:   shared,
+		Probe:    hostProbe,
+		Clock:    hostClock,
 		Reload: func() (*config.Effective, error) {
 			return eff, nil
 		},
