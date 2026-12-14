@@ -638,11 +638,13 @@ func (ex *execution) learnedCost() (cpu float64, mem int64, ok bool) {
 		if err != nil {
 			continue
 		}
+		var runCPU float64 // declared per run: what one run measured, not a mix of several
+		var runMem int64
 		for _, sh := range shards {
-			cpu, mem = max(cpu, sh.CostCPU), max(mem, sh.CostMem)
+			runCPU, runMem = max(runCPU, sh.CostCPU), max(runMem, sh.CostMem)
 		}
-		if mem > 0 {
-			return cpu, mem, true
+		if runMem > 0 {
+			return runCPU, runMem, true
 		}
 	}
 	return 0, 0, false

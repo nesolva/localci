@@ -66,6 +66,30 @@ func TestShardCostKeepsFractionsOfACPU(t *testing.T) {
 	grant.Release()
 }
 
+// The cost learned is that of one run, the latest that has a memory figure: the CPUs of a newer run that did not
+// measure memory are not carried over to the memory of an older one.
+func TestLearnedCostIsOneRunsNotAMixOfRuns(t *testing.T) {
+	g := newRig(t, fakeSuite(""), manyTests(), 4)
+	ctx := context.Background()
+	for _, r := range []struct {
+		id  string
+		at  int64
+		cpu float64
+		mem int64
+	}{{"newer", 2, 3.5, 0}, {"older", 1, 1.0, int64(gib)}} {
+		if err := g.st.PutRun(ctx, store.Run{ID: r.id, Suite: "e2e", Kind: store.KindSuite, State: store.StatePassed, Created: r.at}); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.st.PutShard(ctx, store.Shard{Run: r.id, N: 1, State: store.StatePassed, CostCPU: r.cpu, CostMem: r.mem}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cpu, mem, ok := g.execOf("e2e").learnedCost()
+	if !ok || cpu != 1.0 || mem != int64(gib) {
+		t.Fatalf("learned %v CPUs, %d bytes (ok %v), want the older run's 1 CPU and 1 GiB", cpu, mem, ok)
+	}
+}
+
 // A rerun or a memo batch is another invocation of the test command on the same shard, run after the first: what
 // the shard costs the next time is its biggest invocation plus the stack, not the sum of them.
 func TestCostOfReruns(t *testing.T) {
