@@ -18,13 +18,16 @@ import (
 func TestRunReservationIsToldToTheExploringAgent(t *testing.T) {
 	g := newRig(t, fakeSuite(""), []string{"a"}, 4)
 	account := t.TempDir()
+	t.Setenv(state.EnvDir, account)
 	calm := machine.Sample{Load1: machine.Known(0.0), MemTotal: machine.Known(uint64(16 << 30)),
 		MemAvailable: machine.Known(uint64(12 << 30))}
 	g.sc.WithMachine(machine.NewFake(machine.SystemClock, calm), machine.SystemClock, sched.WithMode(sched.ModeWarn),
 		sched.WithShared(state.Open(account), nil))
 	var told, held []string
+	var where bool
 	run := g.run(Request{Suite: "e2e", Trigger: ExploreTrigger, Explore: &ExploreRequest{BaseURL: "http://x",
 		Run: func(_ context.Context, env ExploreEnv) (string, error) {
+			where = slices.Contains(env.Env, state.EnvDir+"="+account)
 			for _, kv := range env.Env {
 				if id, ok := strings.CutPrefix(kv, "LOCALCI_LEASE="); ok {
 					told = append(told, id)
@@ -38,6 +41,9 @@ func TestRunReservationIsToldToTheExploringAgent(t *testing.T) {
 		}}})
 	if run.State != "passed" || len(held) != 1 || !slices.Equal(told, held) {
 		t.Errorf("run %s %q: the agent was told of %q, the account holds %q", run.State, run.Reason, told, held)
+	}
+	if !where {
+		t.Error("the agent was not told where the account is, which it does not inherit")
 	}
 }
 

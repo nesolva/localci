@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nesolva/localci/internal/machine/state"
 	"github.com/nesolva/localci/internal/report"
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
@@ -83,6 +84,11 @@ func (ex *execution) exploreRun() (string, error) {
 	if err != nil {
 		ex.putShard(1, store.StateFailed, log, sched.Cost{}, 0)
 		return "", err
+	}
+	// The agent inherits only a short list of serve's variables: without this one it would look for the run's
+	// reservation in another account and be refused. The suite's own env still wins over it.
+	if dir := os.Getenv(state.EnvDir); dir != "" {
+		user = append([]string{state.EnvDir + "=" + dir}, user...)
 	}
 	env := ExploreEnv{Run: ex.id, Suite: s.Name, Dir: ex.dirs[s.Test.Repo], OutDir: filepath.Join(ex.logDir, "explore.out"),
 		LogPath: filepath.Join(ex.logDir, "agent.log"), Env: append(user, e.coreEnv()...), BaseURL: base,
