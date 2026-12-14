@@ -135,11 +135,11 @@ func TestCountTenantIgnoresDockerExceptOneStack(t *testing.T) {
 	per := Cost{CPUs: 1, Memory: 1 * gib}
 	// 4 GiB free: one stack (0.5 GiB) and 7 test processes of 0.5 GiB; a 1 GiB VM would hold one whole shard.
 	live := capacity.Machine{CPUs: 16, FreeMemory: 4 * gib, DockerMemory: 1 * gib}
-	if got := PlanMachine(live, Ask{Per: per, Tests: 100, Tenant: true}); got.Shards != 7 || got.LimitedBy != LimitMemory {
+	if got := PlanMachine(live, Ask{Per: per, Tests: 100, Level: LevelTenant}); got.Shards != 7 || got.LimitedBy != LimitMemory {
 		t.Errorf("tenant with a small VM: %+v, want 7 limited by memory", got)
 	}
 	live.DockerMemory = gib / 2
-	if got := PlanMachine(live, Ask{Per: per, Tests: 100, Tenant: true}); got.Shards != 1 || got.LimitedBy != LimitDocker {
+	if got := PlanMachine(live, Ask{Per: per, Tests: 100, Level: LevelTenant}); got.Shards != 1 || got.LimitedBy != LimitDocker {
 		t.Errorf("tenant whose stack does not fit the VM: %+v, want 1 limited by docker", got)
 	}
 	if got := PlanMachine(live, Ask{Per: per, Tests: 100}); got.Shards != 1 || got.LimitedBy != LimitDocker {

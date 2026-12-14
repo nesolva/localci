@@ -164,14 +164,47 @@ const (
 	LimitTests  = "tests"
 )
 
+// Load is memory a run asks for: the host's and the Docker VM's, in bytes.
+type Load struct{ Memory, Docker uint64 }
+
+// Demand is the memory that the shards of a run ask for at one isolation level. The automatic count and the
+// admission both take their figures from it, so a run sized to fit asks for what it was sized with.
+type Demand struct {
+	Once Load // paid once by the run, however many shards it has
+	Each Load // what every shard adds
+}
+
+// DemandOf is the demand of shards that cost per at level. With tenant they share one stack: its share of the memory
+// and its Docker memory are paid once. With shared-db each has a stack of its own and they ask the Docker VM once,
+// for they share the database. Otherwise ("" or isolated) every shard pays for all of it.
+func DemandOf(level string, per Cost) Demand {
+	mem, docker := per.memory(), per.DockerMemory()
+	switch level {
+	case LevelTenant:
+		stack := uint64(float64(mem) * StackShare)
+		return Demand{Once: Load{stack, docker}, Each: Load{Memory: mem - stack}}
+	case LevelSharedDB:
+		return Demand{Once: Load{Docker: docker}, Each: Load{Memory: mem}}
+	}
+	return Demand{Each: Load{mem, docker}}
+}
+
+// Of is what n shards ask for; none ask for nothing.
+func (d Demand) Of(n int) Load {
+	if n <= 0 {
+		return Load{}
+	}
+	return Load{d.Once.Memory + uint64(n)*d.Each.Memory, d.Once.Docker + uint64(n)*d.Each.Docker}
+}
+
 // Ask is what a run asks of the machine when it sizes its shards.
 type Ask struct {
 	Per   Cost // one shard
 	Tests int  // the parallel tests: never more shards than these
-	// Tenant says every shard shares one stack: the stack counts once, each shard only costs its test process.
-	// The database is not per shard, so the Docker VM's memory does not limit the count, except that one stack
-	// must fit in it; write sets do not limit it either, tenants keep the shards apart.
-	Tenant bool
+	// Level is the isolation level the shards will run at ("" is isolated); it says what they ask for (see
+	// DemandOf). Where they share a database the Docker VM's memory does not limit the count, except that the one
+	// stack of tenant must fit in it.
+	Level string
 	// MemoryUnknown says the machine's memory could not be worked out and the scheduler admits one at a time:
 	// unknown is not unlimited. A memory of 0 without it is a limit the user set to none.
 	MemoryUnknown bool
@@ -192,24 +225,19 @@ func PlanMachine(live capacity.Machine, ask Ask) Fit {
 	if ask.MemoryUnknown {
 		return Fit{1, LimitMemory}
 	}
-	mem := per.memory()
-	docker := per.DockerMemory()
-	if ask.Tenant {
-		stack := uint64(float64(mem) * StackShare)
-		if per.DockerMemory() > 0 && live.DockerMemory > 0 && live.DockerMemory < docker {
+	d := DemandOf(ask.Level, per)
+	if ask.Level == LevelTenant {
+		if live.DockerMemory > 0 && live.DockerMemory < d.Once.Docker {
 			return Fit{1, LimitDocker} // not even one stack fits the VM
 		}
-		live.DockerMemory = 0
 		if live.FreeMemory > 0 {
-			if live.FreeMemory <= stack {
+			if live.FreeMemory <= d.Once.Memory {
 				return Fit{1, LimitMemory}
 			}
-			live.FreeMemory -= stack
+			live.FreeMemory -= d.Once.Memory
 		}
-		mem -= stack
-		per.Memory = mem
-		docker = 0
 	}
+	mem, docker := d.Each.Memory, d.Each.Docker
 
 	n, by := max(ask.Tests, 1), LimitTests
 	bound := func(limit int, name string) {

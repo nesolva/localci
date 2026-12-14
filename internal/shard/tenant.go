@@ -6,5 +6,5 @@ const LevelTenant = "tenant"
 
 // StackShare is the share of a shard's memory that belongs to the stack rather than to the test process, used
 // until the two are measured apart: with tenant isolation the stack is paid once for the whole run (see
-// Ask.Tenant).
+// DemandOf).
 const StackShare = 0.5
