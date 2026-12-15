@@ -31,7 +31,8 @@ the tests it overlapped with. To check by hand, `localci run --suite <name> --gr
 
 ## No tests found
 
-The default listing command is `npx --no-install --offline localci-playwright list`. Run it in the repository: it needs
+The default listing command runs `node_modules/.bin/localci-playwright list` of the test repository, or
+`npx --no-install --offline localci-playwright list` when that file is not there. Run either in the repository: it needs
 `@nesolva/localci-playwright` installed as a dependency of that repository (the command never downloads it: without the package it stops with an error) and the Playwright config wrapped with `withLocalci`. A suite that uses another
 runner sets `test.list` to a command that prints one JSON object per line (`test`, `file`, `title`, `line`).
 
