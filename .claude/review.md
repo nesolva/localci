@@ -1,0 +1,16 @@
+# Review rules: localci
+
+## Invariants (a violation is at least high)
+- A shard selects its tests from `LOCALCI_LISTING_FILE` only when every check of
+  [decision 0001](../docs/decisions/0001-shards-reuse-the-core-listing-only-when-sure.md) holds; otherwise it lists as
+  before. The core sets that variable only when the file exists, so never on a worker machine.
+- `localci wait` takes its outcome from the run read from `/api/runs/{id}`; events only wake it, and the poll stays as
+  the fallback ([decision 0002](../docs/decisions/0002-wait-decides-on-the-run-events-only-wake-it.md)).
+- The default listing never fetches from the registry
+  ([decision 0003](../docs/decisions/0003-default-listing-never-fetches.md)).
+
+## Accepted risks (not findings)
+- The sample `examples/acme-shop` keeps its tax rate in one file shared by every instance on the machine, on purpose: a
+  test that changes it and a test that reads a total can break each other across shards. localci handles that as
+  [tests that conflict](../docs/isolation.md#tests-that-conflict) (rerun alone, then the serial group); no isolation
+  level covers state outside the stack and its database.
