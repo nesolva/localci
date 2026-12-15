@@ -17,6 +17,6 @@ require (
 
 require (
 	github.com/bmatcuk/doublestar/v4 v4.10.7
-	golang.org/x/sys v0.49.0
+	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.63.0
 )
