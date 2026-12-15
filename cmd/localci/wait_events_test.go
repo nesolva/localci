@@ -39,6 +39,10 @@ type evServer struct {
 	refuse       int
 	cutAfterOpen bool
 	noCursor     bool
+	// endInRead ends the run while the client's read number endInRead of run 42 is in flight, and answers that read
+	// with the state from before the end, as a read that raced the end would.
+	endInRead int
+	reads     int
 }
 
 func newEvServer(t *testing.T, tune func(*evServer)) *evServer {
@@ -51,11 +55,17 @@ func newEvServer(t *testing.T, tune func(*evServer)) *evServer {
 		switch r.URL.Path {
 		case "/api/runs/42":
 			s.mu.Lock()
+			s.reads++
+			racing := s.reads == s.endInRead
 			run := failedRun()
 			if !s.ended {
 				run.State, run.Finished = "running", 0
 			}
 			s.mu.Unlock()
+			if racing {
+				s.end()
+				time.Sleep(200 * time.Millisecond) // the end event reaches the client before this answer does
+			}
 			json.NewEncoder(w).Encode(server.RunDetail{Run: run})
 		case "/api/runs": // the newest event number, as the list gives it
 			if s.noCursor {
@@ -257,6 +267,18 @@ func TestWaitMissesNoEnd(t *testing.T) {
 	s := newEvServer(t, func(s *evServer) { s.onOpen = (*evServer).end })
 	done, out, _, code := waitIn(t, s.url)
 	within(t, done, 3*time.Second, "an end between opening the stream and reading the run was missed")
+	if *code != 1 || out.String() != runLine(failedRun())+"\n" {
+		t.Fatalf("exit %d, stdout %q", *code, out.String())
+	}
+}
+
+// The read right after the stream opens says "running" while the end event is already on its way: the wait must still
+// wake on that event, not sleep until the next poll.
+func TestWaitMissesNoEndDuringTheFirstRead(t *testing.T) {
+	setPoll(t, time.Hour)
+	s := newEvServer(t, func(s *evServer) { s.endInRead = 2 }) // read 1 is before the stream opens, read 2 right after
+	done, out, _, code := waitIn(t, s.url)
+	within(t, done, 3*time.Second, "an end while the run was read again after opening the stream was missed")
 	if *code != 1 || out.String() != runLine(failedRun())+"\n" {
 		t.Fatalf("exit %d, stdout %q", *code, out.String())
 	}

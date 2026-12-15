@@ -72,10 +72,12 @@ func waitFor(e *env, ids []string, timeout time.Duration) int {
 			break
 		}
 		if !tried {
-			// Something is still running: from here the stream only shortens the sleeps. It is open before the runs
-			// are read again, so an end after this point is either in the stream or in what the next read says.
+			// Something is still running: from here the stream only shortens the sleeps. It is open, and knows the
+			// runs, before they are read again, so an end after this point is either in the stream or in what the
+			// next read says. Each later track only drops runs that ended.
 			tried = true
 			if ends = openEnds(e.c, time.Until(deadline)); ends != nil {
+				ends.track(pending)
 				continue
 			}
 		}
