@@ -99,8 +99,12 @@ type Test struct {
 // DefaultTimeout is the timeout of a suite that sets none, so a command that hangs cannot hold the queue for ever.
 const DefaultTimeout = 60 * time.Minute
 
-// DefaultList is how tests are listed when the suite does not say.
-const DefaultList = "npx --no-install --offline localci-playwright list"
+// DefaultList is how tests are listed when the suite does not say: the package's own bin when the test repository has
+// it (npx starts npm first, which costs about 170 ms), else npx without fetching anything, so a hoisted or parent
+// node_modules keeps working and the registry is never asked.
+const DefaultList = `if [ -f node_modules/.bin/localci-playwright ] && [ -x node_modules/.bin/localci-playwright ]; then ` +
+	`exec node_modules/.bin/localci-playwright list; ` +
+	`else exec npx --no-install --offline localci-playwright list; fi`
 
 type rawSuite struct {
 	Repos   []string `yaml:"repos"`
