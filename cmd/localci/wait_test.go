@@ -48,7 +48,9 @@ func scripted(t *testing.T, queue func(w http.ResponseWriter, run server.Run), p
 			queue(w, r)
 		default:
 			mu.Unlock()
-			t.Errorf("unexpected request %s", req.URL.Path)
+			if !streamProbe(req) {
+				t.Errorf("unexpected request %s", req.URL.Path)
+			}
 			http.NotFound(w, req)
 		}
 	}))

@@ -1,9 +1,17 @@
 package main
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"math"
+	"net/http"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/nesolva/localci/internal/server"
@@ -34,6 +42,9 @@ func waitFor(e *env, ids []string, timeout time.Duration) int {
 	pending := append([]string(nil), ids...)
 	var codes []int
 	said := map[string]string{} // the kind of reason last said for each run
+	var ends *endStream
+	defer func() { ends.close() }()
+	tried := false
 	for len(pending) > 0 {
 		var still []string
 		var held []string // the runs of still that are not running, so may be waiting
@@ -60,6 +71,15 @@ func waitFor(e *env, ids []string, timeout time.Duration) int {
 		if len(pending) == 0 {
 			break
 		}
+		if !tried {
+			// Something is still running: from here the stream only shortens the sleeps. It is open before the runs
+			// are read again, so an end after this point is either in the stream or in what the next read says.
+			tried = true
+			if ends = openEnds(e.c, time.Until(deadline)); ends != nil {
+				continue
+			}
+		}
+		ends.track(pending)
 		if time.Now().After(deadline) {
 			for _, id := range pending {
 				if e.json {
@@ -75,9 +95,118 @@ func waitFor(e *env, ids []string, timeout time.Duration) int {
 		if len(held) > 0 {
 			sayWhy(e, held, said, time.Until(deadline))
 		}
-		time.Sleep(pollEvery)
+		ends.sleep(min(pollEvery, max(time.Until(deadline), 0)))
 	}
 	return worst(codes...)
+}
+
+// endStream is the server's event stream, which only wakes a wait early: the decision is always the run read from the
+// API, and the poll goes on as before. A stream that cannot open, ends or misses an event costs the poll's delay. The
+// nil stream is one that is not there.
+type endStream struct {
+	cancel context.CancelFunc
+	wake   chan struct{} // one wake-up is kept; more coalesce
+	gone   chan struct{} // closed when the stream is over, whatever the reason
+
+	mu   sync.Mutex
+	runs []string // the runs a wait is still for
+}
+
+// openEnds opens the stream from the newest event, or returns nil when it cannot. Its client has no overall timeout
+// (a wait may last longer than the API client's), on the same transport; opening gets at most limit, and a few seconds.
+func openEnds(c *client, limit time.Duration) *endStream {
+	var l server.RunList
+	if c.get("/api/runs?limit=1&since="+fmt.Sprint(int64(math.MaxInt64)), &l) != nil { // no run is newer: only the cursor
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	opening := time.AfterFunc(max(min(limit, 5*time.Second), time.Millisecond), cancel)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/events?since=%d", base, l.Cursor), nil)
+	if err != nil {
+		cancel()
+		return nil
+	}
+	hc := *c.hc
+	hc.Timeout = 0
+	resp, err := hc.Do(req)
+	opening.Stop()
+	if err != nil || resp.StatusCode != http.StatusOK {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		cancel()
+		return nil
+	}
+	s := &endStream{cancel: cancel, wake: make(chan struct{}, 1), gone: make(chan struct{})}
+	go s.read(resp.Body)
+	return s
+}
+
+// read wakes on the end of a run the wait is for. Other events are not news.
+func (s *endStream) read(body io.ReadCloser) {
+	defer close(s.gone)
+	defer body.Close()
+	sc := bufio.NewScanner(body)
+	sc.Buffer(nil, 1<<20)
+	var kind string
+	for sc.Scan() {
+		line := sc.Text()
+		switch {
+		case strings.HasPrefix(line, "event: "):
+			kind = line[len("event: "):]
+		case strings.HasPrefix(line, "data: ") && kind == "run.state":
+			var ev struct {
+				Run  string
+				Data struct{ State string }
+			}
+			if json.Unmarshal([]byte(line[len("data: "):]), &ev) == nil && store.Terminal(ev.Data.State) && s.waitsFor(ev.Run) {
+				select {
+				case s.wake <- struct{}{}:
+				default:
+				}
+			}
+		case line == "":
+			kind = ""
+		}
+	}
+}
+
+func (s *endStream) waitsFor(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Contains(s.runs, id)
+}
+
+// track says which runs the wait is still for.
+func (s *endStream) track(ids []string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.runs = slices.Clone(ids)
+	s.mu.Unlock()
+}
+
+// sleep waits for d or, with a stream, for the end of a run, whichever comes first.
+func (s *endStream) sleep(d time.Duration) {
+	if s == nil {
+		time.Sleep(d)
+		return
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-s.wake:
+	case <-s.gone:
+		<-t.C // the stream is over: the poll goes on alone
+	}
+}
+
+func (s *endStream) close() {
+	if s != nil {
+		s.cancel()
+	}
 }
 
 // sayWhy prints what each run waits for, once for every kind of reason: a new figure is not news. It only informs,
