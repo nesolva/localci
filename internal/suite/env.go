@@ -314,6 +314,10 @@ func (e *shardEnv) buildInvoke(ids []shard.TestID, tag string) (invokeSpec, erro
 	e.out = outDir
 	e.mu.Unlock()
 	core := append(e.coreEnv(), "LOCALCI_REPORT="+reportFile, "LOCALCI_TESTS="+testsFile, "LOCALCI_OUTPUT_DIR="+outDir)
+	// The run's own listing, so the shard need not list again. A worker has no list.log (the primary listed): not set.
+	if list := filepath.Join(ex.logDir, "list.log"); isFile(list) {
+		core = append(core, "LOCALCI_LISTING_FILE="+list)
+	}
 	if ex.r.d.API != "" {
 		core = append(core, "LOCALCI_API="+strings.TrimRight(ex.r.d.API, "/")+"/runs/"+ex.id, "LOCALCI_HOOK_TOKEN="+ex.hookToken)
 	}
@@ -527,4 +531,10 @@ func (m *memWatch) track(g *sched.Grant) func() {
 		m.hold(nil)
 		g.Release()
 	}
+}
+
+// isFile says whether path is an existing regular file.
+func isFile(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular()
 }

@@ -1,7 +1,7 @@
 import type { PlaywrightTestConfig } from "@playwright/test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { LISTING_ENV, listTests } from "./list";
+import { LISTING_ENV, LISTING_FILE_ENV, listTests, readListing } from "./list";
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -13,6 +13,22 @@ function configArgs(): string[] {
     if (a[i].startsWith("--config=")) return ["-c", a[i].slice("--config=".length)];
   }
   return [];
+}
+
+/** Whether the Playwright process was given `-c`/`--config` or `--project`, which change what a listing would hold. */
+function narrowedByCli(): boolean {
+  return process.argv.some((a) => a === "-c" || a === "--config" || a.startsWith("--config=") || a === "--project" || a.startsWith("--project="));
+}
+
+/**
+ * The wanted tests from the core's listing when it can answer for all of them, else null and the caller lists. The core
+ * lists without the suite's env, with the config Playwright finds by itself and every project; a run that picks a
+ * config or a project, or a config whose top-level `tag` is not in each test's own tags, could differ from it.
+ */
+function fromCoreListing(wanted: Set<string>, config: PlaywrightTestConfig) {
+  const file = process.env[LISTING_FILE_ENV];
+  if (!file || narrowedByCli() || (config.tag !== undefined && config.tag.length > 0)) return null;
+  return readListing(file, wanted);
 }
 
 /**
@@ -27,7 +43,7 @@ function onlyListed(file: string, config: PlaywrightTestConfig): Pick<Playwright
       .map((l) => l.trim())
       .filter(Boolean),
   );
-  const chosen = listTests(configArgs()).filter((t) => wanted.has(t.test));
+  const chosen = fromCoreListing(wanted, config) ?? listTests(configArgs()).filter((t) => wanted.has(t.test));
   // grep and grepInvert see "<project> <file relative to rootDir> <titles…>", each followed by the tags it declares: the
   // config's after the file, a describe's after its title, the test's after its own. The id check above made the
   // choice exact; after every part the pattern accepts this test's tags and no other word.

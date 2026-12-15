@@ -65,7 +65,7 @@ test("$LOCALCI_TESTS with two ids runs exactly those two tests", async () => {
   assert.equal(list.status, 0, list.stderr);
   const all = list.stdout.split("\n").filter(Boolean).map((l) => JSON.parse(l));
   assert.ok(all.length >= 10 && all.length <= 15, `${all.length} tests`);
-  for (const t of all) assert.deepEqual(Object.keys(t), ["test", "file", "title", "line"]);
+  for (const t of all) assert.deepEqual(Object.keys(t), ["test", "file", "title", "line", "project", "titles", "tags"]);
   const picked = [all[1], all.at(-1)]; // two tests from different files
   const ids = path.join(tmp("ids"), "tests.txt");
   fs.writeFileSync(ids, picked.map((t) => t.test).join("\n") + "\n");

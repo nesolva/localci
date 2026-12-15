@@ -4,7 +4,8 @@ import { listFlows, listTests } from "./list";
 const [cmd, ...rest] = process.argv.slice(2);
 if (cmd === "list") {
   try {
-    for (const t of listTests(rest)) process.stdout.write(JSON.stringify({ test: t.test, file: t.file, title: t.title, line: t.line }) + "\n");
+    // `project`, `titles` and `tags` let a shard select from this listing without listing again (see config.ts).
+    for (const t of listTests(rest)) process.stdout.write(JSON.stringify(t) + "\n");
   } catch (e) {
     process.stderr.write(`localci-playwright: ${(e as Error).message}\n`);
     process.exit(2);

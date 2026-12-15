@@ -23,6 +23,7 @@ localci → package, through the environment:
 | `LOCALCI_API` | base URL of the local API; the package calls `POST $LOCALCI_API/hooks/test/begin?test=<id>` before and `…/end?test=<id>` after every test and waits for the answer. A missing or failing endpoint never fails a test |
 | `LOCALCI_HOOK_TOKEN` | this run's hook token. Every hook call sends `Authorization: Bearer $LOCALCI_HOOK_TOKEN`; the server refuses a call without it, or with the token of another run. Set it whenever `LOCALCI_API` is set |
 | `LOCALCI_SHARD` | 1-based shard index (default 1) |
+| `LOCALCI_LISTING_FILE` | file where the core left what the `list` command printed for this run. Set only when it exists, so never on a worker machine. A package may select its tests from it instead of listing again, and must list as before whenever it cannot be sure the file answers for every id in `$LOCALCI_TESTS`. Optional: a package that ignores it is correct |
 
 ### Hooks
 
