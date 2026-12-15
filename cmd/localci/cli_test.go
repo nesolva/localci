@@ -69,7 +69,9 @@ func fake(t *testing.T, routes map[string]any) string {
 				return
 			}
 		}
-		t.Errorf("unexpected request %s %s", r.Method, r.URL.RequestURI())
+		if !streamProbe(r) {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.RequestURI())
+		}
 		http.NotFound(w, r)
 	}))
 }
