@@ -63,6 +63,39 @@ export function listTests(args: string[] = [], cwd = process.cwd()): ListedTest[
   return out;
 }
 
+/** Set to the file where the core left the output of the list command, for a shard to select from. */
+export const LISTING_FILE_ENV = "LOCALCI_LISTING_FILE";
+
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+
+/**
+ * The wanted tests, read from a file that holds `localci-playwright list` output (with whatever else the command
+ * printed). Null when the file cannot be trusted to answer for every wanted id: it is unreadable, a line that looks
+ * like an entry does not parse, a wanted id is missing or its entry lacks `project`, `titles` or `tags`.
+ */
+export function readListing(file: string, wanted: Set<string>): ListedTest[] | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+  const found = new Map<string, ListedTest>();
+  for (const line of text.split("\n")) {
+    if (!line.startsWith("{")) continue;
+    let t: Partial<ListedTest>;
+    try {
+      t = JSON.parse(line);
+    } catch {
+      return null;
+    }
+    if (typeof t.test !== "string" || !wanted.has(t.test) || found.has(t.test)) continue;
+    if (typeof t.file !== "string" || typeof t.project !== "string" || !isStrings(t.titles) || !isStrings(t.tags)) return null;
+    found.set(t.test, { test: t.test, file: t.file, title: typeof t.title === "string" ? t.title : "", line: t.line ?? 0, project: t.project, titles: t.titles, tags: t.tags });
+  }
+  return found.size === wanted.size ? [...found.values()] : null;
+}
+
 /** A flow as `defineFlow` declared it. */
 export interface ListedFlow {
   name: string;
