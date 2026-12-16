@@ -9,10 +9,6 @@ const KINDS: Record<string, Kind | undefined> = { "test.step": "step", hook: "ho
 
 const strip = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, "");
 
-function status(s: TestResult["status"]) {
-  return s === "timedOut" ? "timedout" : s;
-}
-
 /**
  * What this attempt means for the run. Playwright's `result.status` is what happened; `test.outcome()` says
  * whether that was expected: a `test.fail()` test that fails is a pass, and one that passes is a failure.
@@ -27,7 +23,7 @@ export function reportedStatus(
   if (outcome === "flaky" && s === expected && s !== "passed") return "passed";
   if (outcome === "expected" && (s === "failed" || s === "timedOut")) return "passed";
   if (outcome === "unexpected" && s === "passed") return "failed";
-  return status(s);
+  return s === "timedOut" ? "timedout" : s;
 }
 
 /** Writes protocol v1 events to $LOCALCI_REPORT, one `write` per line. Inert when it is unset. */
