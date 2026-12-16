@@ -137,15 +137,7 @@ func (j *job) finish(out outcome) {
 }
 
 func (j *job) errorStatus(desc string) forge.Status {
-	return forge.Status{Suite: j.name, State: forge.StateError, TargetURL: j.url(), Description: truncate(desc)}
-}
-
-func truncate(s string) string {
-	r := []rune(s)
-	if len(r) <= forge.MaxDescription {
-		return s
-	}
-	return string(r[:forge.MaxDescription-1]) + "…"
+	return forge.Status{Suite: j.name, State: forge.StateError, TargetURL: j.url(), Description: forge.Truncate(desc)}
 }
 
 // post puts a status on the pull request head; a failure goes to the log, it
