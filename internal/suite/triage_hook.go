@@ -107,7 +107,7 @@ func (ex *execution) triage() {
 	}
 	in.Steps, _ = st.StepCounts(ex.bg, ex.id)
 	for _, dir := range ex.dirs {
-		if out, err := gitOut(ex.bg, dir, "diff", "--name-only", "HEAD^1", "HEAD"); err == nil {
+		if out, err := GitOut(ex.bg, dir, "diff", "--name-only", "HEAD^1", "HEAD"); err == nil {
 			in.Changed = append(in.Changed, strings.Fields(out)...)
 		}
 	}
@@ -140,7 +140,7 @@ func (ex *execution) triageWorkspace(listedTests map[string]listed) triage.Works
 	if w.Dir == "" {
 		return w
 	}
-	if sha, err := gitOut(ex.bg, w.Dir, "rev-parse", "HEAD"); err == nil {
+	if sha, err := GitOut(ex.bg, w.Dir, "rev-parse", "HEAD"); err == nil {
 		w.Shas = append(w.Shas, sha)
 	}
 	for _, h := range ex.j.req.Heads {
