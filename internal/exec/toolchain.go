@@ -5,10 +5,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
+	"maps"
 	osexec "os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -43,11 +44,6 @@ type Toolchain struct {
 func HasMise() bool {
 	_, err := osexec.LookPath("mise")
 	return err == nil
-}
-
-// FileReader reads files below dir, for ResolveToolchain.
-func FileReader(dir string) func(string) ([]byte, error) {
-	return func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, p)) }
 }
 
 // ResolveToolchain turns the declared tools (a version, or "file:<path>" for a
@@ -95,7 +91,7 @@ func ResolveToolchain(ctx context.Context, read func(string) ([]byte, error), to
 		return t, nil
 	}
 	if len(t.Tools) > 1 {
-		return t, fmt.Errorf("toolchains: %s need mise (one image cannot provide several tools)", strings.Join(sortedMapKeys(t.Tools), " and "))
+		return t, fmt.Errorf("toolchains: %s need mise (one image cannot provide several tools)", strings.Join(slices.Sorted(maps.Keys(t.Tools)), " and "))
 	}
 	for tool, v := range t.Tools {
 		t.Image = toolImages[tool] + ":" + v
@@ -112,7 +108,7 @@ func (t Toolchain) Key() string {
 		return "image:" + t.Image
 	}
 	var parts []string
-	for _, tool := range sortedMapKeys(t.Tools) {
+	for _, tool := range slices.Sorted(maps.Keys(t.Tools)) {
 		parts = append(parts, tool+"@"+t.Tools[tool])
 	}
 	return "mise:" + strings.Join(parts, ",")
@@ -132,16 +128,13 @@ func (t Toolchain) ContainerImage() string {
 	return ""
 }
 
-// UsesMise reports whether commands must be wrapped with Wrap.
-func (t Toolchain) UsesMise() bool { return t.mise }
-
 // Wrap runs command (a shell command line) with the declared tools on PATH.
 func (t Toolchain) Wrap(command string) string {
 	if !t.mise {
 		return command
 	}
 	var specs []string
-	for _, tool := range sortedMapKeys(t.Tools) {
+	for _, tool := range slices.Sorted(maps.Keys(t.Tools)) {
 		specs = append(specs, ShellQuote(miseSpec(tool, t.Tools[tool])))
 	}
 	return "mise exec " + strings.Join(specs, " ") + " -- bash -eo pipefail -c " + ShellQuote(command)

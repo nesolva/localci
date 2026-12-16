@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"os"
+	"strings"
 	"sync"
 )
 
@@ -103,22 +104,9 @@ func (h *logHub) subscribe(ctx context.Context) <-chan string {
 // lastLines returns up to n trailing lines of the log file.
 func lastLines(path string, n int) []string {
 	data, err := os.ReadFile(path)
-	if err != nil {
+	if err != nil || len(data) == 0 {
 		return nil
 	}
-	var lines []string
-	start := 0
-	for i, c := range data {
-		if c == '\n' {
-			lines = append(lines, string(data[start:i]))
-			start = i + 1
-		}
-	}
-	if start < len(data) {
-		lines = append(lines, string(data[start:]))
-	}
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return lines
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	return lines[max(len(lines)-n, 0):]
 }
