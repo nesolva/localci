@@ -285,12 +285,10 @@ func TestTriagePROnlyWhenTheSuiteProposesIt(t *testing.T) {
 		if out, err := osexec.Command("git", "init", "-q", "--bare", remote).CombinedOutput(); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
-		for _, args := range [][]string{{"remote", "add", "origin", remote}} {
-			cmd := osexec.Command("git", args...)
-			cmd.Dir = repo
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("%v\n%s", err, out)
-			}
+		cmd := osexec.Command("git", "remote", "add", "origin", remote)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
 		}
 		t.Chdir(repo)
 		out, errOut, code := cli(t, fake(t, map[string]any{"GET /api/runs/42/triage": rep}), "triage", "42", "--pr")
@@ -307,7 +305,7 @@ func TestTriagePROnlyWhenTheSuiteProposesIt(t *testing.T) {
 				t.Errorf("gh args lack %q:\n%s", want, args)
 			}
 		}
-		cmd := osexec.Command("git", "--git-dir", remote, "rev-parse", "--verify", branch)
+		cmd = osexec.Command("git", "--git-dir", remote, "rev-parse", "--verify", branch)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("branch not pushed: %v\n%s", err, out)
 		}
@@ -340,12 +338,18 @@ func TestTriageOutputCarriesNoTerminalEscapes(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d", code)
 	}
+	noControlChars(t, out, "triage")
+	if !strings.Contains(out, "pays") || !strings.Contains(out, "red") {
+		t.Fatalf("the visible text is gone:\n%s", out)
+	}
+}
+
+// noControlChars fails when out holds a control character other than a newline, or a bidirectional override.
+func noControlChars(t *testing.T, out, label string) {
+	t.Helper()
 	if i := strings.IndexFunc(out, func(r rune) bool {
 		return r != '\n' && (unicode.IsControl(r) || r == '\u202e' || r == '\u202c')
 	}); i >= 0 {
-		t.Fatalf("triage printed a control character %q:\n%q", out[i:i+1], out)
-	}
-	if !strings.Contains(out, "pays") || !strings.Contains(out, "red") {
-		t.Fatalf("the visible text is gone:\n%s", out)
+		t.Fatalf("%s printed a control character %q:\n%q", label, []rune(out[i:])[0], out)
 	}
 }
