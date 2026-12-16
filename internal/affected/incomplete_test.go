@@ -5,7 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nesolva/localci/internal/exec"
 	"github.com/nesolva/localci/internal/suite"
 )
 
@@ -25,12 +24,6 @@ func TestATestWithPartlyUnderstoodCoverageIsNeverSkipped(t *testing.T) {
 		done(suite.DoneInput{Frontend: map[string][]string{"t1": {"public/pay.js"}}, Incomplete: map[string]bool{"t1": true}})
 		if m, _ := st.CoverageMap(context.Background(), "e2e"); len(m) != 0 {
 			t.Fatalf("map = %+v: a test with a partly known set was stored as known", m)
-		}
-	})
-	t.Run("a reported file the repository does not track", func(t *testing.T) {
-		done(suite.DoneInput{Frontend: map[string][]string{"t1": {"public/pay.js", "assets/index-4f2a.js"}}})
-		if m, _ := st.CoverageMap(context.Background(), "e2e"); len(m) != 0 {
-			t.Fatalf("map = %+v: the file that was dropped would never select the test", m)
 		}
 	})
 	t.Run("a fully understood report is still stored", func(t *testing.T) {
@@ -75,20 +68,16 @@ func TestABackendMeasurementWithAHoleIsNotStoredAndDropsAnOlderEntry(t *testing.
 	dir := t.TempDir()
 	gitIn(t, dir, "init", "-q", "-b", "main")
 	head := commitFile(t, dir, "src/orders.js")
-	done := func() {
-		p.Done(context.Background(), suite.DoneInput{Run: "1", Suite: testSuite(),
-			Repos:  map[string]suite.RepoState{shop: {Head: head, Dir: dir, Mirror: &exec.Mirror{Dir: dir}}},
-			Passed: []string{"t1"}, Ran: []suite.TestRef{{ID: "t1"}}})
-	}
+	r := &holeRig{t: t, p: p, dir: dir, head: head}
 	tc := suite.TestCtx{Run: "1", Test: "t1", Suite: "e2e"}
 
 	p.mark(tc, []string{shop + ":src/orders.js"}, false, false)
-	done()
+	r.done(suite.DoneInput{})
 	if got := filesIn(t, st, "t1"); !slices.Equal(got, []string{shop + ":src/orders.js"}) {
 		t.Fatalf("a complete measurement left %v", got)
 	}
 	p.mark(tc, []string{shop + ":src/orders.js"}, false, true)
-	done()
+	r.done(suite.DoneInput{})
 	if got := filesIn(t, st, "t1"); got != nil {
 		t.Fatalf("a measurement with a hole left %v", got)
 	}

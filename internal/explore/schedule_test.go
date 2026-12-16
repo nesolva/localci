@@ -39,7 +39,7 @@ func (f *fakeRunner) count() int {
 
 func TestScheduleFiresAtTheConfiguredTimeAndSkipsANightThatOverruns(t *testing.T) {
 	g := newRig(t)
-	clock := newClock(time.Date(2026, 3, 1, 1, 0, 0, 0, time.UTC))
+	clock := &fakeClock{now: time.Date(2026, 3, 1, 1, 0, 0, 0, time.UTC)}
 	r := &fakeRunner{release: make(chan struct{})}
 	s, err := New(Config{Suite: "e2e", Schedule: "0 2 * * *", BaseURL: "http://127.0.0.1:1"}, r, g.st)
 	if err != nil {
