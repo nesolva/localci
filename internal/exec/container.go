@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/nesolva/localci/internal/workflow"
 )
 
 // ShellQuote quotes s as one word for bash.
@@ -40,18 +42,6 @@ func CacheVolume(image string) string {
 var setsCacheHome = regexp.MustCompile(`(?:^|\s)(?:-e|--env)[\s=]+["']?XDG_CACHE_HOME\b`)
 
 var dockerRunRe = regexp.MustCompile("(^|[\\s;&|(`])docker\\s+(?:container\\s+)?run\\b")
-
-// runValueFlags are `docker run` flags followed by a separate argument, so the
-// argument is not mistaken for the image.
-var runValueFlags = map[string]bool{
-	"-e": true, "--env": true, "--env-file": true, "-v": true, "--volume": true, "-p": true, "--publish": true,
-	"-w": true, "--workdir": true, "--name": true, "--network": true, "--net": true, "-u": true, "--user": true,
-	"--entrypoint": true, "--platform": true, "-l": true, "--label": true, "--add-host": true, "--cpus": true,
-	"-m": true, "--memory": true, "--restart": true, "-h": true, "--hostname": true, "--mount": true,
-	"--device": true, "--cap-add": true, "--cap-drop": true, "--security-opt": true, "--shm-size": true,
-	"--ulimit": true, "--tmpfs": true, "--link": true, "--pull": true, "--log-driver": true, "--dns": true,
-	"--group-add": true, "--health-cmd": true, "--pid": true, "--ipc": true,
-}
 
 // RewriteDockerRun gives every `docker run` in script a cache volume: the
 // container sees it at CacheDir and XDG_CACHE_HOME points there, so scanners
@@ -99,7 +89,7 @@ func runImage(seg string) string {
 		if !strings.HasPrefix(w, "-") {
 			return w
 		}
-		if runValueFlags[w] {
+		if workflow.DockerRunValueFlags[w] {
 			i++
 		}
 	}

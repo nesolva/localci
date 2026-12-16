@@ -2,9 +2,9 @@ package workflow
 
 import "strings"
 
-// dockerRunValueFlags are `docker run` flags that take a separate argument, so
+// DockerRunValueFlags are `docker run` flags that take a separate argument, so
 // the argument is not mistaken for the image.
-var dockerRunValueFlags = map[string]bool{
+var DockerRunValueFlags = map[string]bool{
 	"-e": true, "--env": true, "--env-file": true, "-v": true, "--volume": true, "-p": true, "--publish": true,
 	"-w": true, "--workdir": true, "--name": true, "--network": true, "--net": true, "-u": true, "--user": true,
 	"--entrypoint": true, "--platform": true, "-l": true, "--label": true, "--add-host": true, "--cpus": true,
@@ -63,7 +63,7 @@ func dockerTags(script string) []string {
 						add(w)
 						break
 					}
-					if dockerRunValueFlags[w] {
+					if DockerRunValueFlags[w] {
 						i++
 					}
 				}
