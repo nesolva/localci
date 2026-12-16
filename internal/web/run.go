@@ -11,7 +11,6 @@ import (
 type runView struct {
 	Page
 	R        store.Run
-	Who      string
 	Active   bool
 	Started  int64
 	Duration string
@@ -81,7 +80,7 @@ func (s *server) runPage(w http.ResponseWriter, r *http.Request, tab string) {
 		return
 	}
 	v := runView{Page: Page{Title: run.Suite + " " + shortID(run.ID), Run: run.ID, Live: !store.Terminal(run.State)}, R: run,
-		Who: who(run.Trigger, run.RequestedBy), Active: !store.Terminal(run.State), Tab: tab}
+		Active: !store.Terminal(run.State), Tab: tab}
 	v.Seq = s.seq(ctx)
 	v.Started = run.Started
 	if v.Started == 0 {

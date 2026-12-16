@@ -13,7 +13,6 @@ var funcs = template.FuncMap{
 	"short": shortID,
 	"pct":   func(f float64) string { return fmt.Sprintf("%.3f%%", f) },
 	"ago":   func(ms int64) string { return agoAt(time.Now(), ms) },
-	"clock": func(ms int64) string { return time.UnixMilli(ms).Format("15:04:05") },
 	"who":   who,
 	"seg":   pathSeg,
 }
