@@ -94,12 +94,10 @@ func cmdWorker(args []string, stdout, stderr io.Writer) int {
 		}
 		c, err := worker.Join(ctx, pos[0], *token, *fingerprint, *name, workerCapacity(*capFlag, view().machine, view().reserve))
 		if err != nil {
-			fmt.Fprintf(stderr, "localci worker: %v\n", err)
-			return exitInfra
+			return die(stderr, "localci worker:", exitInfra, err)
 		}
 		if err := worker.SaveConfig(*dataDir, c); err != nil {
-			fmt.Fprintf(stderr, "localci worker: %v\n", err)
-			return exitInfra
+			return die(stderr, "localci worker:", exitInfra, err)
 		}
 		fmt.Fprintf(stdout, "joined %s as %s\n", c.URL, c.Name)
 	} else if len(pos) != 0 {
@@ -109,8 +107,7 @@ func cmdWorker(args []string, stdout, stderr io.Writer) int {
 
 	c, err := worker.LoadConfig(*dataDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "localci worker: %v\n", err)
-		return exitUsage
+		return die(stderr, "localci worker:", exitUsage, err)
 	}
 	logger := log.New(stderr, "", log.LstdFlags)
 	logger.Printf("worker %s taking shards from %s", c.Name, c.URL)
@@ -119,8 +116,7 @@ func cmdWorker(args []string, stdout, stderr io.Writer) int {
 	settings := view().settings
 	shared, err := joinMachine(&settings)
 	if err != nil {
-		fmt.Fprintf(stderr, "localci worker: %v\n", err)
-		return exitInfra
+		return die(stderr, "localci worker:", exitInfra, err)
 	}
 	if shared == nil {
 		o.Capacity = min(o.Capacity, settings.Capacity.CPUs)
@@ -134,11 +130,9 @@ func cmdWorker(args []string, stdout, stderr io.Writer) int {
 	err = worker.Run(ctx, o)
 	switch {
 	case errors.Is(err, worker.ErrRevoked):
-		fmt.Fprintf(stderr, "localci worker: %v\n", err)
-		return exitInfra
+		return die(stderr, "localci worker:", exitInfra, err)
 	case err != nil:
-		fmt.Fprintf(stderr, "localci worker: %v\n", err)
-		return exitInfra
+		return die(stderr, "localci worker:", exitInfra, err)
 	}
 	return exitOK
 }

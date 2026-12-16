@@ -35,24 +35,20 @@ func cmdSkill(args []string, stdout, stderr io.Writer) int {
 	if *dir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			fmt.Fprintln(stderr, "localci:", err)
-			return exitInfra
+			return die(stderr, "localci:", exitInfra, err)
 		}
 		*dir = filepath.Join(home, ".claude", "skills")
 	}
 	body, err := skill.FS.ReadFile("localci/SKILL.md")
 	if err != nil {
-		fmt.Fprintln(stderr, "localci:", err)
-		return exitInfra
+		return die(stderr, "localci:", exitInfra, err)
 	}
 	dest := filepath.Join(*dir, "localci", "SKILL.md")
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		fmt.Fprintln(stderr, "localci:", err)
-		return exitInfra
+		return die(stderr, "localci:", exitInfra, err)
 	}
 	if err := os.WriteFile(dest, body, 0o644); err != nil {
-		fmt.Fprintln(stderr, "localci:", err)
-		return exitInfra
+		return die(stderr, "localci:", exitInfra, err)
 	}
 	abs, _ := filepath.Abs(dest)
 	fmt.Fprintf(stdout, "installed %s\n", abs)

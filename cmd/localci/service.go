@@ -19,6 +19,12 @@ func init() {
 	register("service", "install, remove or check the background service: service install|uninstall|status", false, cmdService)
 }
 
+// die reports err after prefix on w and returns the exit code the command ends with.
+func die(w io.Writer, prefix string, code int, err error) int {
+	fmt.Fprintln(w, prefix, err)
+	return code
+}
+
 func cmdService(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprintln(stderr, "usage: localci service install [--config file] | uninstall | status")
@@ -40,8 +46,7 @@ func cmdService(args []string, stdout, stderr io.Writer) int {
 	}
 	m, err := service.System(runtime.GOOS)
 	if err != nil {
-		fmt.Fprintln(stderr, "localci:", err)
-		return exitInfra
+		return die(stderr, "localci:", exitInfra, err)
 	}
 	m.Dir = *dir
 	loaded := *dir == "" // a directory of our own means a trial: write the file, load nothing
@@ -53,8 +58,7 @@ func cmdService(args []string, stdout, stderr io.Writer) int {
 			bin, err = serviceBinary(bin)
 		}
 		if err != nil {
-			fmt.Fprintln(stderr, "localci:", err)
-			return exitInfra
+			return die(stderr, "localci:", exitInfra, err)
 		}
 		// The service reads and writes what this CLI does: the same data directory (it holds the token the CLI
 		// sends) and the same config file, as absolute paths, plus the environment that decided them.
@@ -70,16 +74,14 @@ func cmdService(args []string, stdout, stderr io.Writer) int {
 		}
 		abs, err := filepath.Abs(cfgFile)
 		if err != nil {
-			fmt.Fprintln(stderr, "localci:", err)
-			return exitUsage
+			return die(stderr, "localci:", exitUsage, err)
 		}
 		if _, err := os.Stat(abs); explicit || err == nil { // a missing default file is fine; a missing named one is not
 			spec.Args = append(spec.Args, "--config", abs)
 		}
 		res, err := m.Install(spec, loaded)
 		if err != nil {
-			fmt.Fprintln(stderr, "localci:", err)
-			return exitInfra
+			return die(stderr, "localci:", exitInfra, err)
 		}
 		fmt.Fprintf(stdout, "wrote %s\n", res.File)
 		if w := tokenWarning(os.Getenv, ghHasToken); w != "" {
@@ -97,16 +99,14 @@ func cmdService(args []string, stdout, stderr io.Writer) int {
 	case "uninstall":
 		file, err := m.Uninstall(loaded)
 		if err != nil {
-			fmt.Fprintln(stderr, "localci:", err)
-			return exitUsage
+			return die(stderr, "localci:", exitUsage, err)
 		}
 		fmt.Fprintf(stdout, "removed %s\n", file)
 		return exitOK
 	case "status":
 		s, err := m.Status()
 		if err != nil {
-			fmt.Fprintln(stderr, "localci:", err)
-			return exitInfra
+			return die(stderr, "localci:", exitInfra, err)
 		}
 		fmt.Fprintln(stdout, s)
 		return exitOK
