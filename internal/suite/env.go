@@ -42,11 +42,13 @@ type shardEnv struct {
 
 // openEnv clones the database and starts the stack, ready to take the tests in ids.
 func (ex *execution) openEnv(ctx context.Context, n int, ids []shard.TestID) (*shardEnv, error) {
-	return ex.openEnvIn(ctx, n, ids, &ex.mem)
+	return ex.openEnvIn(ctx, n, ids, &ex.mem, 0)
 }
 
-// openEnvIn is openEnv for a stack whose memory feeds mem.
-func (ex *execution) openEnvIn(ctx context.Context, n int, ids []shard.TestID, mem *memWatch) (*shardEnv, error) {
+// openEnvIn is openEnv for a stack whose memory feeds mem. On a worker gen is the generation of the shard the primary
+// handed out, and it names the database too: the worker can be given a shard again while it still closes the last
+// generation of it. 0 is a shard of the machine's own run.
+func (ex *execution) openEnvIn(ctx context.Context, n int, ids []shard.TestID, mem *memWatch, gen int) (*shardEnv, error) {
 	if e, ok := ex.borrowStack(n, ids); ok {
 		return e, nil
 	}
@@ -60,7 +62,7 @@ func (ex *execution) openEnvIn(ctx context.Context, n int, ids []shard.TestID, m
 	if ex.db != nil {
 		// dbName is set only once the clone is ours: close() drops it, and a clone that failed because the
 		// name exists means the database belongs to someone else.
-		name := shard.ShardName(ex.instance(), ex.suite.Name, ex.id, n)
+		name := shard.WorkerShardName(ex.instance(), ex.suite.Name, ex.id, n, gen)
 		if ex.iso != nil && ex.iso.shared != "" && n >= 1 && n <= ex.iso.nShared {
 			name, e.shared = ex.iso.shared, true
 		} else if err := ex.db.drv.Clone(ctx, ex.db.tpl, name); err != nil {

@@ -115,8 +115,10 @@ func TestSweepAfterAKillDuringATemplateBuild(t *testing.T) {
 	// What a finished run leaves, and what a kill during a checkpoint save leaves (a copy under its temporary name,
 	// and one under its final name without the mark).
 	ended, endedShared := ShardName(testInstance, "web", "ended", 1), SharedName(testInstance, "web", "ended")
+	endedWorker := WorkerShardName(testInstance, "web", "ended", 1, 2)
 	mustRun("createdb", ended)
 	mustRun("createdb", endedShared)
+	mustRun("createdb", endedWorker)
 	mustRun("createdb", "localci_ck_half_b1700000000000000000")
 	mustRun("createdb", "localci_ck_half2")
 	runs := []RunRef{{"ck-web", "running", false}, {"web", "ended", true}}
@@ -140,7 +142,7 @@ func TestSweepAfterAKillDuringATemplateBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"localci_ck_half2", "localci_ck_half_b1700000000000000000", ended, endedShared}
+	want := []string{"localci_ck_half2", "localci_ck_half_b1700000000000000000", ended, endedShared, endedWorker}
 	if !slices.Equal(sorted(dropped), sorted(want)) {
 		t.Fatalf("dropped %v, want %v (and not the template a live process is building)", dropped, want)
 	}

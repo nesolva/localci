@@ -115,13 +115,28 @@ func checkDroppable(name string) error {
 // web.e2e) still get different databases, and so do two localci instances
 // whose run ids coincide on one server.
 func ShardName(instance, suite, run string, n int) string {
+	return shardName(instance, suite, run, fmt.Sprint(n))
+}
+
+// WorkerShardName is the database of shard n, generation gen, on a worker: the name ShardName gives with w<gen>
+// after the number. A primary that gave a shard up queues it again as the next generation while the worker may still
+// be closing the last one, so two generations of a shard never share a name. Generation 0 is a shard of the machine's
+// own run and has the name ShardName gives.
+func WorkerShardName(instance, suite, run string, n, gen int) string {
+	if gen <= 0 {
+		return ShardName(instance, suite, run, n)
+	}
+	return shardName(instance, suite, run, fmt.Sprintf("%dw%d", n, gen))
+}
+
+func shardName(instance, suite, run, last string) string {
 	sum := sha256.Sum256([]byte(instance + "\x00" + suite + "\x00" + run))
 	clean := func(s string) string { return strings.Trim(nameRE.ReplaceAllString(strings.ToLower(s), "_"), "_") }
 	cleanSuite, cleanRun := clean(suite), clean(run)
 	if len(cleanRun) > 24 {
 		cleanRun = strings.TrimRight(cleanRun[:24], "_")
 	}
-	tail := fmt.Sprintf("_%s_%s_%d", cleanRun, hex.EncodeToString(sum[:4]), n)
+	tail := fmt.Sprintf("_%s_%s_%s", cleanRun, hex.EncodeToString(sum[:4]), last)
 	if room := maxName - len(dbPrefix) - len(tail); len(cleanSuite) > room {
 		cleanSuite = cleanSuite[:max(room, 0)]
 	}
