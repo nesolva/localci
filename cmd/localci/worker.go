@@ -127,11 +127,7 @@ func cmdWorker(args []string, stdout, stderr io.Writer) int {
 		}
 		o.Machine, o.GateOptions = machine.New(machine.SystemClock), append(g, sched.WithShared(shared, logger.Printf))
 	}
-	err = worker.Run(ctx, o)
-	switch {
-	case errors.Is(err, worker.ErrRevoked):
-		return die(stderr, "localci worker:", exitInfra, err)
-	case err != nil:
+	if err = worker.Run(ctx, o); err != nil {
 		return die(stderr, "localci worker:", exitInfra, err)
 	}
 	return exitOK
