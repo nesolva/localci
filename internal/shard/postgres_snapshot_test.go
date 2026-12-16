@@ -22,7 +22,7 @@ func startPostgres(t *testing.T) *Postgres {
 	if out, err := exec.Command("docker", "run", "-d", "--rm", "--name", name, "-e", "POSTGRES_PASSWORD=test", "postgres:17").CombinedOutput(); err != nil {
 		t.Skipf("cannot start postgres: %v: %s", err, out)
 	}
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", name).Run() })
 	pg := &Postgres{Container: name}
 	deadline := time.Now().Add(60 * time.Second)
 	for {
