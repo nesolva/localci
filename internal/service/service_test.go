@@ -153,13 +153,17 @@ func (f *fakeLaunchd) manager(t *testing.T, slept *time.Duration) Manager {
 		Sleep: func(d time.Duration) { *slept += d }}
 }
 
-func TestStartLoadsThenKickstartsOnMac(t *testing.T) {
-	f := &fakeLaunchd{}
-	var slept time.Duration
-	m := f.manager(t, &slept)
+// install runs Install with start=true on a Mac backed by f and returns how long it slept.
+func (f *fakeLaunchd) install(t *testing.T) (r Result, slept time.Duration, err error) {
 	s := spec
 	s.LogDir = t.TempDir()
-	r, err := m.Install(s, true)
+	r, err = f.manager(t, &slept).Install(s, true)
+	return
+}
+
+func TestStartLoadsThenKickstartsOnMac(t *testing.T) {
+	f := &fakeLaunchd{}
+	r, slept, err := f.install(t)
 	if err != nil || !r.Started || !f.loaded {
 		t.Fatalf("Install: %+v %v\n%s", r, err, strings.Join(f.calls, "\n"))
 	}
@@ -183,11 +187,7 @@ func TestReinstallWaitsForTheOldServiceToUnload(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeLaunchd{loaded: true, lingers: tc.lingers, flaky: tc.flaky}
-			var slept time.Duration
-			m := f.manager(t, &slept)
-			s := spec
-			s.LogDir = t.TempDir()
-			r, err := m.Install(s, true)
+			r, slept, err := f.install(t)
 			if err != nil || !r.Started || !f.loaded {
 				t.Fatalf("Install: %+v %v\n%s", r, err, strings.Join(f.calls, "\n"))
 			}
@@ -200,11 +200,7 @@ func TestReinstallWaitsForTheOldServiceToUnload(t *testing.T) {
 
 func TestReinstallGivesUpWhenTheOldServiceNeverUnloads(t *testing.T) {
 	f := &fakeLaunchd{loaded: true, lingers: -1}
-	var slept time.Duration
-	m := f.manager(t, &slept)
-	s := spec
-	s.LogDir = t.TempDir()
-	_, err := m.Install(s, true)
+	_, slept, err := f.install(t)
 	if err == nil || !strings.Contains(err.Error(), "still loaded") {
 		t.Fatalf("want a still-loaded error, got %v", err)
 	}
