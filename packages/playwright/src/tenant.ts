@@ -2,7 +2,7 @@ import type { APIRequestContext, BrowserContext, Page, TestInfo } from "@playwri
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createFlowCaller, declaredFlows } from "./flows";
-import { relFile, testId } from "./ids";
+import { testIdOf } from "./ids";
 
 /**
  * Tenant isolation: with `isolation: tenant` every shard of a run shares one stack and one database, and the core
@@ -185,7 +185,7 @@ async function makeTenant(
   const known = { shard: Number(process.env.LOCALCI_SHARD) || 0, run: process.env.LOCALCI_RUN ?? "" } as Record<string, unknown>;
   const inputs = Object.fromEntries(Object.keys(def.inputs ?? {}).filter((k) => k in known).map((k) => [k, known[k]]));
   const call = createFlowCaller({
-    test: testId(info.project.name, relFile(info.config.rootDir, info.file), info.titlePath.slice(1)),
+    test: testIdOf(info),
     ...fx,
     api: process.env.LOCALCI_API,
     token: process.env.LOCALCI_HOOK_TOKEN,

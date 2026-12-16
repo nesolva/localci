@@ -1,10 +1,10 @@
-import { test as base, expect, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
+import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
 import * as fs from "node:fs";
 import { flowFixture, type FlowCaller } from "./flows";
 import { ARIA_ATTACHMENT, CONTEXT_ATTACHMENT, clip, excerpt, MAX_LIST, safeUrl, type FailureContext, type NetworkError } from "./failure-context";
 import { tenantFixture, type Tenant } from "./tenant";
 import { COVERAGE_ATTACHMENT, trackCoverage } from "./coverage";
-import { relFile, testId } from "./ids";
+import { testIdOf } from "./ids";
 import { locatorFromText, locatorTextFromMessage } from "./locator-text";
 
 const LANDMARKS = [
@@ -25,10 +25,6 @@ const LANDMARKS = [
   "@role='dialog'",
   "@role='region'",
 ].join(" or ");
-
-function id(info: TestInfo): string {
-  return testId(info.project.name, relFile(info.config.rootDir, info.file), info.titlePath.slice(1));
-}
 
 async function hook(kind: "begin" | "end", test: string) {
   const api = process.env.LOCALCI_API;
@@ -98,7 +94,7 @@ export const test = base.extend<{ _localci: void; flow: FlowCaller; tenant: Tena
     async ({ context }, use, info) => {
       const seen = { console: [] as string[], network: [] as NetworkError[] };
       watch(context, seen);
-      const test = id(info);
+      const test = testIdOf(info);
       await hook("begin", test);
       const stopCoverage = process.env.LOCALCI_REPORT ? await trackCoverage(context, test) : null;
       await use();
