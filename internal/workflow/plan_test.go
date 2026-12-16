@@ -21,10 +21,40 @@ jobs:
       - run: make lint
 `
 
+// planYAML plans one workflow stored as .github/workflows/ci.yml.
+func planYAML(ev Event, yml string) Result {
+	return PlanWorkflows("0123abc", ev, map[string][]byte{".github/workflows/ci.yml": []byte(yml)})
+}
+
+// gitRepo makes an initialised repository on main in a temp dir and returns its
+// path, a git runner and a file writer (relative path, content).
+func gitRepo(t *testing.T) (dir string, run func(args ...string), write func(p, content string)) {
+	t.Helper()
+	dir = t.TempDir()
+	run = func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write = func(p, content string) {
+		t.Helper()
+		full := filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-q", "-b", "main")
+	return dir, run, write
+}
+
 func planOne(t *testing.T, repo, yml string) map[string]Check {
 	t.Helper()
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: repo, Branch: "main"},
-		map[string][]byte{".github/workflows/ci.yml": []byte(yml)})
+	res := planYAML(Event{Name: "pull_request", Repo: repo, Branch: "main"}, yml)
 	out := map[string]Check{}
 	for _, c := range res.Checks {
 		out[c.Job] = c
@@ -163,25 +193,7 @@ func TestPlanFromGit(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
-	dir := t.TempDir()
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	write := func(p, content string) {
-		t.Helper()
-		full := filepath.Join(dir, p)
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	run("init", "-q", "-b", "main")
+	dir, run, write := gitRepo(t)
 	write(".github/workflows/build.yml", "name: build\non:\n  pull_request:\n    paths-ignore: ['docs/**']\njobs:\n  b:\n    runs-on: x\n    steps:\n      - run: make\n")
 	write("src/a.go", "package a\n")
 	run("add", "-A")

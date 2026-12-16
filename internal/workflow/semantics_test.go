@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,7 +12,7 @@ func stepCount(t *testing.T, yml string, ev Event) int {
 	if ev.Name == "" {
 		ev = Event{Name: "pull_request", Repo: "a/b", Branch: "main"}
 	}
-	res := PlanWorkflows("0123abc", ev, map[string][]byte{".github/workflows/ci.yml": []byte(yml)})
+	res := planYAML(ev, yml)
 	n := 0
 	for _, c := range res.Checks {
 		for _, s := range c.Steps {
@@ -74,7 +73,7 @@ func TestEmptyMatrixIsVisible(t *testing.T) {
 		"excluded cells": "os: [a]\n        exclude:\n          - os: a",
 	} {
 		yml := "on: pull_request\njobs:\n  b:\n    runs-on: x\n    strategy:\n      matrix:\n        " + m + "\n    steps:\n      - run: echo ran\n"
-		res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "a/b"}, map[string][]byte{".github/workflows/ci.yml": []byte(yml)})
+		res := planYAML(Event{Name: "pull_request", Repo: "a/b"}, yml)
 		if len(res.Checks) != 0 || len(res.Skipped) != 1 || res.Skipped[0].Job != "b" {
 			t.Errorf("%s: want one visible skip for job b, got %+v", name, res)
 		}
@@ -82,22 +81,8 @@ func TestEmptyMatrixIsVisible(t *testing.T) {
 }
 
 func TestChangedFilesCountsRenamedAwayFiles(t *testing.T) {
-	dir := t.TempDir()
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	run("init", "-q", "-b", "main")
-	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	body := strings.Repeat("line of content\n", 50)
-	if err := os.WriteFile(filepath.Join(dir, "src/a.go"), []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	dir, run, write := gitRepo(t)
+	write("src/a.go", strings.Repeat("line of content\n", 50))
 	run("add", "-A")
 	run("commit", "-q", "-m", "base")
 	run("checkout", "-q", "-b", "feature")
@@ -151,8 +136,7 @@ jobs:
     runs-on: x
     steps: [{run: echo gate}]
 `
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "acme/app", Branch: "main"},
-		map[string][]byte{".github/workflows/ci.yml": []byte(wf)})
+	res := planYAML(Event{Name: "pull_request", Repo: "acme/app", Branch: "main"}, wf)
 	var ran []string
 	for _, c := range res.Checks {
 		ran = append(ran, c.Job)
@@ -188,8 +172,7 @@ jobs:
     runs-on: x
     steps: [{run: echo test}]
 `
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "acme/app", Branch: "main"},
-		map[string][]byte{".github/workflows/ci.yml": []byte(wf)})
+	res := planYAML(Event{Name: "pull_request", Repo: "acme/app", Branch: "main"}, wf)
 	if len(res.Checks) != 1 || res.Checks[0].Job != "test" {
 		t.Fatalf("planned %+v, want only test", res.Checks)
 	}
@@ -219,8 +202,7 @@ jobs:
   lint:
     uses: acme/shared/.github/workflows/lint.yml@main
 `
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "acme/app", Branch: "main"},
-		map[string][]byte{".github/workflows/ci.yml": []byte(wf)})
+	res := planYAML(Event{Name: "pull_request", Repo: "acme/app", Branch: "main"}, wf)
 	if len(res.Checks) != 1 || res.Checks[0].Job != "lint" || !strings.Contains(res.Checks[0].Unsupported, "reusable workflow") {
 		t.Errorf("planned %+v, want only lint, reported unsupported", res.Checks)
 	}
@@ -252,8 +234,7 @@ jobs:
     runs-on: x
     steps: [{run: echo after}]
 `
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "acme/app", Branch: "main"},
-		map[string][]byte{".github/workflows/ci.yml": []byte(wf)})
+	res := planYAML(Event{Name: "pull_request", Repo: "acme/app", Branch: "main"}, wf)
 	got := map[string]bool{}
 	for _, s := range res.Skipped {
 		got[s.Job] = s.Undecided
@@ -293,8 +274,7 @@ jobs:
 `
 	plan := func(head string) Check {
 		t.Helper()
-		res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "acme/app", Branch: "main", PR: 7, HeadBranch: head},
-			map[string][]byte{".github/workflows/ci.yml": []byte(wf)})
+		res := planYAML(Event{Name: "pull_request", Repo: "acme/app", Branch: "main", PR: 7, HeadBranch: head}, wf)
 		if len(res.Checks) != 1 {
 			t.Fatalf("head %q: planned %+v, skipped %+v, want the job (its if: sees the real branch)", head, res.Checks, res.Skipped)
 		}
