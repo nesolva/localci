@@ -22,21 +22,11 @@ func TestRunAffectedExplainSaysWhyEachTest(t *testing.T) {
 		t.Skip("needs git")
 	}
 	repo := t.TempDir()
-	sh := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
 	for _, f := range []string{"public/cart.js", "public/pay.js", "tests/cart.spec.ts", "tests/pay.spec.ts"} {
 		os.MkdirAll(filepath.Dir(filepath.Join(repo, f)), 0o755)
 		os.WriteFile(filepath.Join(repo, f), []byte("old\n"), 0o644)
 	}
-	sh("init", "-q", "-b", "main")
-	sh("add", ".")
-	sh("commit", "-q", "-m", "first")
-	sh("remote", "add", "origin", "https://github.com/acme/web.git")
+	commitAll(t, repo, "first", "https://github.com/acme/web.git")
 	base, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 	if err != nil {
 		t.Fatal(err)

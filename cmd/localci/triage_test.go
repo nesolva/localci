@@ -90,21 +90,12 @@ func patched(t *testing.T, fork bool, propose string) (repo string, rep server.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	gitIn := func(dir string, args ...string) string {
-		cmd := osexec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...)
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	gitIn(repo, "init", "-q", "-b", "main")
+	gitIn(t, repo, "init", "-q", "-b", "main")
 	os.MkdirAll(filepath.Join(repo, "tests"), 0o755)
 	os.WriteFile(filepath.Join(repo, "tests/cart.spec.ts"), []byte(cartSpec), 0o644)
-	gitIn(repo, "add", "-A")
-	gitIn(repo, "commit", "-qm", "init")
-	head := gitIn(repo, "rev-parse", "HEAD")
+	gitIn(t, repo, "add", "-A")
+	gitIn(t, repo, "commit", "-qm", "init")
+	head := gitIn(t, repo, "rev-parse", "HEAD")
 
 	p, why := triage.BuildPatch(repo, filepath.Join(repo, "tests/cart.spec.ts")+":4", []string{"cart.spec.ts"},
 		triage.Fix{Method: "getByRole", Role: "button", From: "Remove", To: "Delete"})
@@ -285,11 +276,7 @@ func TestTriagePROnlyWhenTheSuiteProposesIt(t *testing.T) {
 		if out, err := osexec.Command("git", "init", "-q", "--bare", remote).CombinedOutput(); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
-		cmd := osexec.Command("git", "remote", "add", "origin", remote)
-		cmd.Dir = repo
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%v\n%s", err, out)
-		}
+		gitIn(t, repo, "remote", "add", "origin", remote)
 		t.Chdir(repo)
 		out, errOut, code := cli(t, fake(t, map[string]any{"GET /api/runs/42/triage": rep}), "triage", "42", "--pr")
 		if code != 0 {
@@ -305,7 +292,7 @@ func TestTriagePROnlyWhenTheSuiteProposesIt(t *testing.T) {
 				t.Errorf("gh args lack %q:\n%s", want, args)
 			}
 		}
-		cmd = osexec.Command("git", "--git-dir", remote, "rev-parse", "--verify", branch)
+		cmd := osexec.Command("git", "--git-dir", remote, "rev-parse", "--verify", branch)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("branch not pushed: %v\n%s", err, out)
 		}

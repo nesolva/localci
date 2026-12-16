@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,6 +17,27 @@ func writeConfig(t *testing.T, content string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// gitIn runs git in dir as a throwaway author and returns what it printed, trimmed.
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// commitAll makes repo a git checkout of everything in it on main, with origin set to remote.
+func commitAll(t *testing.T, repo, msg, remote string) {
+	t.Helper()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-q", "-m", msg)
+	gitIn(t, repo, "remote", "add", "origin", remote)
 }
 
 func TestConfigFlagOverridesFileAndShowsSource(t *testing.T) {

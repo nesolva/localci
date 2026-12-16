@@ -29,13 +29,7 @@ func suiteCheckout(t *testing.T, yaml string, affector suite.Affector) (string, 
 	if err := os.WriteFile(filepath.Join(repo, "a.spec.ts"), []byte("test\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"commit", "-q", "-m", "first"},
-		{"remote", "add", "origin", "https://github.com/acme/web.git"}} {
-		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
+	commitAll(t, repo, "first", "https://github.com/acme/web.git")
 	suites, err := suite.ParseYAML([]byte("suites:\n  e2e:\n    repos: [acme/web]\n" + yaml))
 	if err != nil {
 		t.Fatal(err)
