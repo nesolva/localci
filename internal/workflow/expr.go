@@ -191,9 +191,7 @@ func typedVal(n *yaml.Node) val {
 // object read the first time instead of reading it 2^n times. The objects are
 // only read afterwards, so sharing them is safe.
 func typedValIn(n *yaml.Node, seen map[*yaml.Node]*val) val {
-	if n != nil && n.Kind == yaml.AliasNode {
-		n = n.Alias
-	}
+	n = deref(n)
 	if n != nil && n.Kind == yaml.MappingNode {
 		if v, ok := seen[n]; ok {
 			if v == nil {
