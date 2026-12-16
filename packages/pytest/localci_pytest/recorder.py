@@ -15,6 +15,9 @@ from . import hooks
 from .ids import TITLE_SEP, Described, describe
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+# What a failure carries when the Python side collected no browser evidence (shared by every event: never mutated).
+_NO_EVIDENCE: Dict[str, Any] = {"aria": None, "console": [], "network": [], "screenshot": None, "trace": None}
 MAX_TEXT = 2000
 
 # The recorder of this process, or None when the plugin is inactive. `step()` talks to it.
@@ -240,17 +243,13 @@ class Recorder:
             "expected": expected,
             "actual": actual,
             "location": self._location(attempt, excinfo),
-            "aria": None,
-            "console": [],
-            "network": [],
-            "screenshot": None,
-            "trace": None,
+            **_NO_EVIDENCE,
         }
 
     def _bare_failure(self, attempt: _Attempt) -> Dict[str, Any]:
         return {
             "step": attempt.d.title, "message": "The test failed", "expected": None, "actual": None, "location": None,
-            "aria": None, "console": [], "network": [], "screenshot": None, "trace": None,
+            **_NO_EVIDENCE,
         }
 
     def _location(self, attempt: _Attempt, excinfo: Any) -> Optional[str]:
