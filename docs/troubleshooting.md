@@ -31,7 +31,8 @@ the tests it overlapped with. To check by hand, `localci run --suite <name> --gr
 
 ## No tests found
 
-The default listing command is `npx --no-install --offline localci-playwright list`. Run it in the repository: it needs
+The default listing command runs `node_modules/.bin/localci-playwright list` of the test repository, or
+`npx --no-install --offline localci-playwright list` when that file is not there. Run either in the repository: it needs
 `@nesolva/localci-playwright` installed as a dependency of that repository (the command never downloads it: without the package it stops with an error) and the Playwright config wrapped with `withLocalci`. A suite that uses another
 runner sets `test.list` to a command that prints one JSON object per line (`test`, `file`, `title`, `line`).
 
@@ -74,8 +75,9 @@ not be decided"), not a pass. When other checks pass, its description also says 
 `capacity.gate` is `warn` by default: nothing waits for the machine, and the serve log says what would have waited and
 why (`the machine would have made this wait (…)`). With `capacity.gate: on`, `localci queue` and `localci status` say why a
 run has not started, for example `waiting: load 21.3 is over 18.0` or `waiting: swapping out 31.6 MiB/s, over 20.0 for 20 s`.
-It starts by itself once the machine is calm again for a few seconds; nothing needs to be retried. `localci doctor` shows
-how `capacity.gate` is set.
+While it waits, `localci wait` and `localci run --wait` say the same on stderr, one line each time the kind of reason
+changes. It starts by itself once the machine is calm again for a few seconds; nothing needs to be retried.
+`localci doctor` shows how `capacity.gate` is set.
 
 If runs wait while the machine feels fine:
 

@@ -494,6 +494,12 @@ func (j *job) runStep(ctx context.Context, sid string, st workflow.Step, ws, con
 	for k, v := range st.Env {
 		env[k] = v
 	}
+	// A step on the host is inside the check's reservation; a container cannot see the machine's account.
+	if container == "" && j.held != nil {
+		if id := j.held.ID(); id != "" {
+			env["LOCALCI_LEASE"] = id
+		}
+	}
 	spec := exec.Spec{Dir: dir, Timeout: remaining, LogPath: filepath.Join(j.logDir, sid+".log")}
 	if container != "" {
 		spec.Cmd = exec.ExecLine(container, dir, shell, env, script)

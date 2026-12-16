@@ -120,7 +120,7 @@ func (ex *execution) prepare() error {
 		os.Remove(mark)
 		ex.emit(0, "prepare", "", "", map[string]any{"repo": p.Repo, "run": p.Run, "skipped": false})
 		log := filepath.Join(ex.logDir, fmt.Sprintf("prepare-%d.log", i+1))
-		res, err := exec.Run(ex.ctx, exec.Spec{Cmd: p.Run, Dir: ws, LogPath: log, KillGrace: 5 * time.Second})
+		res, err := exec.Run(ex.ctx, exec.Spec{Cmd: p.Run, Dir: ws, Env: ex.leaseEnv(), LogPath: log, KillGrace: 5 * time.Second})
 		if err != nil {
 			return err
 		}

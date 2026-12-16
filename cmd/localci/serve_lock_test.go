@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nesolva/localci/internal/machine/state"
 	"github.com/nesolva/localci/internal/server"
 )
 
@@ -22,7 +23,15 @@ func TestMain(m *testing.M) {
 	if os.Getenv("LOCALCI_TEST_AS_CLI") == "1" {
 		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 	}
-	os.Exit(m.Run())
+	// A serve or a worker that a test starts joins the machine's account: never the real one of whoever runs them.
+	dir, err := os.MkdirTemp("", "machine")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv(state.EnvDir, dir)
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 func freePort(t *testing.T) string {

@@ -27,6 +27,7 @@ type openGrant struct{}
 
 func (openGrant) Release()       {}
 func (openGrant) Observe(uint64) {}
+func (openGrant) ID() string     { return "" }
 
 const threeChecks = `name: CI
 on: [pull_request]

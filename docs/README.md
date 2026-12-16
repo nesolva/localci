@@ -7,6 +7,7 @@
 - [Isolation levels](isolation.md)
 - [Exploratory agent](explore.md)
 - [Workers](workers.md) (experimental)
+- [Leases](lease.md): any command waits in the same line before it runs
 - [Report protocol](protocol.md): how a test framework talks to localci
 - [Local API](api.md)
 - [Security model](security.md)

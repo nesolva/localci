@@ -32,6 +32,8 @@ type live struct {
 	gate   gate
 	swap   []swapPoint
 
+	shared *machineShare // the machine's account; nil when nothing is shared
+
 	stop chan struct{} // closed to end the loop; nil while no loop runs
 }
 
@@ -167,6 +169,9 @@ func (s *Scheduler) beginRead(docker bool) *readOp {
 	for _, w := range s.grants {
 		w.pending = w.observed
 	}
+	if m.shared != nil {
+		s.snapshot()
+	}
 	op := &readOp{done: make(chan struct{})}
 	m.op, m.probing = op, true
 	// The probe gets its own context: a waiter that gives up is no failure of the machine.
@@ -195,6 +200,9 @@ func (s *Scheduler) beginRead(docker bool) *readOp {
 		m.take(m.clock.Now(), r.smp, r.err, docker, s.cpus)
 		for _, w := range s.grants {
 			w.counted = w.pending
+		}
+		if m.shared != nil {
+			m.shared.counted = m.shared.pending
 		}
 		m.op = nil
 		s.mu.Unlock()
@@ -270,7 +278,8 @@ func (s *Scheduler) Room(own *Grant) (memory, docker machine.Value[uint64]) {
 	if !lim.availKnown {
 		return
 	}
-	var held, unused, usedDocker uint64
+	other := s.elsewhere()
+	held, unused, usedDocker := other.memory, other.unused, other.docker
 	for _, g := range s.grants {
 		if own == nil || g != own.w {
 			held += g.memory

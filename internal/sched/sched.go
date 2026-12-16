@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/nesolva/localci/internal/machine/state"
 )
 
 // Cost is what a piece of work needs while it runs.
@@ -77,6 +79,11 @@ type waiter struct {
 	granted bool
 	alone   bool // it was granted the whole machine
 	ready   chan struct{}
+
+	// With the machine's account (see WithShared): its place in the machine's line while it waits, and its
+	// reservation once it holds something. holdsAll is alone as the account says it.
+	ticket, booked *state.Held
+	holdsAll       bool
 
 	why    Why // while it waits
 	detail string
@@ -182,6 +189,7 @@ func (g *Grant) Observe(rss uint64) {
 	// An observation counts from the next reading on, for the readings made so far did not see this memory yet. A
 	// smaller one counts at once: that memory is free.
 	w.observed, w.pending, w.counted = rss, min(w.pending, rss), min(w.counted, rss)
+	g.s.publish(w)
 }
 
 // Correct books memory in place of what the grant reserved, once the work says what it needs. The work is already
@@ -211,6 +219,17 @@ func (g *Grant) Note() string { return g.w.note }
 
 // Warning is, in ModeWarn, what the machine would have made the request wait for. Empty when it would not have.
 func (g *Grant) Warning() string { return g.w.warning }
+
+// ID names the grant's reservation in the machine's account (see WithShared). Empty when none is written there: no
+// account, one that cannot be used, or after Release.
+func (g *Grant) ID() string {
+	g.s.mu.Lock()
+	defer g.s.mu.Unlock()
+	if g.w.booked == nil {
+		return ""
+	}
+	return g.w.booked.ID()
+}
 
 // Release gives the capacity back. Only the first call does anything.
 func (g *Grant) Release() {
@@ -265,6 +284,7 @@ func (s *Scheduler) AdmitGrant(ctx context.Context, r Request) (*Grant, error) {
 	g := &Grant{s: s, w: w}
 	select {
 	case <-w.ready:
+		s.written(ctx, w)
 		return g, nil
 	case <-ctx.Done():
 		s.mu.Lock()
@@ -296,6 +316,10 @@ func (s *Scheduler) release(w *waiter) {
 	if w.alone {
 		s.alone = false
 	}
+	if w.booked != nil {
+		w.booked.Release()
+		w.booked = nil
+	}
 	s.mu.Unlock()
 	s.pump(false)
 }
@@ -304,6 +328,10 @@ func (s *Scheduler) remove(w *waiter) {
 	for i, q := range s.queue {
 		if q == w {
 			s.queue = append(s.queue[:i], s.queue[i+1:]...)
+			if w.ticket != nil {
+				w.ticket.Release()
+				w.ticket = nil
+			}
 			return
 		}
 	}
@@ -352,7 +380,19 @@ func (h hold) ok() bool { return h.why == "" }
 // The caller holds mu.
 func (s *Scheduler) dispatch() {
 	m := s.live
-	var head hold
+	var (
+		head   hold
+		tx     *state.Tx
+		busy   bool
+		shared *machineShare
+	)
+	if m != nil {
+		shared = m.shared
+	}
+	if shared != nil && len(s.queue)+len(s.grants) > 0 {
+		tx, busy = s.look()
+		defer func() { s.settle(tx) }()
+	}
 	for len(s.queue) > 0 {
 		if s.alone {
 			head = hold{WhyQueued, "waiting for work that runs alone"}
@@ -369,6 +409,9 @@ func (s *Scheduler) dispatch() {
 		)
 		switch {
 		case s.gating():
+			if held = s.turn(w, busy); !held.ok() {
+				break
+			}
 			v := s.decide(w)
 			held, alone, note = v.hold, v.alone, v.note
 			if held.ok() && alone {
@@ -390,6 +433,19 @@ func (s *Scheduler) dispatch() {
 		if !held.ok() {
 			head = held
 			break
+		}
+		// Written before it starts, so that the others count it: when that fails, only work that runs by itself may.
+		w.holdsAll = alone
+		if tx != nil {
+			s.book(tx, w)
+			if s.gating() && shared.broken != nil && len(s.grants)+s.elsewhere().holders > 0 {
+				head = s.brokenHold()
+				break
+			}
+		}
+		if w.ticket != nil {
+			w.ticket.Release()
+			w.ticket = nil
 		}
 		s.queue = s.queue[1:]
 		s.usedMilli += w.milli
@@ -445,17 +501,25 @@ func (s *Scheduler) decide(w *waiter) verdict {
 	lim := s.limits()
 	v := verdict{lim: lim}
 	v.alone, v.note = s.runsAlone(w, lim)
+	other := s.elsewhere()
+	running := len(s.grants) + other.holders // on the whole machine
 	switch {
 	case m.gate.closed:
 		v.hold = hold{m.gate.why, m.gate.detail}
-	case m.failed && len(s.grants) > 0:
+	case m.shared != nil && m.shared.broken != nil && running > 0:
+		v.hold = s.brokenHold()
+	case other.unreadable != nil:
+		v.hold = hold{WhyProbe, unreadableText(other.unreadable)}
+	case other.alone:
+		v.hold = hold{WhyAlone, "another localci on this machine is running work that runs alone"}
+	case m.failed && running > 0:
 		first, _, _ := strings.Cut(m.err.Error(), "\n")
 		v.hold = hold{WhyProbe, "the machine could not be read, so work starts one at a time: " + first}
-	case m.memoryUnknown && !lim.memoryKnown && len(s.grants) > 0:
+	case m.memoryUnknown && !lim.memoryKnown && running > 0:
 		v.hold = hold{WhyProbe, "the machine's memory is unknown, so work starts one at a time"}
 	case v.alone:
 		switch {
-		case len(s.grants) > 0:
+		case running > 0:
 			v.hold = hold{WhyAlone, v.note}
 		case lim.availKnown && lim.avail < lim.reserve:
 			v.hold = hold{WhyMemory, fmt.Sprintf("%s free, %s must stay free", gib(lim.avail), gib(lim.reserve))}
@@ -464,6 +528,11 @@ func (s *Scheduler) decide(w *waiter) verdict {
 		v.hold = s.fit(w, lim)
 	}
 	return v
+}
+
+// brokenHold is what waits while the machine's account cannot be used.
+func (s *Scheduler) brokenHold() hold {
+	return hold{WhyProbe, "the machine's shared account cannot be used, so work starts one at a time: " + firstLine(s.live.shared.broken)}
 }
 
 // runsAlone says whether w takes the whole machine, and why.
@@ -481,14 +550,15 @@ func (s *Scheduler) runsAlone(w *waiter, lim limits) (bool, string) {
 
 // fit is the CPU, memory and Docker conditions for a request that fits the machine.
 func (s *Scheduler) fit(w *waiter, lim limits) hold {
-	if s.usedMilli+w.milli > s.cpus*1000 {
+	other := s.elsewhere()
+	if s.usedMilli+other.milli+w.milli > s.cpus*1000 {
 		return hold{WhyQueued, "waiting for CPUs"}
 	}
-	if lim.memCeilKnown && satAdd(s.usedMemory, w.memory) > lim.memCeil {
-		return hold{WhyMemory, fmt.Sprintf("needs %s, localci holds %s of the %s it may use", gib(w.memory), gib(s.usedMemory), gib(lim.memCeil))}
+	if used := satAdd(s.usedMemory, other.memory); lim.memCeilKnown && satAdd(used, w.memory) > lim.memCeil {
+		return hold{WhyMemory, fmt.Sprintf("needs %s, localci holds %s of the %s it may use", gib(w.memory), gib(used), gib(lim.memCeil))}
 	}
 	if lim.availKnown {
-		var unused uint64 // reserved by running work and not used yet
+		unused := other.unused // reserved by running work and not used yet
 		for _, g := range s.grants {
 			unused += satSub(g.memory, g.counted)
 		}
@@ -497,7 +567,7 @@ func (s *Scheduler) fit(w *waiter, lim limits) hold {
 				gib(w.memory), gib(lim.avail), gib(lim.reserve), gib(unused))}
 		}
 	}
-	return s.dockerHold(w, lim)
+	return s.dockerHold(w, lim, satAdd(s.usedDocker, other.docker))
 }
 
 // cut makes a request that runs alone hold what the machine has, no more. The caller holds mu.

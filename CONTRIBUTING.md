@@ -26,6 +26,17 @@ make ci-pytest                          # tests the pytest plugin in a virtualen
 For a quick loop, `go test ./internal/<package> -run <Name> -count=1` runs one test, and `go vet ./...` plus
 `gofmt -l .` cover most of the rest.
 
+The packages' tests run in parallel and some start containers. On a machine that does other heavy work, they can wait
+for room in the same line as your other localci work, with a [lease](docs/lease.md):
+
+```bash
+make test LEASE="localci lease --cpus 4 --mem 3GiB --label go-test --"
+```
+
+It needs a `localci` on your `PATH` (or name `bin/localci`, which `make build` writes) and no `serve`. A lease reserves
+what you say and limits nothing. In front of a few packages it is the same command:
+`localci lease --cpus 2 --mem 2GiB -- go test ./internal/server/`. Without `LEASE`, `make test` is plain `go test ./...`.
+
 If you change a setting, run `make generate` and commit `docs/config.md`; it is written from the schema and CI fails
 when it drifts.
 
