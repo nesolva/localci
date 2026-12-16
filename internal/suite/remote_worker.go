@@ -169,7 +169,7 @@ func (w *WorkerRunner) RunShard(ctx context.Context, rj RemoteJob, out WorkerOut
 		mem.hold(o)
 		defer mem.hold(nil) // nothing is told after this returns, and then the grant goes back
 	}
-	e, err := ex.openEnvIn(ctx, rj.Shard, ids, &mem)
+	e, err := ex.openEnvIn(ctx, rj.Shard, ids, &mem, rj.Gen)
 	if err != nil {
 		if ctx.Err() != nil {
 			return RemoteResult{}, ctx.Err()
