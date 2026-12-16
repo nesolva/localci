@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"net/http"
 	"sort"
 	"strings"
@@ -114,10 +115,7 @@ func (s *server) overview(w http.ResponseWriter, r *http.Request) {
 func (s *server) card(r *http.Request, run store.Run) (runCard, error) {
 	ctx := r.Context()
 	c := runCard{ID: run.ID, Suite: run.Suite, Trigger: run.Trigger, By: run.RequestedBy,
-		Started: run.Started, Preparing: run.State == store.StatePreparing}
-	if c.Started == 0 {
-		c.Started = run.Created
-	}
+		Started: cmp.Or(run.Started, run.Created), Preparing: run.State == store.StatePreparing}
 	c.Elapsed = fmtMS(s.now().UnixMilli() - c.Started)
 	shards, err := s.st.Shards(ctx, run.ID)
 	if err != nil {

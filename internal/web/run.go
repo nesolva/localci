@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"sort"
@@ -82,10 +83,7 @@ func (s *server) runPage(w http.ResponseWriter, r *http.Request, tab string) {
 	v := runView{Page: Page{Title: run.Suite + " " + shortID(run.ID), Run: run.ID, Live: !store.Terminal(run.State)}, R: run,
 		Active: !store.Terminal(run.State), Tab: tab}
 	v.Seq = s.seq(ctx)
-	v.Started = run.Started
-	if v.Started == 0 {
-		v.Started = run.Created
-	}
+	v.Started = cmp.Or(run.Started, run.Created)
 	if run.Finished > 0 && run.Started > 0 {
 		v.Duration = fmtMS(run.Finished - run.Started)
 	} else if v.Active {
@@ -200,11 +198,7 @@ func (s *server) layout(lanes []lane, byID map[string]store.Test, serial map[str
 	// A step still running reaches "now"; a finished run is as long as its last step.
 	var nowOff int64
 	if active {
-		base := run.Started
-		if base == 0 {
-			base = run.Created
-		}
-		nowOff = s.now().UnixMilli() - base
+		nowOff = s.now().UnixMilli() - cmp.Or(run.Started, run.Created)
 	}
 	type laneGroups struct {
 		label  string
