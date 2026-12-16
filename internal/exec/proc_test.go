@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -76,22 +75,6 @@ func TestProcessPipefail(t *testing.T) {
 	}
 }
 
-// alive reports whether pid is a running process. A zombie counts as gone: in a
-// container with no init process nothing reaps orphans, so they stay listed
-// as zombies although they have ended.
-func alive(pid int) bool {
-	if syscall.Kill(pid, 0) != nil {
-		return false
-	}
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		return true
-	}
-	s := string(b)
-	i := strings.LastIndex(s, ") ")
-	return i < 0 || i+2 >= len(s) || s[i+2] != 'Z'
-}
-
 // pidsGone reports whether both pids listed in file are gone within a few seconds.
 func pidsGone(t *testing.T, file string) bool {
 	t.Helper()
@@ -108,7 +91,7 @@ func pidsGone(t *testing.T, file string) bool {
 		gone := true
 		for _, s := range pids {
 			pid, _ := strconv.Atoi(s)
-			if alive(pid) {
+			if processAlive(pid) {
 				gone = false
 			}
 		}

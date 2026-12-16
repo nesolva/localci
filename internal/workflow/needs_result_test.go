@@ -67,8 +67,7 @@ jobs:
     runs-on: x
     steps: [{run: echo ok}]
 `
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "acme/shop", Branch: "main"},
-		map[string][]byte{".github/workflows/ci.yml": []byte(wf)})
+	res := planYAML(Event{Name: "pull_request", Repo: "acme/shop", Branch: "main"}, wf)
 	planned := map[string]bool{}
 	for _, c := range res.Checks {
 		planned[c.Job] = true
@@ -109,8 +108,7 @@ jobs:
     runs-on: x
     steps: [{run: echo b}]
 `
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "acme/shop", Branch: "main"},
-		map[string][]byte{".github/workflows/ci.yml": []byte(wf)})
+	res := planYAML(Event{Name: "pull_request", Repo: "acme/shop", Branch: "main"}, wf)
 	for _, s := range res.Skipped {
 		if s.Job == "b" && s.Undecided {
 			return
@@ -137,8 +135,7 @@ jobs:
       - run: echo ${{ needs.build.result }} ${{ contains(needs.*.result, 'success') }}
       - run: echo ${{ needs.*.result }}
 `
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "acme/shop", Branch: "main"},
-		map[string][]byte{".github/workflows/ci.yml": []byte(wf)})
+	res := planYAML(Event{Name: "pull_request", Repo: "acme/shop", Branch: "main"}, wf)
 	if len(res.Checks) != 2 {
 		t.Fatalf("planned %+v, skipped %+v", res.Checks, res.Skipped)
 	}
@@ -172,8 +169,7 @@ jobs:
         run: exit 1
       - run: echo ok
 `
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "acme/shop", Branch: "main"},
-		map[string][]byte{".github/workflows/ci.yml": []byte(wf)})
+	res := planYAML(Event{Name: "pull_request", Repo: "acme/shop", Branch: "main"}, wf)
 	var gate *Check
 	for i := range res.Checks {
 		if res.Checks[i].Job == "gate" {

@@ -33,8 +33,7 @@ jobs:
 // matrix.config.name resolves through the object values of include: and of an object axis, with GitHub's rules:
 // a missing key is null.
 func TestObjectMatrix(t *testing.T) {
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "a/b", Branch: "main"},
-		map[string][]byte{".github/workflows/ci.yml": []byte(objectMatrix)})
+	res := planYAML(Event{Name: "pull_request", Repo: "a/b", Branch: "main"}, objectMatrix)
 	byName := map[string]Check{}
 	for _, c := range res.Checks {
 		byName[c.Name] = c
@@ -87,8 +86,7 @@ jobs:
       - if: matrix.config.os == 'mac'
         run: echo mac-only
 `
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "a/b", Branch: "main"},
-		map[string][]byte{".github/workflows/ci.yml": []byte(yml)})
+	res := planYAML(Event{Name: "pull_request", Repo: "a/b", Branch: "main"}, yml)
 	var got []string
 	for _, c := range res.Checks {
 		got = append(got, c.Name+":"+strings.Repeat("s", len(c.Steps)))
@@ -119,8 +117,7 @@ jobs:
     steps:
       - run: echo ${{ matrix.cfg.base.name }}
 `
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "a/b", Branch: "main"},
-		map[string][]byte{".github/workflows/ci.yml": []byte(wf)})
+	res := planYAML(Event{Name: "pull_request", Repo: "a/b", Branch: "main"}, wf)
 	var loop, reuse []string
 	for _, c := range res.Checks {
 		for _, s := range c.Steps {
@@ -150,8 +147,7 @@ func TestMatrixAliasBomb(t *testing.T) {
 	b.WriteString("    steps:\n      - run: echo ${{ matrix.cfg.l.l.p }}\n")
 	done := make(chan Result, 1)
 	go func() {
-		done <- PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "a/b", Branch: "main"},
-			map[string][]byte{".github/workflows/ci.yml": []byte(b.String())})
+		done <- planYAML(Event{Name: "pull_request", Repo: "a/b", Branch: "main"}, b.String())
 	}()
 	select {
 	case res := <-done:

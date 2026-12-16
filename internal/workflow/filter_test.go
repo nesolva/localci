@@ -50,8 +50,7 @@ func TestBranchFilters(t *testing.T) {
 
 func TestPathsFilterOnWholeWorkflow(t *testing.T) {
 	yml := "on:\n  pull_request:\n    paths: ['**.go']\njobs:\n  b:\n    runs-on: x\n    steps:\n      - run: make\n"
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "a/b", Files: []string{"pkg/a.go"}},
-		map[string][]byte{".github/workflows/ci.yml": []byte(yml)})
+	res := planYAML(Event{Name: "pull_request", Repo: "a/b", Files: []string{"pkg/a.go"}}, yml)
 	if len(res.Checks) != 1 {
 		t.Errorf("**.go must select pkg/a.go, got %+v", res)
 	}
@@ -97,8 +96,7 @@ func TestInvalidFilterPatternPlansWithWarning(t *testing.T) {
 		"branches-ignore: ['[]']",
 	} {
 		yml := "on:\n  pull_request:\n    " + filter + "\njobs:\n  b:\n    runs-on: x\n    steps:\n      - run: make\n"
-		res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "a/b", Branch: "main", Files: []string{"a.go"}},
-			map[string][]byte{".github/workflows/ci.yml": []byte(yml)})
+		res := planYAML(Event{Name: "pull_request", Repo: "a/b", Branch: "main", Files: []string{"a.go"}}, yml)
 		if len(res.Checks) != 1 {
 			t.Errorf("%s: an invalid pattern must plan the check, got %+v", filter, res)
 			continue
