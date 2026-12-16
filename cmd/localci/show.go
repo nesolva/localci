@@ -97,10 +97,7 @@ func cmdShow(e *env, args []string) int {
 	if n := len(fl.Failures) - len(shown); n > 0 {
 		fmt.Fprintf(e.out, "%d more: localci show %s --all\n", n, id)
 	}
-	shards := detail.ShardList
-	if !all && len(shards) > listLines {
-		shards = shards[:listLines]
-	}
+	shards := capped(e, detail.ShardList)
 	for _, sh := range shards {
 		line := fmt.Sprintf("%s · %s", shardName(sh.Label, sh.N), sh.State)
 		if sh.LogPath != "" {

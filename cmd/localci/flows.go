@@ -24,17 +24,8 @@ func cmdFlows(e *env, _ []string) int {
 	if err := e.c.get("/api/flows", &l); err != nil {
 		return e.fail(err)
 	}
-	shown := l.Flows
-	if !flagOn(e, "all") && len(shown) > listLines {
-		shown = shown[:listLines]
-	}
-	for _, f := range shown {
-		if e.json {
-			e.emit("flow", f)
-		} else {
-			fmt.Fprintln(e.out, flowLine(f))
-		}
-	}
+	shown := capped(e, l.Flows)
+	emitOrPrint(e, "flow", shown, flowLine)
 	if e.json {
 		return exitOK
 	}
