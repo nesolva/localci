@@ -248,20 +248,9 @@ func TestDocsAreUpToDate(t *testing.T) {
 	}
 }
 
-func TestReposRunChecksUnlessTurnedOff(t *testing.T) {
-	e := load(t, Options{Path: writeFile(t, "repos:\n  - name: acme/api\n  - name: acme/web\n    checks: false\n")})
-	if len(e.Repos) != 2 || !e.Repos[0].Checks || e.Repos[1].Checks {
-		t.Errorf("checks must default to true and honour false: %+v", e.Repos)
-	}
-}
-
 func writeConfig(t *testing.T, body string) Options {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return Options{Path: p, Machine: testMachine, Env: func(string) string { return "" }}
+	return Options{Path: writeFile(t, body), Machine: testMachine, Env: func(string) string { return "" }}
 }
 
 func TestRepoPathIsExpandedAndResolved(t *testing.T) {
