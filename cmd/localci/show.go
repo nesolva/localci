@@ -64,6 +64,9 @@ func cmdShow(e *env, args []string) int {
 		for _, f := range shown {
 			e.emit("failure", f)
 		}
+		for _, p := range detail.Prepare {
+			e.emit("prepare", p)
+		}
 		for _, sh := range detail.ShardList {
 			e.emit("shard", sh)
 		}
@@ -96,6 +99,9 @@ func cmdShow(e *env, args []string) int {
 	}
 	if n := len(fl.Failures) - len(shown); n > 0 {
 		fmt.Fprintf(e.out, "%d more: localci show %s --all\n", n, id)
+	}
+	for _, p := range detail.Prepare {
+		fmt.Fprintln(e.out, prepareLine(p))
 	}
 	shards := detail.ShardList
 	if !all && len(shards) > listLines {
@@ -218,6 +224,18 @@ func failureText(f server.Failure, full bool) []string {
 		lines = lines[:failureLines]
 	}
 	return lines
+}
+
+// prepareLine is one prepare step: skipped, or ran and why (a run from before the reason was recorded says only ran).
+func prepareLine(p server.PrepareInfo) string {
+	did := "ran"
+	switch {
+	case p.Skipped:
+		did = "skipped"
+	case p.Reason != "":
+		did += ": " + printable(p.Reason)
+	}
+	return fmt.Sprintf("prepare · %s · %s · %s", printable(p.Repo), trim(p.Run, 80), did)
 }
 
 // shardName is how a shard is called: its label when it has one ("serial"), else its number.
