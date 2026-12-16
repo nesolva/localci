@@ -26,15 +26,20 @@ interface JsonSuite {
   suites?: JsonSuite[];
 }
 
-/** Runs `playwright test --list` and returns every test with its localci id. `args` are extra CLI args (`-c file`, a project…). */
-export function listTests(args: string[] = [], cwd = process.cwd()): ListedTest[] {
+/** Runs `playwright test --list` with the listing env set, so a config that calls `withLocalci` does not list again. */
+function runList(reporter: string, args: string[], cwd: string, extraEnv: Record<string, string> = {}) {
   const cli = require.resolve("@playwright/test/cli", { paths: [cwd] });
-  const r = spawnSync(process.execPath, [cli, "test", "--list", "--reporter=json", ...args], {
+  return spawnSync(process.execPath, [cli, "test", "--list", `--reporter=${reporter}`, ...args], {
     cwd,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
-    env: { ...process.env, [LISTING_ENV]: "1", LOCALCI_TESTS: "", LOCALCI_REPORT: "" },
+    env: { ...process.env, [LISTING_ENV]: "1", LOCALCI_TESTS: "", LOCALCI_REPORT: "", ...extraEnv },
   });
+}
+
+/** Runs `playwright test --list` and returns every test with its localci id. `args` are extra CLI args (`-c file`, a project…). */
+export function listTests(args: string[] = [], cwd = process.cwd()): ListedTest[] {
+  const r = runList("json", args, cwd);
   if (r.status !== 0 && !r.stdout) throw new Error(`playwright --list failed: ${r.stderr.trim() || `exit ${r.status}`}`);
   const json = JSON.parse(r.stdout) as { suites: JsonSuite[]; errors?: { message: string }[] };
   if (json.errors?.length) throw new Error(`playwright --list: ${json.errors[0].message}`);
@@ -107,15 +112,9 @@ export interface ListedFlow {
 
 /** The flows the test files declare: loads them the way `--list` does and collects what `defineFlow` wrote down. */
 export function listFlows(args: string[] = [], cwd = process.cwd()): ListedFlow[] {
-  const cli = require.resolve("@playwright/test/cli", { paths: [cwd] });
   const dump = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "localci-flows-")), "flows.ndjson");
   try {
-    const r = spawnSync(process.execPath, [cli, "test", "--list", "--reporter=null", ...args], {
-      cwd,
-      encoding: "utf8",
-      maxBuffer: 256 * 1024 * 1024,
-      env: { ...process.env, [LISTING_ENV]: "1", LOCALCI_TESTS: "", LOCALCI_REPORT: "", LOCALCI_FLOWS_DUMP: dump },
-    });
+    const r = runList("null", args, cwd, { LOCALCI_FLOWS_DUMP: dump });
     if (r.status !== 0) throw new Error(`playwright --list failed: ${r.stderr.trim() || `exit ${r.status}`}`);
     const seen = new Map<string, ListedFlow>();
     if (fs.existsSync(dump)) {
