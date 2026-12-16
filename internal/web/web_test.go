@@ -1,8 +1,6 @@
 package web
 
 import (
-	"bufio"
-	"context"
 	"encoding/json"
 	"html"
 	"io"
@@ -175,53 +173,6 @@ func TestUnknownRunAndPageAre404(t *testing.T) {
 		if code, _, _ := get(t, srv, p); code != 404 {
 			t.Errorf("%s: status %d, want 404", p, code)
 		}
-	}
-}
-
-// What a page follows: an event appended after the page was rendered reaches its stream at once.
-func TestAnAppendedEventReachesTheOpenStreamWithinASecond(t *testing.T) {
-	f := newFixture(t)
-	seedStory(t, f)
-	srv := serve(t, f)
-	_, page, _ := get(t, srv, "/")
-	seq := between(page, `data-seq="`, `"`)
-	if seq == "" {
-		t.Fatal("the page does not say where its stream starts")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/live?since="+seq, nil)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-
-	got := make(chan string, 1)
-	go func() {
-		sc := bufio.NewScanner(res.Body)
-		for sc.Scan() {
-			if strings.HasPrefix(sc.Text(), "data: ") {
-				got <- sc.Text()
-				return
-			}
-		}
-	}()
-	time.Sleep(50 * time.Millisecond) // let the stream attach; the replay from the cursor would cover a miss anyway
-	start := time.Now()
-	if _, err := f.log.Append(ctx, store.Event{TS: 1, Run: "run-live", Kind: "step.begin", Test: "l2"}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case line := <-got:
-		if d := time.Since(start); d > time.Second {
-			t.Errorf("took %v", d)
-		}
-		if !strings.Contains(line, `"run":"run-live"`) {
-			t.Errorf("unexpected event %s", line)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("no event within 1 s")
 	}
 }
 

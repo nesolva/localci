@@ -47,6 +47,23 @@ func (f *recordForge) statuses() []posted {
 	return append([]posted(nil), f.got...)
 }
 
+func skipWithoutGit(t *testing.T) {
+	t.Helper()
+	if _, err := osexec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+}
+
+// gitIn runs git in dir as a throwaway author and returns its trimmed output.
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := osexec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
 	st, err := store.Open(t.TempDir() + "/state.db")
@@ -93,22 +110,11 @@ func TestReportSeesARunThatEndedBeforeItStartedFollowing(t *testing.T) {
 // Handle must hand the trigger back to the watcher (ErrNotReady) without
 // posting anything, and consume it on the watcher's last attempt.
 func TestHandleLeavesAHeadGitHubHasNotCaughtUpWithToTheNextPoll(t *testing.T) {
-	if _, err := osexec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	skipWithoutGit(t)
 	src, data := t.TempDir(), t.TempDir()
-	git := func(args ...string) string {
-		t.Helper()
-		cmd := osexec.Command("git", append([]string{"-C", src, "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	git("init", "-q", "-b", "main")
-	git("commit", "-q", "--allow-empty", "-m", "old head")
-	git("update-ref", "refs/pull/1/head", git("rev-parse", "HEAD"))
+	gitIn(t, src, "init", "-q", "-b", "main")
+	gitIn(t, src, "commit", "-q", "--allow-empty", "-m", "old head")
+	gitIn(t, src, "update-ref", "refs/pull/1/head", gitIn(t, src, "rev-parse", "HEAD"))
 
 	st := openStore(t)
 	fg := &recordForge{}
