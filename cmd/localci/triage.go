@@ -198,11 +198,11 @@ func openPR(e *env, id string, rep server.TriageReport, tests []server.TriageTes
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cwd, _ := os.Getwd()
-	if _, root, err := triage.Check(ctx, cwd, *t.Patch, false); err != nil {
+	_, root, err := triage.Check(ctx, cwd, *t.Patch, false)
+	if err != nil {
 		return refuse(e, err)
-	} else {
-		cwd = root
 	}
+	cwd = root
 
 	short := t.Test
 	if len(short) > 8 {
@@ -286,8 +286,7 @@ func cmdFlaky(e *env) int {
 			e.emit("flaky", t)
 			continue
 		}
-		where := t.File
-		fmt.Fprintf(e.out, "%d runs · %s · %s\n", t.Runs, trim(t.Title, 80), where)
+		fmt.Fprintf(e.out, "%d runs · %s · %s\n", t.Runs, trim(t.Title, 80), t.File)
 	}
 	if len(l.Tests) == 0 && !e.json {
 		fmt.Fprintf(e.out, "no flaky tests in the last %d days\n", l.Days)

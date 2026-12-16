@@ -33,6 +33,25 @@ func init() {
 
 func flagOn(e *env, name string) bool { return e.fs.Lookup(name).Value.String() == "true" }
 
+// capped is the first listLines of items, or all of them with --all.
+func capped[T any](e *env, items []T) []T {
+	if !flagOn(e, "all") && len(items) > listLines {
+		return items[:listLines]
+	}
+	return items
+}
+
+// emitOrPrint writes each item as an NDJSON object of type typ with --json, and as its line otherwise.
+func emitOrPrint[T any](e *env, typ string, items []T, line func(T) string) {
+	for _, it := range items {
+		if e.json {
+			e.emit(typ, it)
+		} else {
+			fmt.Fprintln(e.out, line(it))
+		}
+	}
+}
+
 func cmdRuns(e *env, _ []string) int {
 	if flagOn(e, "flaky") {
 		return cmdFlaky(e)
@@ -50,17 +69,8 @@ func cmdRuns(e *env, _ []string) int {
 	if err := e.c.get("/api/runs?"+q.Encode(), &l); err != nil {
 		return e.fail(err)
 	}
-	shown := l.Runs
-	if !flagOn(e, "all") && len(shown) > listLines {
-		shown = shown[:listLines]
-	}
-	for _, r := range shown {
-		if e.json {
-			e.emit("run", r)
-		} else {
-			fmt.Fprintln(e.out, listLine(r))
-		}
-	}
+	shown := capped(e, l.Runs)
+	emitOrPrint(e, "run", shown, listLine)
 	if len(shown) == 0 && !e.json {
 		fmt.Fprintln(e.out, "no runs")
 	}
@@ -86,17 +96,8 @@ func cmdQueue(e *env, _ []string) int {
 	if err := e.c.get("/api/queue", &q); err != nil {
 		return e.fail(err)
 	}
-	shown := q.Runs
-	if !flagOn(e, "all") && len(shown) > listLines {
-		shown = shown[:listLines]
-	}
-	for _, r := range shown {
-		if e.json {
-			e.emit("run", r)
-		} else {
-			fmt.Fprintln(e.out, runLine(r))
-		}
-	}
+	shown := capped(e, q.Runs)
+	emitOrPrint(e, "run", shown, runLine)
 	if !e.json {
 		if len(q.Runs) == 0 {
 			fmt.Fprintln(e.out, "queue empty")
@@ -105,23 +106,13 @@ func cmdQueue(e *env, _ []string) int {
 			fmt.Fprintf(e.out, "%d more: localci queue --all\n", n)
 		}
 	}
-	others := q.Others
-	if !flagOn(e, "all") && len(others) > listLines {
-		others = others[:listLines]
-	}
-	e.holders(others, len(q.Others))
+	e.holders(capped(e, q.Others), len(q.Others))
 	return exitOK
 }
 
 // holders lists what other localci on this machine hold or wait for; total counts those not shown too.
 func (e *env) holders(shown []server.Holder, total int) {
-	for _, h := range shown {
-		if e.json {
-			e.emit("holder", h)
-		} else {
-			fmt.Fprintln(e.out, holderLine(h))
-		}
-	}
+	emitOrPrint(e, "holder", shown, holderLine)
 	if n := total - len(shown); n > 0 && !e.json {
 		fmt.Fprintf(e.out, "%d more on this machine: localci queue --all\n", n)
 	}
