@@ -3,6 +3,7 @@ package suite
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -98,7 +99,7 @@ func (s *Suite) checkTemplates() error {
 	dry := env{shard: 1, run: "0", dbName: "db", dbURL: "db",
 		port: func(string) (int, error) { return 1, nil },
 		dir: func(repo string) (string, error) {
-			if !s.hasRepo(repo) {
+			if !slices.Contains(s.Repos, repo) {
 				return "", fmt.Errorf("{{dir %q}}: repository is not in repos", repo)
 			}
 			return "/", nil

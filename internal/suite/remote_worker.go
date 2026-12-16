@@ -12,7 +12,6 @@ import (
 	"github.com/nesolva/localci/internal/config"
 	"github.com/nesolva/localci/internal/exec"
 	"github.com/nesolva/localci/internal/forge"
-	"github.com/nesolva/localci/internal/shard"
 	"github.com/nesolva/localci/internal/store"
 )
 
@@ -158,10 +157,7 @@ func (w *WorkerRunner) RunShard(ctx context.Context, rj RemoteJob, out WorkerOut
 	if wr.err != nil {
 		return RemoteResult{Error: trim(wr.err.Error(), 600)}, nil
 	}
-	ids := make([]shard.TestID, len(rj.Tests))
-	for i, t := range rj.Tests {
-		ids[i] = shard.TestID(t)
-	}
+	ids := testIDs(rj.Tests)
 	// One memWatch per shard, not the run's: a worker's run is shared by all its shards, and each has a grant of its
 	// own. The stack's services and the test command feed it.
 	var mem memWatch
@@ -184,13 +180,9 @@ func (w *WorkerRunner) RunShard(ctx context.Context, rj RemoteJob, out WorkerOut
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var shipErr error
-	var emu sync.Mutex
+	var first sync.Once
 	onErr := func(err error) {
-		emu.Lock()
-		if shipErr == nil {
-			shipErr = err
-		}
-		emu.Unlock()
+		first.Do(func() { shipErr = err })
 		cancel() // the primary stopped listening: nothing this shard does matters
 	}
 	rewrite := func(b []byte) []byte { return bytes.ReplaceAll(b, []byte(is.outDir), []byte(rj.OutDir)) }
@@ -209,9 +201,7 @@ func (w *WorkerRunner) RunShard(ctx context.Context, rj RemoteJob, out WorkerOut
 	stopReport()
 	stopLog()
 	e.measure(res)
-	emu.Lock()
-	err = shipErr
-	emu.Unlock()
+	err = shipErr // both shippers have stopped: nothing writes it any more
 	if err == nil {
 		err = out.Artifacts(is.outDir)
 	}
