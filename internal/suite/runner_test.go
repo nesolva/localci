@@ -29,22 +29,21 @@ func (g *rig) attempts(run string) []stored { return readAttempts(g.t, g.data, r
 
 func readAttempts(t *testing.T, dataDir, run string) []stored {
 	t.Helper()
-	g := struct{ t *testing.T }{t}
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, "store.db")+"?mode=ro")
 	if err != nil {
-		g.t.Fatal(err)
+		t.Fatal(err)
 	}
 	defer db.Close()
 	rows, err := db.Query(`SELECT test, status, shard, retry, COALESCE(evidence,'') FROM tests WHERE run=? ORDER BY rowid`, run)
 	if err != nil {
-		g.t.Fatal(err)
+		t.Fatal(err)
 	}
 	defer rows.Close()
 	var out []stored
 	for rows.Next() {
 		var s stored
 		if err := rows.Scan(&s.Test, &s.Status, &s.Shard, &s.Retry, &s.Evidence); err != nil {
-			g.t.Fatal(err)
+			t.Fatal(err)
 		}
 		out = append(out, s)
 	}
@@ -272,10 +271,7 @@ func TestPrepareRunsOnlyWhenItsKeyChanges(t *testing.T) {
 
 func TestCancelLeavesNothingRunning(t *testing.T) {
 	g := newRig(t, fakeSuite(""), []string{"hang1", "hang2"}, 4)
-	id, err := g.r.Submit(Request{Suite: "e2e", Heads: mainHead()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := mustSubmit(t, g, Request{Suite: "e2e", Heads: mainHead()})
 	waitFor(t, "both shards to hang", func() bool { return len(pidsIn(filepath.Join(g.shared, "pids"))) == 2 })
 	if len(g.dbFiles()) != 2 {
 		t.Fatalf("running shards should hold 2 databases, have %v", g.dbFiles())
@@ -302,10 +298,7 @@ func TestNewerRequestForTheSamePRSupersedes(t *testing.T) {
 	g := newRig(t, fakeSuite(""), []string{"hang1", "pass1"}, 4)
 	git(t, g.src, "update-ref", "refs/pull/5/head", "HEAD")
 
-	old, err := g.r.Submit(Request{Suite: "e2e", Heads: prHead(5)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	old := mustSubmit(t, g, Request{Suite: "e2e", Heads: prHead(5)})
 	waitFor(t, "the first run to hang", func() bool { return len(pidsIn(filepath.Join(g.shared, "pids"))) > 0 })
 	newer := g.run(Request{Suite: "e2e", Heads: prHead(5), Tests: Filter{IDs: []string{"pass1"}}})
 	g.mustPass(newer)
@@ -322,20 +315,11 @@ func TestNewerRequestSupersedesAQueuedRun(t *testing.T) {
 	git(t, g.src, "update-ref", "refs/pull/5/head", "HEAD")
 	git(t, g.src, "update-ref", "refs/pull/7/head", "HEAD")
 
-	busy, err := g.r.Submit(Request{Suite: "e2e", Heads: prHead(7)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	busy := mustSubmit(t, g, Request{Suite: "e2e", Heads: prHead(7)})
 	waitFor(t, "the other pull request's run to hang", func() bool { return len(pidsIn(filepath.Join(g.shared, "pids"))) > 0 })
 	only := Filter{IDs: []string{"pass1"}}
-	queued, err := g.r.Submit(Request{Suite: "e2e", Heads: prHead(5), Tests: only})
-	if err != nil {
-		t.Fatal(err)
-	}
-	newer, err := g.r.Submit(Request{Suite: "e2e", Heads: prHead(5), Tests: only})
-	if err != nil {
-		t.Fatal(err)
-	}
+	queued := mustSubmit(t, g, Request{Suite: "e2e", Heads: prHead(5), Tests: only})
+	newer := mustSubmit(t, g, Request{Suite: "e2e", Heads: prHead(5), Tests: only})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -466,10 +450,7 @@ func TestCapacityIsNeverExceeded(t *testing.T) {
 	var ids []string
 	for round := 0; round < 2; round++ {
 		for _, n := range names {
-			id, err := g.r.Submit(Request{Suite: n, Heads: mainHead()})
-			if err != nil {
-				t.Fatal(err)
-			}
+			id := mustSubmit(t, g, Request{Suite: n, Heads: mainHead()})
 			ids = append(ids, id)
 		}
 	}
@@ -497,10 +478,7 @@ func TestExclusiveSuiteRunsAlone(t *testing.T) {
 	g := newRig(t, yaml, []string{"pass1", "pass2"}, 4)
 	var ids []string
 	for _, n := range []string{"small", "big", "small"} {
-		id, err := g.r.Submit(Request{Suite: n, Heads: mainHead()})
-		if err != nil {
-			t.Fatal(err)
-		}
+		id := mustSubmit(t, g, Request{Suite: n, Heads: mainHead()})
 		ids = append(ids, id)
 	}
 	for _, id := range ids {
@@ -624,10 +602,7 @@ func TestListingNothingWithoutAFilterFails(t *testing.T) {
 
 func TestCancelledInvocationLeavesNoTestRunning(t *testing.T) {
 	g := newRig(t, fakeSuite(""), []string{"hang1"}, 4)
-	id, err := g.r.Submit(Request{Suite: "e2e", Heads: mainHead()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := mustSubmit(t, g, Request{Suite: "e2e", Heads: mainHead()})
 	waitFor(t, "the test to start", func() bool { return len(pidsIn(filepath.Join(g.shared, "pids"))) > 0 })
 	if !g.r.Cancel(id) {
 		t.Fatal("run is not active")
@@ -650,10 +625,7 @@ func TestTimeoutDoesNotCountTimeSpentWaitingForCapacity(t *testing.T) {
 		yaml += strings.Replace(strings.TrimPrefix(fakeSuite(extra), "suites:\n"), "  e2e:", "  "+n+":", 1)
 	}
 	g := newRig(t, "suites:\n"+yaml, []string{"slow1", "pass1"}, 4)
-	bigID, err := g.r.Submit(Request{Suite: "big", Heads: mainHead(), Tests: Filter{IDs: []string{"slow1"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	bigID := mustSubmit(t, g, Request{Suite: "big", Heads: mainHead(), Tests: Filter{IDs: []string{"slow1"}}})
 	waitFor(t, "the exclusive run to start", func() bool {
 		run, err := g.st.Run(context.Background(), bigID)
 		return err == nil && run.State == store.StateRunning

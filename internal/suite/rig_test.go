@@ -128,20 +128,19 @@ func prHead(pr int) []Head {
 // run submits and waits for the run to end.
 func (g *rig) run(req Request) store.Run {
 	g.t.Helper()
-	id, err := g.r.Submit(req)
-	if err != nil {
-		g.t.Fatal(err)
-	}
-	return g.wait(id)
+	return g.wait(mustSubmit(g.t, g, req))
 }
 
-func (g *rig) wait(id string) store.Run {
+func (g *rig) wait(id string) store.Run { return g.waitWithin(id, 90*time.Second) }
+
+// waitWithin waits for a run, failing fast instead of at the rig's 90 s: a deadlocked run must read as one.
+func (g *rig) waitWithin(id string, d time.Duration) store.Run {
 	g.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
 	run, err := g.r.Wait(ctx, id)
 	if err != nil {
-		g.t.Fatalf("run %s: %v", id, err)
+		g.t.Fatalf("run %s did not finish in %s: %v", id, d, err)
 	}
 	return run
 }

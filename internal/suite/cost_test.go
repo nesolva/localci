@@ -285,10 +285,7 @@ func TestSuiteThatDeclaresItsCostAsksForNoMore(t *testing.T) {
 			}
 			defer busy.Release()
 
-			id, err := g.r.Submit(Request{Suite: "e2e", Heads: mainHead()})
-			if err != nil {
-				t.Fatal(err)
-			}
+			id := mustSubmit(t, g, Request{Suite: "e2e", Heads: mainHead()})
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			run, err := g.r.Wait(ctx, id)

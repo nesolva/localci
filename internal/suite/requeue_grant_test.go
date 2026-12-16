@@ -31,28 +31,10 @@ func lostWorker(t *testing.T) *fakeRemote {
 	return fr
 }
 
-// waitWithin waits for a run, failing fast instead of at the rig's 90 s: a deadlocked requeue must read as one.
-func (g *rig) waitWithin(id string, d time.Duration) store.Run {
-	g.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), d)
-	defer cancel()
-	run, err := g.r.Wait(ctx, id)
-	if err != nil {
-		g.t.Fatalf("run %s did not finish in %s (a requeued shard waiting on its own run's grant?): %v", id, d, err)
-	}
-	return run
-}
-
 func runBehind(t *testing.T, g *rig) {
 	t.Helper()
-	first, err := g.r.Submit(Request{Suite: "e2e", Heads: mainHead()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := g.r.Submit(Request{Suite: "next", Heads: mainHead()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	first := mustSubmit(t, g, Request{Suite: "e2e", Heads: mainHead()})
+	second := mustSubmit(t, g, Request{Suite: "next", Heads: mainHead()})
 	g.mustPass(g.waitWithin(first, 40*time.Second))
 	g.mustPass(g.waitWithin(second, 40*time.Second))
 }
@@ -110,10 +92,7 @@ func TestRequeuedShardAllRemote(t *testing.T) {
 
 func mustSubmit(t *testing.T, g *rig, req Request) string {
 	t.Helper()
-	id, err := g.r.Submit(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := mustSubmit(t, g, req)
 	return id
 }
 
