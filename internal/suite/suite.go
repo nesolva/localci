@@ -5,7 +5,8 @@ package suite
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -356,13 +357,8 @@ func parseTimeout(v any) (time.Duration, error) {
 
 // FromConfig parses every entry of config's `suites` mapping, in name order.
 func FromConfig(m map[string]any) ([]*Suite, error) {
-	names := make([]string, 0, len(m))
-	for n := range m {
-		names = append(names, n)
-	}
-	sort.Strings(names)
 	var out []*Suite
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(m)) {
 		b, err := yaml.Marshal(m[name])
 		if err != nil {
 			return nil, fmt.Errorf("suites.%s: %w", name, err)
@@ -389,14 +385,4 @@ func ParseYAML(data []byte) ([]*Suite, error) {
 		return nil, err
 	}
 	return FromConfig(doc.Suites)
-}
-
-// Repo returns the position of repo in the suite, or -1.
-func (s *Suite) hasRepo(repo string) bool {
-	for _, r := range s.Repos {
-		if r == repo {
-			return true
-		}
-	}
-	return false
 }

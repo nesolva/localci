@@ -270,6 +270,15 @@ func idStrings(ids []shard.TestID) []string {
 	return out
 }
 
+// testIDs is idStrings the other way round.
+func testIDs(ss []string) []shard.TestID {
+	out := make([]shard.TestID, len(ss))
+	for i, s := range ss {
+		out[i] = shard.TestID(s)
+	}
+	return out
+}
+
 func joinIDs(ids []shard.TestID) string {
 	var b strings.Builder
 	for _, id := range ids {

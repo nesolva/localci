@@ -178,7 +178,7 @@ func (r *Runner) Submit(req Request) (string, error) {
 		return "", fmt.Errorf("unknown suite %q", req.Suite)
 	}
 	for _, h := range req.Heads {
-		if !s.hasRepo(h.Repo) {
+		if !slices.Contains(s.Repos, h.Repo) {
 			return "", fmt.Errorf("suite %s has no repository %q", s.Name, h.Repo)
 		}
 	}
