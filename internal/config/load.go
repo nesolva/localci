@@ -327,7 +327,7 @@ func (l *loader) setNode(f *Field, n *yaml.Node) {
 	}
 	l.where[f.Key] = Error{File: l.file, Line: n.Line, Field: f.Key}
 	switch f.Kind {
-	case kMap:
+	case kMap, kSection:
 		if n.Kind != yaml.MappingNode {
 			l.fileErr(n, f.Key, "expected a mapping")
 			return
@@ -337,25 +337,17 @@ func (l *loader) setNode(f *Field, n *yaml.Node) {
 			l.fileErr(n, f.Key, "%v", err)
 			return
 		}
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			if err := CheckSuiteName(n.Content[i].Value); err != nil {
-				l.fileErr(n.Content[i], f.Key, "%v", err)
-				return
+		if f.Kind == kMap {
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				if err := CheckSuiteName(n.Content[i].Value); err != nil {
+					l.fileErr(n.Content[i], f.Key, "%v", err)
+					return
+				}
 			}
+			l.cfg.Suites = m
+		} else {
+			l.cfg.Explore = m
 		}
-		l.cfg.Suites = m
-		l.set(f, SourceFile, false)
-	case kSection:
-		if n.Kind != yaml.MappingNode {
-			l.fileErr(n, f.Key, "expected a mapping")
-			return
-		}
-		m := map[string]any{}
-		if err := n.Decode(&m); err != nil {
-			l.fileErr(n, f.Key, "%v", err)
-			return
-		}
-		l.cfg.Explore = m
 		l.set(f, SourceFile, false)
 	case kRepos:
 		l.setRepos(f, n)
