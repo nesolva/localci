@@ -92,7 +92,10 @@ func TestRequeuedShardAllRemote(t *testing.T) {
 
 func mustSubmit(t *testing.T, g *rig, req Request) string {
 	t.Helper()
-	id := mustSubmit(t, g, req)
+	id, err := g.r.Submit(req)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return id
 }
 
