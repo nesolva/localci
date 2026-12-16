@@ -2,11 +2,10 @@ package triage_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	osexec "os/exec"
 	"path/filepath"
 	"strconv"
@@ -28,21 +27,6 @@ import (
 // runner. It needs `npm install` at the repository root and `npm run build` in packages/playwright. Each run
 // takes about a minute and a half.
 
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	wd, _ := os.Getwd()
-	root := filepath.Join(wd, "..", "..")
-	for _, need := range []string{"node_modules/.bin/localci-playwright", "packages/playwright/dist/cli.js", "examples/acme-shop/package.json"} {
-		if _, err := os.Stat(filepath.Join(root, need)); err != nil {
-			t.Skipf("sample suite needs %s (npm install; npm run build -w packages/playwright): %v", need, err)
-		}
-	}
-	if _, err := osexec.LookPath("node"); err != nil {
-		t.Skip("sample suite needs Node")
-	}
-	return root
-}
-
 var git = testkit.Git
 
 type sampleEnv struct {
@@ -57,50 +41,14 @@ type sampleEnv struct {
 // test environment and the suite's `triage` key.
 func newSample(t *testing.T, testEnv map[string]string, triageYAML string) *sampleEnv {
 	t.Helper()
-	root := repoRoot(t)
-	src, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	root := testkit.ShopRoot(t)
+	g := &sampleEnv{t: t, src: testkit.CopyShop(t, root, nil), data: t.TempDir()}
+	testEnv = maps.Clone(testEnv)
+	if testEnv == nil {
+		testEnv = map[string]string{}
 	}
-	if err := os.CopyFS(src, os.DirFS(filepath.Join(root, "examples", "acme-shop"))); err != nil {
-		t.Fatal(err)
-	}
-	os.RemoveAll(filepath.Join(src, "node_modules"))
-	git(t, src, "init", "-q", "-b", "main")
-	git(t, src, "add", "-A")
-	git(t, src, "commit", "-q", "-m", "sample")
-
-	g := &sampleEnv{t: t, src: src, data: t.TempDir()}
-	settings := filepath.Join(t.TempDir(), "global-settings.json")
-	env := map[string]string{"PORT": `{{port "web"}}`, "DB_PATH": "{{db.url}}", "ACME_GLOBAL_SETTINGS": settings}
-	for k, v := range testEnv {
-		env[k] = v
-	}
-	envYAML := ""
-	for k, v := range env {
-		b, _ := json.Marshal(v)
-		envYAML += fmt.Sprintf("        %s: %s\n", k, b)
-	}
-	yaml := fmt.Sprintf(`suites:
-  shop:
-    repos: [acme/shop]
-    prepare:
-      - repo: acme/shop
-        run: 'ln -sfn %s/node_modules node_modules'
-        cache_key: [package.json]
-        keep: [node_modules]
-    database:
-      driver: command
-      template: {seed: "echo '{\"tenants\":{}}' > {{db.url}}"}
-      create: "cp {{template}} {{name}}"
-      drop: "rm -f {{name}}"
-    test:
-      repo: acme/shop
-      run: npx playwright test
-      env:
-%s    shards: 2
-    timeout: 10m
-%s`, root, envYAML, triageYAML)
+	testEnv["ACME_GLOBAL_SETTINGS"] = filepath.Join(t.TempDir(), "global-settings.json")
+	yaml := testkit.ShopSuiteYAML(root, testEnv, false, "    shards: 2\n    timeout: 10m\n"+triageYAML)
 	suites, err := suite.ParseYAML([]byte(yaml))
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +61,7 @@ func newSample(t *testing.T, testEnv map[string]string, triageYAML string) *samp
 	var hooks http.Handler
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hooks.ServeHTTP(w, r) }))
 	g.r, err = suite.New(suite.Deps{Store: g.st, Log: event.NewLog(g.st, event.NewBus()), Sched: sched.New(3, 0),
-		DataDir: g.data, Suites: suites, RepoURL: func(string) string { return src }, API: api.URL})
+		DataDir: g.data, Suites: suites, RepoURL: func(string) string { return g.src }, API: api.URL})
 	if err != nil {
 		t.Fatal(err)
 	}

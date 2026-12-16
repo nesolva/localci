@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http/httptest"
 	"os"
-	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,26 +18,11 @@ import (
 	"github.com/nesolva/localci/internal/forge"
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
+	"github.com/nesolva/localci/internal/testkit"
 )
 
 // The sample suite is the real thing: the Playwright package and the example shop app, driven through the
 // runner. It needs `npm install` at the repository root and `npm run build` in packages/playwright.
-
-// repoRoot finds the repository root from the test's directory.
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	wd, _ := os.Getwd()
-	root := filepath.Join(wd, "..", "..")
-	for _, need := range []string{"node_modules/.bin/localci-playwright", "packages/playwright/dist/cli.js", "examples/acme-shop/package.json"} {
-		if _, err := os.Stat(filepath.Join(root, need)); err != nil {
-			t.Skipf("sample suite needs %s (npm install; npm run build -w packages/playwright): %v", need, err)
-		}
-	}
-	if _, err := osexec.LookPath("node"); err != nil {
-		t.Skip("sample suite needs Node")
-	}
-	return root
-}
 
 // sampleSlowMS is how long every page of the sample app waits, so that test time dominates the fixed costs of
 // starting a shard.
@@ -63,47 +48,17 @@ func newSample(t *testing.T, shards int, testEnv map[string]string) *sampleEnv {
 // newSampleWith is newSample with extra suite lines (indented four spaces) added to the suite.
 func newSampleWith(t *testing.T, shards int, testEnv map[string]string, extra string) *sampleEnv {
 	t.Helper()
-	root := repoRoot(t)
-	src := t.TempDir()
-	if err := os.CopyFS(src, os.DirFS(filepath.Join(root, "examples", "acme-shop"))); err != nil {
-		t.Fatal(err)
-	}
-	os.RemoveAll(filepath.Join(src, "node_modules"))
-	git(t, src, "init", "-q", "-b", "main")
-	git(t, src, "add", "-A")
-	git(t, src, "commit", "-q", "-m", "sample")
+	root := testkit.ShopRoot(t)
+	src := testkit.CopyShop(t, root, nil)
 
 	g := &sampleEnv{t: t, data: t.TempDir(), settings: filepath.Join(t.TempDir(), "global-settings.json")}
-	env := map[string]string{"PORT": `{{port "web"}}`, "DB_PATH": "{{db.url}}", "ACME_GLOBAL_SETTINGS": g.settings}
-	for k, v := range testEnv {
-		env[k] = v
+	testEnv = maps.Clone(testEnv) // ACME_GLOBAL_SETTINGS: the file the stack must share with the tests
+	if testEnv == nil {
+		testEnv = map[string]string{}
 	}
-	extra = strings.ReplaceAll(extra, "@SETTINGS@", g.settings) // the global settings file the stack must share with the tests
-	envYAML := ""
-	for k, v := range env {
-		b, _ := json.Marshal(v)
-		envYAML += fmt.Sprintf("        %s: %s\n", k, b)
-	}
-	yaml := fmt.Sprintf(`suites:
-  shop:
-    repos: [acme/shop]
-    prepare:
-      - repo: acme/shop
-        run: 'ln -sfn %s/node_modules node_modules'
-        cache_key: [package.json]
-        keep: [node_modules]
-    database:
-      driver: command
-      template: {seed: "echo '{\"tenants\":{}}' > {{db.url}}"}
-      create: "cp {{template}} {{name}}"
-      drop: "rm -f {{name}}"
-    test:
-      repo: acme/shop
-      run: npx playwright test
-      env:
-%s    shards: %d
-    timeout: 10m
-%s`, root, envYAML, shards, extra)
+	testEnv["ACME_GLOBAL_SETTINGS"] = g.settings
+	extra = strings.ReplaceAll(extra, "@SETTINGS@", g.settings)
+	yaml := testkit.ShopSuiteYAML(root, testEnv, false, fmt.Sprintf("    shards: %d\n    timeout: 10m\n%s", shards, extra))
 	suites, err := ParseYAML([]byte(yaml))
 	if err != nil {
 		t.Fatal(err)

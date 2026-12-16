@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	osexec "os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -43,22 +42,8 @@ type rig struct {
 }
 
 func newSample(t *testing.T) *sample {
-	wd, _ := os.Getwd()
-	root := filepath.Join(wd, "..", "..")
-	for _, need := range []string{"node_modules/.bin/localci-playwright", "packages/playwright/dist/cli.js", "examples/acme-shop/flows/login.ts"} {
-		if _, err := os.Stat(filepath.Join(root, need)); err != nil {
-			t.Skipf("sample needs %s (npm install; npm run build -w packages/playwright): %v", need, err)
-		}
-	}
-	if _, err := osexec.LookPath("node"); err != nil {
-		t.Skip("sample needs Node")
-	}
-	s := &sample{t: t, root: root, src: t.TempDir(), rigs: map[string]*rig{}}
-	s.marker = filepath.Join(t.TempDir(), "refuse-once")
-	if err := os.CopyFS(s.src, os.DirFS(filepath.Join(root, "examples", "acme-shop"))); err != nil {
-		t.Fatal(err)
-	}
-	os.RemoveAll(filepath.Join(s.src, "node_modules"))
+	root := testkit.ShopRoot(t, "examples/acme-shop/flows/login.ts")
+	overlay := map[string]string{}
 	for from, to := range map[string]string{
 		"create-order.ts": "flows/create-order.ts", "session.ts": "flows/session.ts",
 		"memo.spec.ts": "tests/memo.spec.ts", "memo-verify.spec.ts": "tests/memo-verify.spec.ts"} {
@@ -66,14 +51,10 @@ func newSample(t *testing.T) *sample {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(s.src, to), b, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		overlay[to] = string(b)
 	}
-	git(t, s.src, "init", "-q", "-b", "main")
-	git(t, s.src, "add", "-A")
-	git(t, s.src, "commit", "-q", "-m", "sample")
-	return s
+	return &sample{t: t, root: root, src: testkit.CopyShop(t, root, overlay), marker: filepath.Join(t.TempDir(), "refuse-once"),
+		rigs: map[string]*rig{}}
 }
 
 // rig makes a runner of its own (its own data directory, so its checkpoints and learned prefixes are its own);
@@ -84,31 +65,8 @@ func (s *sample) rig(name, extra string) *rig {
 		return g
 	}
 	data := t.TempDir()
-	yaml := fmt.Sprintf(`suites:
-  shop:
-    repos: [acme/shop]
-    prepare:
-      - repo: acme/shop
-        run: 'ln -sfn %s/node_modules node_modules'
-        cache_key: [package.json]
-        keep: [node_modules]
-    database:
-      driver: command
-      template: {seed: "echo '{\"tenants\":{}}' > {{db.url}}"}
-      create: "cp {{template}} {{name}}"
-      drop: "rm -f {{name}}"
-      snapshot: "cp {{template}} {{name}}"
-    test:
-      repo: acme/shop
-      run: npx playwright test
-      env:
-        PORT: "{{port \"web\"}}"
-        DB_PATH: "{{db.url}}"
-        SLOW_MS: "1000"
-        VERIFY_FAIL_MARKER: %s
-    shards: 4
-    timeout: 15m
-%s`, s.root, s.marker, extra)
+	yaml := testkit.ShopSuiteYAML(s.root, map[string]string{"SLOW_MS": "1000", "VERIFY_FAIL_MARKER": s.marker}, true,
+		"    shards: 4\n    timeout: 15m\n"+extra)
 	suites, err := suite.ParseYAML([]byte(yaml))
 	if err != nil {
 		t.Fatal(err)
