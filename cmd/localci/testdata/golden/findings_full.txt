@@ -1,9 +1,9 @@
-#2 high  pay button stays disabled  (run 7, Nov 14 22:15)  goal: buy something
+#2 high  pay button stays disabled  (run 7, <time>)  goal: buy something
     1. open cart
     2. click "Pay"
     screenshot: /data/runs/7/shot.png
     draft test: /data/runs/7/draft.spec.ts
-#1 high  pay button stays disabled  (run 7, Nov 14 22:14)  goal: buy something
+#1 high  pay button stays disabled  (run 7, <time>)  goal: buy something
     1. open cart
     2. click "Pay"
     screenshot: /data/runs/7/shot.png

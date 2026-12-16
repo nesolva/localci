@@ -5,22 +5,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nesolva/localci/internal/explore"
 	"github.com/nesolva/localci/internal/server"
 	"github.com/nesolva/localci/internal/store"
 )
 
-// utc makes the finding times print the same on every machine.
-func utc(t *testing.T) {
-	t.Helper()
-	old := time.Local
-	time.Local = time.UTC
-	t.Cleanup(func() { time.Local = old })
-}
+// findingTime is the local time a finding prints; the golden holds a placeholder so it does not depend on the zone.
+var findingTime = regexp.MustCompile(`, [A-Z][a-z]{2} \d{1,2} \d\d:\d\d\)`)
 
 func noEstimateRun() server.Run {
 	r := queuedRun()
@@ -46,7 +41,6 @@ func findingsFixture(n int) explore.List {
 
 // The commands that print lists and one-liners keep their text and their NDJSON.
 func TestGoldenFindingsEtaExplore(t *testing.T) {
-	utc(t)
 	few, many := findingsFixture(2), findingsFixture(12)
 	url := fake(t, map[string]any{
 		"GET /api/findings?limit=11":                 many,
@@ -78,7 +72,7 @@ func TestGoldenFindingsEtaExplore(t *testing.T) {
 			if code != 0 {
 				t.Errorf("exit %d (stderr: %s)", code, errb)
 			}
-			golden(t, c.name, out)
+			golden(t, c.name, findingTime.ReplaceAllString(out, ", <time>)"))
 		})
 	}
 }
