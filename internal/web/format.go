@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -82,19 +83,11 @@ func firstLine(s string) string {
 }
 
 func isDone(status string) bool {
-	switch strings.ToLower(status) {
-	case "passed", "failed", "timedout", "skipped", "interrupted":
-		return true
-	}
-	return false
+	return slices.Contains([]string{"passed", "failed", "timedout", "skipped", "interrupted"}, strings.ToLower(status))
 }
 
 func isFailed(status string) bool {
-	switch strings.ToLower(status) {
-	case "failed", "timedout", "interrupted":
-		return true
-	}
-	return false
+	return slices.Contains([]string{"failed", "timedout", "interrupted"}, strings.ToLower(status))
 }
 
 func gib(b uint64) string {
