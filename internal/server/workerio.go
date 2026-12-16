@@ -18,6 +18,23 @@ import (
 // claimPoll is how long a claim waits for a shard before answering 204 (the worker asks again).
 const claimPoll = 20 * time.Second
 
+// uploadIdle is how long a worker's upload may go without sending a byte before its call ends with an error. A
+// variable only so that a test can make it short.
+var uploadIdle = 2 * time.Minute
+
+// idleBody is a request body whose read deadline moves on with every read: a worker that stops sending, with its
+// connection still open, ends the call, while a slow upload that keeps coming is left alone.
+type idleBody struct {
+	io.Reader
+	rc   *http.ResponseController
+	idle time.Duration
+}
+
+func (b idleBody) Read(p []byte) (int, error) {
+	b.rc.SetReadDeadline(time.Now().Add(b.idle)) // not supported on a recorder: no deadline there
+	return b.Reader.Read(p)
+}
+
 // notAssigned answers a worker's call about a shard that is not, or no longer, its own.
 const notAssigned = "this shard is not assigned to you (any more)"
 
@@ -50,10 +67,13 @@ func (s *Server) workerShardOut(w http.ResponseWriter, r *http.Request) {
 	}
 	s.hub.touch(name)
 	var err error
+	rc := http.NewResponseController(w)
+	body := idleBody{r.Body, rc, uploadIdle}
+	defer rc.SetReadDeadline(time.Time{}) // the connection's next request starts without this one's deadline
 	switch r.PathValue("what") {
 	case "report", "log":
 		var b []byte
-		if b, err = io.ReadAll(r.Body); err == nil {
+		if b, err = io.ReadAll(body); err == nil {
 			if r.PathValue("what") == "report" {
 				err = a.sink.Report(b)
 			} else {
@@ -61,7 +81,7 @@ func (s *Server) workerShardOut(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case "artifacts":
-		err = a.sink.Artifacts(r.Body)
+		err = a.sink.Artifacts(body)
 	case "done":
 		var res suite.RemoteResult
 		// The shard can be given up while the end is read: 204 only for an end RunShard gets.

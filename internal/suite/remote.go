@@ -288,13 +288,15 @@ type shardSink struct {
 	mu                          sync.Mutex
 }
 
+var errAssignmentEnded = errors.New("the shard assignment has ended")
+
 func (s *shardSink) close() { s.mu.Lock(); s.closed.Store(true); s.mu.Unlock() }
 
 func (s *shardSink) appendTo(path string, p []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed.Load() {
-		return errors.New("the shard assignment has ended")
+		return errAssignmentEnded
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
@@ -314,13 +316,51 @@ const (
 	maxArtifactEntries = 20000
 )
 
+// Artifacts unpacks the upload into a temporary folder beside the output folder without the mutex, and moves it into
+// place under it only if the sink is still open. A body that never ends (a worker whose process stopped while its
+// connection stayed up) therefore never holds close, and nothing of an upload that finishes late reaches the output.
 func (s *shardSink) Artifacts(r io.Reader) error {
+	if s.closed.Load() {
+		return errAssignmentEnded
+	}
+	parent := filepath.Dir(s.outDir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(parent, filepath.Base(s.outDir)+".upload-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	if err := UntarConfined(r, tmp, MaxArtifactBytes, maxArtifactEntries); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed.Load() {
-		return errors.New("the shard assignment has ended")
+		return errAssignmentEnded
 	}
-	return UntarConfined(r, s.outDir, MaxArtifactBytes, maxArtifactEntries)
+	return moveInto(tmp, s.outDir)
+}
+
+// moveInto moves the files of src into dst, creating folders as needed and replacing a file that is already there.
+func moveInto(src, dst string) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil || rel == "." {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		return os.Rename(p, filepath.Join(dst, rel))
+	})
 }
 
 // UntarConfined unpacks a tar into dir. Only regular files and directories are written, every path must stay inside
