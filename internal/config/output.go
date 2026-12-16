@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -61,24 +62,16 @@ func display(v any) string {
 		}
 		b, _ := json.Marshal(*p)
 		return string(b)
-	case *int:
-		return fmt.Sprint(*p)
 	case *float64:
 		return formatFloat(*p)
-	case *bool:
-		return fmt.Sprint(*p)
-	case *string:
-		return *p
 	}
-	return fmt.Sprint(v)
+	return fmt.Sprint(reflect.Indirect(reflect.ValueOf(v)).Interface()) // the rest only unwrap their pointer
 }
 
 func jsonValue(v any) any {
 	switch p := v.(type) {
 	case *time.Duration:
 		return formatDuration(*p)
-	case *uint64:
-		return *p
 	case *[]string:
 		if *p == nil {
 			return []string{}
@@ -89,18 +82,8 @@ func jsonValue(v any) any {
 			return []Repo{}
 		}
 		return *p
-	case *map[string]any:
-		return *p
-	case *int:
-		return *p
-	case *float64:
-		return *p
-	case *bool:
-		return *p
-	case *string:
-		return *p
 	}
-	return v
+	return reflect.Indirect(reflect.ValueOf(v)).Interface() // the rest only unwrap their pointer
 }
 
 // JSON renders the effective config as nested objects, each leaf being
