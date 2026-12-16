@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -19,6 +18,7 @@ import (
 	"github.com/nesolva/localci/internal/machine/state"
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
+	"github.com/nesolva/localci/internal/testkit"
 )
 
 func TestMain(m *testing.M) {
@@ -106,14 +106,7 @@ func newRig(t *testing.T, yaml string, tests []string, cpus int) *rig {
 	return g
 }
 
-func git(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := osexec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...)
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-}
+var git = testkit.Git
 
 func (g *rig) commit(files map[string]string) {
 	g.t.Helper()
@@ -135,20 +128,19 @@ func prHead(pr int) []Head {
 // run submits and waits for the run to end.
 func (g *rig) run(req Request) store.Run {
 	g.t.Helper()
-	id, err := g.r.Submit(req)
-	if err != nil {
-		g.t.Fatal(err)
-	}
-	return g.wait(id)
+	return g.wait(mustSubmit(g.t, g, req))
 }
 
-func (g *rig) wait(id string) store.Run {
+func (g *rig) wait(id string) store.Run { return g.waitWithin(id, 90*time.Second) }
+
+// waitWithin waits for a run, failing fast instead of at the rig's 90 s: a deadlocked run must read as one.
+func (g *rig) waitWithin(id string, d time.Duration) store.Run {
 	g.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
 	run, err := g.r.Wait(ctx, id)
 	if err != nil {
-		g.t.Fatalf("run %s: %v", id, err)
+		g.t.Fatalf("run %s did not finish in %s: %v", id, d, err)
 	}
 	return run
 }

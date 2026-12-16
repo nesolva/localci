@@ -122,10 +122,7 @@ func TestInfraStackKilledMidRunEndsTheRun(t *testing.T) {
 			g := newRig(t, fakeSuite(c.extra), ids, 4)
 			ctx := context.Background()
 			g.st.AddSerial(ctx, store.SerialEntry{Suite: "e2e", Test: "pass1"}) // already known: stays
-			id, err := g.r.Submit(Request{Suite: "e2e", Heads: mainHead()})
-			if err != nil {
-				t.Fatal(err)
-			}
+			id := mustSubmit(t, g, Request{Suite: "e2e", Heads: mainHead()})
 			waitFor(t, "both shards to start their tests", func() bool { return len(readLines(filepath.Join(g.shared, "shards.log"))) >= 2 })
 			pids := pidsIn(filepath.Join(g.shared, "stack.pids"))
 			if len(pids) == 0 {

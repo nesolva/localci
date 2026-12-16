@@ -3,11 +3,9 @@ package flow_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,64 +17,18 @@ import (
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
 	"github.com/nesolva/localci/internal/suite"
+	"github.com/nesolva/localci/internal/testkit"
 )
 
-func git(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := osexec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...)
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-}
+var git = testkit.Git
 
 // The sample is the real thing: the Playwright package and the example shop, driven through the runner with the
 // flow hooks attached. It needs `npm install` at the repository root and `npm run build -w packages/playwright`.
 func TestSampleSecondTestRestoresLoginAndIsFaster(t *testing.T) {
-	wd, _ := os.Getwd()
-	root := filepath.Join(wd, "..", "..")
-	for _, need := range []string{"node_modules/.bin/localci-playwright", "packages/playwright/dist/cli.js", "examples/acme-shop/flows/login.ts"} {
-		if _, err := os.Stat(filepath.Join(root, need)); err != nil {
-			t.Skipf("sample needs %s (npm install; npm run build -w packages/playwright): %v", need, err)
-		}
-	}
-	if _, err := osexec.LookPath("node"); err != nil {
-		t.Skip("sample needs Node")
-	}
-	src := t.TempDir()
-	if err := os.CopyFS(src, os.DirFS(filepath.Join(root, "examples", "acme-shop"))); err != nil {
-		t.Fatal(err)
-	}
-	os.RemoveAll(filepath.Join(src, "node_modules"))
-	git(t, src, "init", "-q", "-b", "main")
-	git(t, src, "add", "-A")
-	git(t, src, "commit", "-q", "-m", "sample")
-
+	root := testkit.ShopRoot(t, "examples/acme-shop/flows/login.ts")
+	src := testkit.CopyShop(t, root, nil)
 	data := t.TempDir()
-	yaml := fmt.Sprintf(`suites:
-  shop:
-    repos: [acme/shop]
-    prepare:
-      - repo: acme/shop
-        run: 'ln -sfn %s/node_modules node_modules'
-        cache_key: [package.json]
-        keep: [node_modules]
-    database:
-      driver: command
-      template: {seed: "echo '{\"tenants\":{}}' > {{db.url}}"}
-      create: "cp {{template}} {{name}}"
-      drop: "rm -f {{name}}"
-      snapshot: "cp {{template}} {{name}}"
-    test:
-      repo: acme/shop
-      run: npx playwright test
-      env:
-        PORT: "{{port \"web\"}}"
-        DB_PATH: "{{db.url}}"
-        SLOW_MS: "1500"
-    shards: 1
-    timeout: 10m
-`, root)
+	yaml := testkit.ShopSuiteYAML(root, map[string]string{"SLOW_MS": "1500"}, true, "    shards: 1\n    timeout: 10m\n")
 	suites, err := suite.ParseYAML([]byte(yaml))
 	if err != nil {
 		t.Fatal(err)
