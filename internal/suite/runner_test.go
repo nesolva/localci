@@ -289,6 +289,11 @@ func TestCancelLeavesNothingRunning(t *testing.T) {
 	if left := g.dbFiles(); len(left) != 0 {
 		t.Errorf("shard databases left behind: %v", left)
 	}
+	for tid, a := range last(g.attempts(id)) {
+		if a.Status == "running" {
+			t.Errorf("%s is still running in a finished run", tid)
+		}
+	}
 	if g.r.Cancel(id) {
 		t.Error("a finished run still counts as active")
 	}
@@ -337,8 +342,12 @@ func TestNewerRequestSupersedesAQueuedRun(t *testing.T) {
 func TestTimeoutFailsTheRunAndStopsEverything(t *testing.T) {
 	g := newRig(t, fakeSuite("    timeout: 4s\n"), []string{"hang1"}, 4)
 	run := g.run(Request{Suite: "e2e", Heads: mainHead()})
-	if run.State != store.StateFailed || !strings.Contains(run.Reason, "timed out") {
-		t.Fatalf("run = %s (%s)", run.State, run.Reason)
+	if run.State != store.StateFailed || run.Reason != "timed out after 4s" {
+		t.Fatalf("run = %s (%s), want failed, timed out after 4s", run.State, run.Reason)
+	}
+	// The code an agent's exit status comes from is a field of the run, so nobody has to read the reason.
+	if b, _ := json.Marshal(run); !strings.Contains(string(b), `"outcome":"timeout"`) {
+		t.Errorf("the run carries no timeout outcome: %s", b)
 	}
 	for _, p := range pidsIn(filepath.Join(g.shared, "pids")) {
 		waitFor(t, "hung process to end", func() bool { return !alive(p) })
@@ -597,21 +606,6 @@ func TestListingNothingWithoutAFilterFails(t *testing.T) {
 	run := g.run(Request{Suite: "e2e", Heads: mainHead()})
 	if run.State != store.StateFailed || !strings.Contains(run.Reason, "no tests") {
 		t.Fatalf("run = %s (%s)", run.State, run.Reason)
-	}
-}
-
-func TestCancelledInvocationLeavesNoTestRunning(t *testing.T) {
-	g := newRig(t, fakeSuite(""), []string{"hang1"}, 4)
-	id := mustSubmit(t, g, Request{Suite: "e2e", Heads: mainHead()})
-	waitFor(t, "the test to start", func() bool { return len(pidsIn(filepath.Join(g.shared, "pids"))) > 0 })
-	if !g.r.Cancel(id) {
-		t.Fatal("run is not active")
-	}
-	g.wait(id)
-	for tid, a := range last(g.attempts(id)) {
-		if a.Status == "running" {
-			t.Errorf("%s is still running in a finished run", tid)
-		}
 	}
 }
 
