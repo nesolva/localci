@@ -147,6 +147,14 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 			d.ShardList = append(d.ShardList, ShardInfo{N: sh.N, State: sh.State, Label: ShardLabel(sh.N), LogPath: sh.LogPath})
 		}
 	}
+	if evs, err := s.d.Store.RunEvents(r.Context(), run.ID); err == nil {
+		for _, e := range evs {
+			var p PrepareInfo
+			if e.Kind == "prepare" && json.Unmarshal(e.Data, &p) == nil {
+				d.Prepare = append(d.Prepare, p)
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, d)
 }
 

@@ -80,3 +80,24 @@ func TestShowOutputCarriesNoTerminalEscapes(t *testing.T) {
 		}
 	}
 }
+
+// show says beside each prepare step whether it ran and why, so the user learns from localci that a build repeats.
+func TestShowSaysWhyAPrepareStepRan(t *testing.T) {
+	run := failedRun()
+	routes := map[string]any{
+		"GET /api/runs/42": server.RunDetail{Run: run, Prepare: []server.PrepareInfo{
+			{Repo: "acme/app", Run: "make build", Reason: "no keep"},
+			{Repo: "acme/app", Run: "make deps", Skipped: true},
+		}},
+		"GET /api/runs/42/failures": server.FailureList{Run: run, Total: 1, Failures: []server.Failure{checkoutFailure()}},
+	}
+	out, errOut, code := cli(t, fake(t, routes), "show", "42")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	for _, want := range []string{"prepare · acme/app · make build · ran: no keep\n", "prepare · acme/app · make deps · skipped\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("show output lacks %q:\n%s", want, out)
+		}
+	}
+}

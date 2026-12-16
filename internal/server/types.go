@@ -77,10 +77,20 @@ type ShardInfo struct {
 	LogPath string `json:"log_path,omitempty"`
 }
 
-// RunDetail is a run with its shards.
+// PrepareInfo is what one prepare step of a run did. Reason says why a step that ran could not be skipped; it is
+// empty for a skipped step and for a run from before the reason was recorded.
+type PrepareInfo struct {
+	Repo    string `json:"repo"`
+	Run     string `json:"run"`
+	Skipped bool   `json:"skipped,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// RunDetail is a run with its shards and its prepare steps.
 type RunDetail struct {
 	Run
-	ShardList []ShardInfo `json:"shard_list,omitempty"`
+	ShardList []ShardInfo   `json:"shard_list,omitempty"`
+	Prepare   []PrepareInfo `json:"prepare,omitempty"`
 }
 
 // RunList answers GET /api/runs. Cursor is the newest event number at the time of the call: pass it back as
