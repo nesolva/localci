@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -271,7 +272,7 @@ func (l *loader) applyFile(data []byte) {
 			l.setNode(f, v)
 			continue
 		}
-		if !contains(sections, k.Value) {
+		if !slices.Contains(sections, k.Value) {
 			l.unknown(k, k.Value, topKeys)
 			continue
 		}
