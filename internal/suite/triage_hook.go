@@ -3,6 +3,7 @@ package suite
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -66,10 +67,7 @@ func (ex *execution) triage() {
 	st := ex.r.d.Store
 	ex.mu.Lock()
 	results := slices.Clone(ex.results)
-	listedTests := make(map[string]listed, len(ex.tests))
-	for k, v := range ex.tests {
-		listedTests[k] = v
-	}
+	listedTests := maps.Clone(ex.tests)
 	ex.mu.Unlock()
 
 	attempts := map[string][]triage.Attempt{}
