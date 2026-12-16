@@ -103,17 +103,27 @@ func TestADraftTestIsNeverWrittenThroughALink(t *testing.T) {
 func TestTheAgentDoesNotInheritTheDaemonsSecretsInItsEnvironment(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "ghp_secret")
 	t.Setenv("ANTHROPIC_API_KEY", "model-key")
+	t.Setenv("AWS_REGION", "eu-west-1")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "not-named")
 	g := newRig(t)
-	dump := filepath.Join(t.TempDir(), "env.txt")
-	if _, err := g.explorer(`env > `+dump, 5, SystemClock).Run(context.Background(), g.env); err != nil {
+	x := g.explorer(`env > "$LOCALCI_OUTPUT_DIR/env"`, 5, SystemClock)
+	x.Cfg.Agent.Env = []string{"AWS_REGION", "AWS_NOT_SET_ANYWHERE"}
+	if _, err := x.Run(context.Background(), g.env); err != nil {
 		t.Fatal(err)
 	}
-	b, _ := os.ReadFile(dump)
-	out := string(b)
-	if strings.Contains(out, "GITHUB_TOKEN") || strings.Contains(out, "ghp_secret") {
-		t.Errorf("the agent saw the daemon's GitHub token:\n%s", out)
+	b, _ := os.ReadFile(filepath.Join(g.env.OutDir, "env"))
+	got := string(b)
+	if strings.Contains(got, "GITHUB_TOKEN") || strings.Contains(got, "ghp_secret") {
+		t.Errorf("the agent saw the daemon's GitHub token:\n%s", got)
 	}
-	if !strings.Contains(out, "ANTHROPIC_API_KEY=model-key") || !strings.Contains(out, "LOCALCI_FINDINGS=") {
-		t.Errorf("the agent lost what it needs:\n%s", out)
+	for _, want := range []string{"ANTHROPIC_API_KEY=model-key", "LOCALCI_FINDINGS=", "AWS_REGION=eu-west-1\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s did not reach the agent:\n%s", want, got)
+		}
+	}
+	for _, leak := range []string{"AWS_SECRET_ACCESS_KEY", "AWS_NOT_SET_ANYWHERE"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("%s reached the agent", leak)
+		}
 	}
 }

@@ -3,6 +3,7 @@ package explore
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -27,8 +28,6 @@ type waiter struct {
 	at time.Time
 	ch chan time.Time
 }
-
-func newClock(t time.Time) *fakeClock { return &fakeClock{now: t} }
 
 func (c *fakeClock) Now() time.Time {
 	c.mu.Lock()
@@ -143,7 +142,7 @@ func TestFindingsFromTheAgentAreStoredListedAndKeepTheirDraftTests(t *testing.T)
 
 func TestTimeLimitKillsTheAgentAndKeepsWhatItWrote(t *testing.T) {
 	g := newRig(t)
-	clock := newClock(time.Date(2026, 11, 21, 2, 0, 0, 0, time.UTC))
+	clock := &fakeClock{now: time.Date(2026, 11, 21, 2, 0, 0, 0, time.UTC)}
 	// Reports one finding, records its pid, then goes on as an agent that never finishes would.
 	cmd := `printf '%s\n' '{"severity":"medium","title":"Found before the limit"}' >> "$LOCALCI_FINDINGS"; echo $$ > "$LOCALCI_OUTPUT_DIR/pid"; exec tail -f /dev/null`
 	type out struct {
@@ -249,34 +248,10 @@ exit 1`
 	}
 }
 
-func TestAgentEnvPassesOnlyTheNamedVariablesThatAreSet(t *testing.T) {
-	t.Setenv("AWS_REGION", "eu-west-1")
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "not-named")
-	g := newRig(t)
-	x := g.explorer(`env > "$LOCALCI_OUTPUT_DIR/env"`, 5, SystemClock)
-	x.Cfg.Agent.Env = []string{"AWS_REGION", "AWS_NOT_SET_ANYWHERE"}
-	if _, err := x.Run(context.Background(), g.env); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := os.ReadFile(filepath.Join(g.env.OutDir, "env"))
-	got := string(b)
-	if !strings.Contains(got, "AWS_REGION=eu-west-1\n") {
-		t.Errorf("AWS_REGION was not passed:\n%s", got)
-	}
-	for _, leak := range []string{"AWS_SECRET_ACCESS_KEY", "AWS_NOT_SET_ANYWHERE"} {
-		if strings.Contains(got, leak) {
-			t.Errorf("%s reached the agent", leak)
-		}
-	}
-}
-
 func TestAgentEnvRejectsAnythingButAVariableName(t *testing.T) {
 	base := map[string]any{"schedule": "0 2 * * *", "suite": "e2e", "base_url": "http://x", "goals": []any{"g"}}
 	for _, bad := range []string{"AWS_*", "AWS_REGION=eu", "aws_region", "1AWS", "", "AWS REGION"} {
-		sec := map[string]any{}
-		for k, v := range base {
-			sec[k] = v
-		}
+		sec := maps.Clone(base)
 		sec["agent"] = map[string]any{"env": []any{bad}}
 		if _, err := Parse(sec); err == nil || !strings.Contains(err.Error(), "explore.agent.env[0]") {
 			t.Errorf("%q: err = %v", bad, err)
