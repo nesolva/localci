@@ -33,7 +33,7 @@ func cmdShow(e *env, args []string) int {
 		return exitUsage
 	}
 	id := args[0]
-	all, full := e.fs.Lookup("all").Value.String() == "true", e.fs.Lookup("full").Value.String() == "true"
+	all, full := flagOn(e, "all"), flagOn(e, "full")
 	since := e.fs.Lookup("since").Value.String()
 	q := ""
 	if since != "" {
