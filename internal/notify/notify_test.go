@@ -38,15 +38,20 @@ func sentArgs(t *testing.T, file string) []string {
 	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 }
 
+func send(t *testing.T, goos string, m Message) {
+	t.Helper()
+	n := New()
+	n.goos = goos
+	if err := n.Send(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSendRunsThePlatformsTool(t *testing.T) {
 	m := Message{Title: `e2e "failed"`, Body: "#42 · 2 of 128 tests failed", URL: "http://127.0.0.1:7357/runs/42"}
 	t.Run("macOS with terminal-notifier opens the run on click", func(t *testing.T) {
 		f := fakeBin(t, "terminal-notifier", "osascript")
-		n := New()
-		n.goos = "darwin"
-		if err := n.Send(context.Background(), m); err != nil {
-			t.Fatal(err)
-		}
+		send(t, "darwin", m)
 		want := []string{"-title", m.Title, "-message", m.Body, "-group", "localci", "-open", m.URL}
 		if got := sentArgs(t, f); strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 			t.Errorf("args %q, want %q", got, want)
@@ -54,11 +59,7 @@ func TestSendRunsThePlatformsTool(t *testing.T) {
 	})
 	t.Run("macOS without it falls back to osascript with the text as arguments", func(t *testing.T) {
 		f := fakeBin(t, "osascript")
-		n := New()
-		n.goos = "darwin"
-		if err := n.Send(context.Background(), m); err != nil {
-			t.Fatal(err)
-		}
+		send(t, "darwin", m)
 		got := sentArgs(t, f)
 		if len(got) < 4 || got[0] != "-e" || got[len(got)-2] != m.Title || got[len(got)-1] != m.Body {
 			t.Fatalf("args %q", got)
@@ -69,11 +70,7 @@ func TestSendRunsThePlatformsTool(t *testing.T) {
 	})
 	t.Run("Linux uses notify-send", func(t *testing.T) {
 		f := fakeBin(t, "notify-send")
-		n := New()
-		n.goos = "linux"
-		if err := n.Send(context.Background(), m); err != nil {
-			t.Fatal(err)
-		}
+		send(t, "linux", m)
 		want := []string{"--app-name=localci", "--", m.Title, m.Body}
 		if got := sentArgs(t, f); strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 			t.Errorf("args %q, want %q", got, want)
@@ -93,20 +90,27 @@ type recorder struct{ got chan Message }
 
 func (r recorder) Send(_ context.Context, m Message) error { r.got <- m; return nil }
 
-// Watch tells the person who started a run how it ended, only for the outcomes they asked for.
-func TestWatchNotifiesFinishedRuns(t *testing.T) {
+// watchRig starts Watch for "failed" runs on a fresh store and returns what a test needs to finish runs and read banners.
+func watchRig(t *testing.T, url func(id string) string) (context.Context, *store.Store, *event.Log, recorder) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel)
 	st, err := store.Open(filepath.Join(t.TempDir(), "localci.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	t.Cleanup(func() { st.Close() })
 	bus := event.NewBus()
 	log := event.NewLog(st, bus)
 	rec := recorder{got: make(chan Message, 8)}
-	go Watch(ctx, st, bus, []string{"failed"}, rec, func(id string) string { return "http://dash/runs/" + id }, t.Logf)
+	go Watch(ctx, st, bus, []string{"failed"}, rec, url, t.Logf)
 	time.Sleep(50 * time.Millisecond) // Watch starts following from the log's end
+	return ctx, st, log, rec
+}
+
+// Watch tells the person who started a run how it ended, only for the outcomes they asked for.
+func TestWatchNotifiesFinishedRuns(t *testing.T) {
+	ctx, st, log, rec := watchRig(t, func(id string) string { return "http://dash/runs/" + id })
 
 	finish := func(id, trigger, state, infra string) {
 		t.Helper()
@@ -149,18 +153,7 @@ func TestDescribeInfrastructureFailure(t *testing.T) {
 // A run that failed on timeouts or interruptions failed those tests: the banner counts them as the dashboard and
 // the pull request status do.
 func TestWatchCountsTimedOutAndInterruptedTestsAsFailed(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "localci.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	bus := event.NewBus()
-	log := event.NewLog(st, bus)
-	rec := recorder{got: make(chan Message, 8)}
-	go Watch(ctx, st, bus, []string{"failed"}, rec, nil, t.Logf)
-	time.Sleep(50 * time.Millisecond) // Watch starts following from the log's end
+	ctx, st, log, rec := watchRig(t, nil)
 
 	now := time.Now().UnixMilli()
 	if err := st.PutRun(ctx, store.Run{ID: "5", Suite: "e2e", Kind: store.KindSuite, Trigger: "manual",

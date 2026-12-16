@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -90,10 +91,7 @@ func TestEachProblemSaysWhatToDo(t *testing.T) {
 }
 
 func TestMissingMiseOnlyWarnsWhenDockerWorks(t *testing.T) {
-	cmds := map[string]string{}
-	for k, v := range healthy {
-		cmds[k] = v
-	}
+	cmds := maps.Clone(healthy)
 	delete(cmds, "mise --version")
 	rs := Run(context.Background(), Input{Port: 7357, DataDir: private(t), Repos: 1}, fakeDeps(cmds, 100*gib, nil))
 	if r := byName(rs, "mise"); r.Status != Warn {
@@ -102,10 +100,7 @@ func TestMissingMiseOnlyWarnsWhenDockerWorks(t *testing.T) {
 }
 
 func TestMissingActWarnsAndSaysHowToInstall(t *testing.T) {
-	cmds := map[string]string{}
-	for k, v := range healthy {
-		cmds[k] = v
-	}
+	cmds := maps.Clone(healthy)
 	delete(cmds, "act --version")
 	rs := Run(context.Background(), Input{Port: 7357, DataDir: private(t), Repos: 1}, fakeDeps(cmds, 100*gib, nil))
 	r := byName(rs, "act")
@@ -118,10 +113,7 @@ func TestMissingActWarnsAndSaysHowToInstall(t *testing.T) {
 }
 
 func TestActWithoutDockerWarnsToStartIt(t *testing.T) {
-	cmds := map[string]string{}
-	for k, v := range healthy {
-		cmds[k] = v
-	}
+	cmds := maps.Clone(healthy)
 	delete(cmds, "docker info --format {{.ServerVersion}}")
 	rs := Run(context.Background(), Input{Port: 7357, DataDir: private(t), Repos: 1}, fakeDeps(cmds, 100*gib, nil))
 	if r := byName(rs, "act"); r.Status != Warn || !strings.Contains(r.Fix, "start Docker") {
@@ -157,10 +149,9 @@ func private(t *testing.T) string {
 }
 
 func TestEachRepoPathIsReportedAndMustBeTheTopOfAGitCheckout(t *testing.T) {
-	cmds := map[string]string{"git -C /code/ok rev-parse --show-toplevel": "/code/ok", "git -C /code/inner rev-parse --show-toplevel": "/code"}
-	for k, v := range healthy {
-		cmds[k] = v
-	}
+	cmds := maps.Clone(healthy)
+	cmds["git -C /code/ok rev-parse --show-toplevel"] = "/code/ok"
+	cmds["git -C /code/inner rev-parse --show-toplevel"] = "/code"
 	in := Input{Port: 7357, DataDir: private(t), Repos: 3,
 		Paths: []RepoPath{{"acme/ok", "/code/ok"}, {"acme/inner", "/code/inner"}, {"acme/plain", "/code/plain"}}}
 	rs := Run(context.Background(), in, fakeDeps(cmds, 100*gib, nil))
