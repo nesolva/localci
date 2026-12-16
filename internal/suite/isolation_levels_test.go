@@ -270,7 +270,7 @@ func startTestPostgres(t *testing.T) *shard.Postgres {
 	if out, err := osexec.Command("docker", "run", "-d", "--rm", "--name", name, "-e", "POSTGRES_PASSWORD=test", "postgres:17").CombinedOutput(); err != nil {
 		t.Skipf("cannot start postgres: %v: %s", err, out)
 	}
-	t.Cleanup(func() { _ = osexec.Command("docker", "rm", "-f", name).Run() })
+	t.Cleanup(func() { _ = osexec.Command("docker", "rm", "-f", "-v", name).Run() })
 	pg := &shard.Postgres{Container: name}
 	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(500 * time.Millisecond) {
 		if osexec.Command("docker", "exec", name, "pg_isready", "-h", "127.0.0.1").Run() == nil && pg.Exec(context.Background(), "postgres", "select 1") == nil {
