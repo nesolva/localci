@@ -92,32 +92,6 @@ func TestRunFilterMatchesNothing(t *testing.T) {
 	}
 }
 
-// --failed is refused, with no run created, when the run it names cannot give failed tests of this suite.
-func TestRunFailedRefused(t *testing.T) {
-	url, st := suiteCheckout(t, oneTestSuite, nil)
-	ctx := t.Context()
-	for _, r := range []store.Run{
-		{ID: "41", Suite: "web", Kind: store.KindSuite, State: store.StateFailed},
-		{ID: "42", Suite: "e2e", Kind: store.KindSuite, State: store.StatePassed},
-	} {
-		if err := st.PutRun(ctx, r); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := st.PutTest(ctx, store.Test{Run: "41", Shard: 1, ID: "x", File: "x.spec.ts", Title: "x", Status: "failed"}); err != nil {
-		t.Fatal(err)
-	}
-	for id, want := range map[string]string{"41": "run 41 is of suite web, not e2e", "42": "run 42 has no failed tests"} {
-		out, errb, code := cliBoth(t, url, "run", "--failed", id, "--wait")
-		if code != 2 || !strings.Contains(errb, want) {
-			t.Errorf("--failed %s: exit %d, stderr %q, want 2 and %q\n%s", id, code, errb, want, out)
-		}
-	}
-	if runs, err := st.Runs(ctx, 0); err != nil || len(runs) != 2 {
-		t.Errorf("a refused --failed created a run: %d runs (%v)", len(runs), err)
-	}
-}
-
 type nothingAffected struct{}
 
 func (nothingAffected) Plan(context.Context, suite.PlanInput) (suite.Plan, error) {

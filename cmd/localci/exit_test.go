@@ -49,20 +49,24 @@ func TestExitCodes(t *testing.T) {
 		url    string
 		args   []string
 		want   int
+		stderr string // a text the error must carry, when the test is about the message
 	}{
-		{"passed", route(runIn("passed", "suite", 0)), "", []string{"wait", "7"}, 0},
-		{"reused check", route(runIn("reused", "check", 0)), "", []string{"wait", "7"}, 0},
-		{"tests failed", route(runIn("failed", "suite", 2)), "", []string{"wait", "7"}, 1},
-		{"a failing check", route(runIn("failed", "check", 0)), "", []string{"wait", "7"}, 1},
-		{"broke before its tests", route(runIn("failed", "suite", 0)), "", []string{"wait", "7"}, 3},
-		{"infrastructure with tests interrupted", route(withInfra(runIn("failed", "suite", 2))), "", []string{"wait", "7"}, 3},
-		{"cancelled", route(runIn("cancelled", "suite", 0)), "", []string{"wait", "7"}, 3},
-		{"no id given", nil, "", []string{"wait"}, 2},
-		{"unknown run", map[string]any{"GET /api/runs/7": server.Error{Error: "no run 7"}}, "", []string{"wait", "7"}, 2},
-		{"unknown command", nil, "", []string{"frobnicate"}, 2},
-		{"bad flag", nil, "", []string{"show", "7", "--nope"}, 2},
-		{"server not running", nil, downURL, []string{"wait", "7"}, 3},
-		{"gave up waiting", route(runIn("running", "suite", 0)), "", []string{"wait", "7", "--timeout", "30ms"}, 4},
+		{"passed", route(runIn("passed", "suite", 0)), "", []string{"wait", "7"}, 0, ""},
+		{"reused check", route(runIn("reused", "check", 0)), "", []string{"wait", "7"}, 0, ""},
+		{"tests failed", route(runIn("failed", "suite", 2)), "", []string{"wait", "7"}, 1, ""},
+		{"a failing check", route(runIn("failed", "check", 0)), "", []string{"wait", "7"}, 1, ""},
+		{"broke before its tests", route(runIn("failed", "suite", 0)), "", []string{"wait", "7"}, 3, ""},
+		{"infrastructure with tests interrupted", route(withInfra(runIn("failed", "suite", 2))), "", []string{"wait", "7"}, 3, ""},
+		{"cancelled", route(runIn("cancelled", "suite", 0)), "", []string{"wait", "7"}, 3, ""},
+		{"no id given", nil, "", []string{"wait"}, 2, ""},
+		{"unknown run", map[string]any{"GET /api/runs/7": server.Error{Error: "no run 7"}}, "", []string{"wait", "7"}, 2, ""},
+		{"unknown command", nil, "", []string{"frobnicate"}, 2, ""},
+		{"bad flag", nil, "", []string{"show", "7", "--nope"}, 2, ""},
+		{"server not running", nil, downURL, []string{"wait", "7"}, 3, ""},
+		{"gave up waiting", route(runIn("running", "suite", 0)), "", []string{"wait", "7", "--timeout", "30ms"}, 4, ""},
+		// What the server refuses (see server.TestRunFailedRefused) is a usage error here, said on stderr.
+		{"--failed refused by the server", map[string]any{"POST /api/runs": server.Error{Error: "run 41 is of suite web, not e2e"}}, "",
+			[]string{"run", "--failed", "41"}, 2, "run 41 is of suite web, not e2e"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			url := c.url
@@ -70,8 +74,8 @@ func TestExitCodes(t *testing.T) {
 				url = fake(t, c.routes)
 			}
 			_, errb, code := cli(t, url, c.args...)
-			if code != c.want {
-				t.Errorf("exit %d, want %d (stderr: %s)", code, c.want, errb)
+			if code != c.want || !strings.Contains(errb, c.stderr) {
+				t.Errorf("exit %d, want %d (stderr: %s, want it to say %q)", code, c.want, errb, c.stderr)
 			}
 		})
 	}
