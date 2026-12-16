@@ -19,16 +19,10 @@ import (
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
 	"github.com/nesolva/localci/internal/suite"
+	"github.com/nesolva/localci/internal/testkit"
 )
 
-func git(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := osexec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...)
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-}
+var git = testkit.Git
 
 // The sample is the real thing: the Playwright package and the example shop, driven through the runner with the
 // flow hooks attached. It needs `npm install` at the repository root and `npm run build -w packages/playwright`.

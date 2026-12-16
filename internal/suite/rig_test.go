@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -19,6 +18,7 @@ import (
 	"github.com/nesolva/localci/internal/machine/state"
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
+	"github.com/nesolva/localci/internal/testkit"
 )
 
 func TestMain(m *testing.M) {
@@ -106,14 +106,7 @@ func newRig(t *testing.T, yaml string, tests []string, cpus int) *rig {
 	return g
 }
 
-func git(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := osexec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...)
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-}
+var git = testkit.Git
 
 func (g *rig) commit(files map[string]string) {
 	g.t.Helper()

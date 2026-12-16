@@ -20,6 +20,7 @@ import (
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
 	"github.com/nesolva/localci/internal/suite"
+	"github.com/nesolva/localci/internal/testkit"
 	"github.com/nesolva/localci/internal/triage"
 )
 
@@ -42,16 +43,7 @@ func repoRoot(t *testing.T) string {
 	return root
 }
 
-func git(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	cmd := osexec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-	return strings.TrimSpace(string(out))
-}
+var git = testkit.Git
 
 type sampleEnv struct {
 	r    *suite.Runner
