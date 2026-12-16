@@ -204,15 +204,15 @@ func TestPlanFromGit(t *testing.T) {
 	write("src/b.go", "package a\n")
 	run("add", "src")
 	run("commit", "-q", "-m", "code")
-	checks, err := Plan(dir, "HEAD", Event{Name: "pull_request", Branch: "main", BaseRef: "main"})
+	res, err = PlanDetailed(dir, "HEAD", Event{Name: "pull_request", Branch: "main", BaseRef: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(checks) != 1 || checks[0].Job != "b" || checks[0].Repo != filepath.Base(dir) {
+	if checks := res.Checks; len(checks) != 1 || checks[0].Job != "b" || checks[0].Repo != filepath.Base(dir) {
 		t.Errorf("a code change should plan the build job, got %+v", checks)
 	}
 
-	if _, err := Plan(dir, "nosuchref", Event{Name: "pull_request"}); err == nil {
+	if _, err := PlanDetailed(dir, "nosuchref", Event{Name: "pull_request"}); err == nil {
 		t.Error("an unknown commit must be an error")
 	}
 }

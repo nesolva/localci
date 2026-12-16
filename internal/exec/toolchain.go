@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	osexec "os/exec"
 	"path/filepath"
 	"regexp"
@@ -43,11 +42,6 @@ type Toolchain struct {
 func HasMise() bool {
 	_, err := osexec.LookPath("mise")
 	return err == nil
-}
-
-// FileReader reads files below dir, for ResolveToolchain.
-func FileReader(dir string) func(string) ([]byte, error) {
-	return func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, p)) }
 }
 
 // ResolveToolchain turns the declared tools (a version, or "file:<path>" for a
@@ -131,9 +125,6 @@ func (t Toolchain) ContainerImage() string {
 	}
 	return ""
 }
-
-// UsesMise reports whether commands must be wrapped with Wrap.
-func (t Toolchain) UsesMise() bool { return t.mise }
 
 // Wrap runs command (a shell command line) with the declared tools on PATH.
 func (t Toolchain) Wrap(command string) string {

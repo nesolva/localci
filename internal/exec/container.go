@@ -126,12 +126,6 @@ func docker(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-// CreateNetwork creates a Docker network.
-func CreateNetwork(ctx context.Context, name string) error {
-	_, err := docker(ctx, "network", "create", name)
-	return err
-}
-
 // RemoveNetwork removes a Docker network; one that is already gone is not an error.
 func RemoveNetwork(ctx context.Context, name string) error {
 	_, err := docker(ctx, "network", "rm", name)
