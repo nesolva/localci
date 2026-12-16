@@ -2,7 +2,8 @@ package web
 
 import (
 	"encoding/json"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/nesolva/localci/internal/store"
@@ -237,7 +238,6 @@ func (d *runData) timeLanes(sel int, active bool, run store.Run, now int64) []la
 		base = run.Started
 	}
 	byShard := map[int]*lane{}
-	var shards []int
 	for _, test := range d.order {
 		a := d.pick(test, sel)
 		if a == nil {
@@ -252,14 +252,12 @@ func (d *runData) timeLanes(sel int, active bool, run store.Run, now int64) []la
 			if l == nil {
 				l = &lane{Shard: a.Shard}
 				byShard[a.Shard] = l
-				shards = append(shards, a.Shard)
 			}
 			l.Steps = append(l.Steps, c)
 		}
 	}
-	sort.Ints(shards)
-	out := make([]lane, 0, len(shards))
-	for _, s := range shards {
+	out := make([]lane, 0, len(byShard))
+	for _, s := range slices.Sorted(maps.Keys(byShard)) {
 		out = append(out, *byShard[s])
 	}
 	return out

@@ -97,7 +97,6 @@ p { margin: 0 0 8px; overflow-wrap: anywhere; }
 .tabs { display: flex; align-items: center; gap: 4px; margin: 22px 0 12px; border-bottom: 1px solid var(--line); }
 .tabs [role=tab] { padding: 8px 12px; color: var(--ink-2); border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .tabs [aria-selected=true] { color: var(--ink); border-color: var(--ink); font-weight: 600; }
-.tabs [aria-disabled=true] { color: var(--ink-3); cursor: not-allowed; }
 .tab-link { padding: 8px 8px; color: var(--ink-2); font-size: 12px; } .tab-link:hover { color: var(--ink); }
 
 .timeline { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px 12px; overflow-x: auto; }
