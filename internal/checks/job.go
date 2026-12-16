@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -506,7 +507,7 @@ func (j *job) runStep(ctx context.Context, sid string, st workflow.Step, ws, con
 		spec.Dir = ws
 	} else {
 		spec.Cmd = tc.Wrap(exec.StepCommand(shell, script))
-		for _, k := range sortedKeys(env) {
+		for _, k := range slices.Sorted(maps.Keys(env)) {
 			spec.Env = append(spec.Env, k+"="+env[k])
 		}
 	}
@@ -579,15 +580,6 @@ func stepDir(ws, wd string) (string, error) {
 		return "", fmt.Errorf("working-directory %q leaves the workspace", wd)
 	}
 	return dir, nil
-}
-
-func sortedKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 func gitOut(ctx context.Context, dir string, args ...string) (string, error) {

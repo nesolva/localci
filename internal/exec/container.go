@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	osexec "os/exec"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -172,7 +173,7 @@ func StartContainer(ctx context.Context, spec ContainerSpec) error {
 	for _, h := range spec.AddHosts {
 		args = append(args, "--add-host", h+":127.0.0.1")
 	}
-	for _, k := range sortedMapKeys(spec.Env) {
+	for _, k := range slices.Sorted(maps.Keys(spec.Env)) {
 		args = append(args, "-e", k+"="+spec.Env[k])
 	}
 	for _, v := range spec.Volumes {
@@ -261,7 +262,7 @@ func ExecLine(container, workdir, shell string, env map[string]string, script st
 	if workdir != "" {
 		args = append(args, "-w", workdir)
 	}
-	for _, k := range sortedMapKeys(env) {
+	for _, k := range slices.Sorted(maps.Keys(env)) {
 		args = append(args, "-e", k+"="+env[k])
 	}
 	args = append(args, container)
@@ -282,15 +283,6 @@ func ExecLine(container, workdir, shell string, env map[string]string, script st
 		}
 	}
 	return strings.Join(args, " ")
-}
-
-func sortedMapKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 // Chown gives path inside a running container to uid:gid, as root.
