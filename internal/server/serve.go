@@ -88,7 +88,6 @@ func Start(ctx context.Context, o Options) error {
 	defer l.Close()
 	sl, sockPath, err := ListenSocket(o.DataDir)
 	if err != nil {
-		l.Close()
 		return fmt.Errorf("api socket: %w", err)
 	}
 	defer RemovePointer(o.DataDir)
@@ -101,20 +100,17 @@ func Start(ctx context.Context, o Options) error {
 
 	suites, err := suite.FromConfig(cfg.Suites)
 	if err != nil {
-		l.Close()
 		return fmt.Errorf("suites: %w", err)
 	}
 	hub := NewWorkerHub(0)
 	runner, err := suite.New(suite.Deps{Store: st, Log: elog, Sched: sc, Logger: o.Log, DataDir: o.DataDir, Suites: suites, API: base,
 		Remote: hub, RemoteForks: cfg.Workers.Forks, RepoURL: localRepoURL(cfg.Repos)})
 	if err != nil {
-		l.Close()
 		return err
 	}
 	defer runner.Close()
 	flow.Attach(runner, &flow.Service{Store: st, DataDir: o.DataDir})
 	if err := (&affected.Planner{Store: st}).Register(runner); err != nil {
-		l.Close()
 		return err
 	}
 
@@ -134,16 +130,12 @@ func Start(ctx context.Context, o Options) error {
 		if tok, err := forge.ResolveToken(); err != nil {
 			o.Log.Printf("pull requests are not watched: %v", err)
 		} else {
-			gh := forge.NewGitHub(withErrors(forge.OptionsFromConfig(cfg, tok), o.Log))
-			fg = gh
+			fg = forge.NewGitHub(withErrors(forge.OptionsFromConfig(cfg, tok), o.Log))
 		}
 	}
-	if fg != nil {
-		cr.Forge = fg
-	}
+	cr.Forge = fg
 
 	if err := cancelLeftovers(ctx, st, elog, fg, o.Log); err != nil {
-		l.Close()
 		return err
 	}
 
@@ -156,11 +148,9 @@ func Start(ctx context.Context, o Options) error {
 	}
 	var ex *explore.Service
 	if ecfg, err := explore.Parse(cfg.Explore); err != nil {
-		l.Close()
 		return err
 	} else if ecfg != nil {
 		if ex, err = explore.New(*ecfg, runner, st); err != nil {
-			l.Close()
 			return err
 		}
 		ex.Log = o.Log.Printf
@@ -176,7 +166,6 @@ func Start(ctx context.Context, o Options) error {
 	if c, fp, err := LoadWorkerCert(o.DataDir, o.Log.Printf); err != nil {
 		o.Log.Printf("workers are off: certificate: %v", err)
 	} else if wl, err = ListenWorker(cfg.Server.Listen, wport); err != nil {
-		wl = nil
 		o.Log.Printf("workers are off: listen on port %d: %v (change server.worker_port)", wport, err)
 	} else {
 		wcert, wfp = &c, fp
