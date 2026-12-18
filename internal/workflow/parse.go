@@ -246,7 +246,7 @@ func planJob(repo, wf, id string, n *yaml.Node, base *scope, wfEnv map[string]st
 		for _, s := range c.Steps {
 			if s.Run != "" {
 				for _, t := range dockerTags(s.Run) {
-					if !contains(c.DockerTags, t) {
+					if !slices.Contains(c.DockerTags, t) {
 						c.DockerTags = append(c.DockerTags, t)
 					}
 				}
@@ -418,19 +418,10 @@ func nonEmpty(m map[string]string) map[string]string {
 	return m
 }
 
-func contains(l []string, s string) bool {
-	for _, v := range l {
-		if v == s {
-			return true
-		}
-	}
-	return false
-}
-
 func dedupe(l []string) []string {
 	var out []string
 	for _, s := range l {
-		if !contains(out, s) {
+		if !slices.Contains(out, s) {
 			out = append(out, s)
 		}
 	}

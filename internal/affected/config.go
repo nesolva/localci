@@ -3,6 +3,7 @@ package affected
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/nesolva/localci/internal/suite"
 )
@@ -55,21 +56,10 @@ func ParseConfig(s *suite.Suite) (Config, error) {
 		case b.Dump == "":
 			return fail("dump: a command is required")
 		case !slices.Contains(Formats, b.Format):
-			return fail("format: %q is not known (use %s)", b.Format, joinFormats())
+			return fail("format: %q is not known (use %s)", b.Format, strings.Join(Formats, ", "))
 		}
 		b.Repo = s.Stack[idx].Repo
 		c.Backends = append(c.Backends, b)
 	}
 	return c, nil
-}
-
-func joinFormats() string {
-	out := ""
-	for i, f := range Formats {
-		if i > 0 {
-			out += ", "
-		}
-		out += f
-	}
-	return out
 }

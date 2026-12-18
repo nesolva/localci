@@ -116,10 +116,7 @@ func (ex *execution) runMemoShard(n int, plan *memo.Planner) error {
 			ex.envOf[id] = e
 		}
 		ex.mu.Unlock()
-		ids := make([]shard.TestID, len(w.Tests))
-		for i, id := range w.Tests {
-			ids[i] = shard.TestID(id)
-		}
+		ids := testIDs(w.Tests)
 		tag := ""
 		if k > 1 {
 			tag = ".m" + strconv.Itoa(k)

@@ -1,0 +1,13 @@
+pull_request: 12 checks would run, 1 skipped (main...HEAD)
+run   CI / job-a  [1 steps]
+run   CI / job-b  [1 steps]
+run   CI / job-c  [1 steps]
+run   CI / job-d  [1 steps]
+run   CI / job-e  [1 steps]
+run   CI / job-f  [1 steps]
+run   CI / job-g  [1 steps]
+run   CI / job-h  [1 steps]
+run   CI / job-i  [1 steps]
+run   CI / job-j  [1 steps]
+... 2 more checks (use --all)
+skip  Release: does not trigger on pull_request

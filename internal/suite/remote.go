@@ -171,10 +171,8 @@ func (ex *execution) runRemoteShard(n int, ids []shard.TestID) error {
 			pending = ing.abandon(pending)
 			ex.emit(n, "shard.requeued", "", "", map[string]any{"reason": err.Error(), "tests": len(pending)})
 			if len(pending) > 0 && (errors.Is(err, ErrNoWorker) || gen >= maxRemoteTries) {
-				var c sched.Cost
-				var p float64
-				c, p, failed, runErr = ex.runRequeued(n, pending, gen)
-				cost, cpu, pending = c, p, nil
+				cost, cpu, failed, runErr = ex.runRequeued(n, pending, gen)
+				pending = nil
 			}
 		default:
 			runErr, failed = err, true
@@ -268,6 +266,15 @@ func idStrings(ids []shard.TestID) []string {
 	out := make([]string, len(ids))
 	for i, id := range ids {
 		out[i] = string(id)
+	}
+	return out
+}
+
+// testIDs is idStrings the other way round.
+func testIDs(ss []string) []shard.TestID {
+	out := make([]shard.TestID, len(ss))
+	for i, s := range ss {
+		out[i] = shard.TestID(s)
 	}
 	return out
 }

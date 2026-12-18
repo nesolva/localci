@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	osexec "os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -106,12 +107,8 @@ func (s *Server) workerShardOut(w http.ResponseWriter, r *http.Request) {
 func (s *Server) workerGit(w http.ResponseWriter, r *http.Request) {
 	repo := r.PathValue("owner") + "/" + r.PathValue("repo")
 	repo = strings.TrimSuffix(repo, ".git")
-	allowed := false
-	for _, g := range s.d.GitRepos {
-		allowed = allowed || g == repo
-	}
 	dir := exec.MirrorDir(s.d.DataDir, repo)
-	if _, err := os.Stat(dir); !allowed || err != nil {
+	if _, err := os.Stat(dir); !slices.Contains(s.d.GitRepos, repo) || err != nil {
 		fail(w, http.StatusNotFound, "no such repository")
 		return
 	}
@@ -146,8 +143,6 @@ func (s *Server) workerGit(w http.ResponseWriter, r *http.Request) {
 	}
 	cmd.Args = append(cmd.Args, append(args, dir)...)
 	cmd.Stdout = w
-	if err := cmd.Run(); err != nil && r.Context().Err() == nil {
-		// Headers are out already; the client sees a broken stream and says so.
-		return
-	}
+	// Headers are out already; a failure leaves the client a broken stream, and it says so.
+	_ = cmd.Run()
 }

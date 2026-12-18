@@ -55,7 +55,7 @@ func (ex *execution) newFileFilter(files []string, all []listedTest) fileFilter 
 		}
 		out.typed = append(out.typed, strings.TrimSuffix(filepath.ToSlash(f), "/"))
 	}
-	tracked, err := gitOut(ex.ctx, dir, "ls-files", "-z")
+	tracked, err := GitOut(ex.ctx, dir, "ls-files", "-z")
 	if err != nil {
 		// The names alone still match; a directory that only the repo could resolve then selects nothing, which
 		// fails the run.

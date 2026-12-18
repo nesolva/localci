@@ -170,10 +170,7 @@ func TestListenSocketRefusesAFallbackDirectoryThatIsNotPrivate(t *testing.T) {
 	base := shortDir(t)
 	t.Setenv("XDG_RUNTIME_DIR", base)
 	// somebody made the predictable directory first, and loose
-	dir, err := runtimeDirPath(data)
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := runtimeDirPath(data)
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

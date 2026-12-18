@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,9 +58,7 @@ type checksRig struct {
 
 func newChecksRig(t *testing.T) *checksRig {
 	t.Helper()
-	if _, err := osexec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	skipWithoutGit(t)
 	rg := &checksRig{t: t, src: t.TempDir(), st: openStore(t), fg: &recordForge{}}
 	data := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(rg.src, ".github", "workflows"), 0o755); err != nil {
@@ -86,11 +83,7 @@ func newChecksRig(t *testing.T) *checksRig {
 
 func (rg *checksRig) git(args ...string) string {
 	rg.t.Helper()
-	out, err := osexec.Command("git", append([]string{"-C", rg.src, "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...).CombinedOutput()
-	if err != nil {
-		rg.t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-	return strings.TrimSpace(string(out))
+	return gitIn(rg.t, rg.src, args...)
 }
 
 // submitAll runs the pull request's checks and waits for them.

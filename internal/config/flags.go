@@ -14,8 +14,7 @@ func RegisterFlags(fs *flag.FlagSet) *FlagValues {
 		if f.noEnv {
 			continue
 		}
-		usage := f.Doc
-		fs.String(FlagName(f.Key), "", usage)
+		fs.String(FlagName(f.Key), "", f.Doc)
 	}
 	return &FlagValues{fs: fs}
 }

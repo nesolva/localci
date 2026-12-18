@@ -578,11 +578,7 @@ func (ex *execution) applyFilter(all []listedTest) ([]listedTest, error) {
 
 // history loads what earlier runs taught: durations and the serial group.
 func (ex *execution) history(ids []shard.TestID) (map[shard.TestID]time.Duration, map[shard.TestID]bool, error) {
-	strs := make([]string, len(ids))
-	for i, id := range ids {
-		strs[i] = string(id)
-	}
-	ms, err := ex.r.d.Store.MedianDurations(ex.bg, strs)
+	ms, err := ex.r.d.Store.MedianDurations(ex.bg, idStrings(ids))
 	if err != nil {
 		return nil, nil, err
 	}

@@ -60,6 +60,16 @@ func newMirror(t *testing.T, origin string) *Mirror {
 	return m
 }
 
+// fetchedMirror is newMirror after one fetch of every branch.
+func fetchedMirror(t *testing.T, origin string) *Mirror {
+	t.Helper()
+	m := newMirror(t, origin)
+	if err := m.Fetch(bg, "+refs/heads/*:refs/heads/*"); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
 // pull publishes branch as pull request n; clean also publishes the merge ref
 // the forge creates when the pull request merges into main.
 func pull(t *testing.T, origin string, n, branch string, clean bool) {
@@ -204,10 +214,7 @@ func TestWarmWorkspaceKeepsOnlyKeptPaths(t *testing.T) {
 	write(t, filepath.Join(origin, "app.txt"), "v2\n")
 	run(t, origin, "commit", "-q", "-am", "v2")
 	second := run(t, origin, "rev-parse", "HEAD")
-	m := newMirror(t, origin)
-	if err := m.Fetch(bg, "+refs/heads/*:refs/heads/*"); err != nil {
-		t.Fatal(err)
-	}
+	m := fetchedMirror(t, origin)
 
 	ws := OpenWorkspace(t.TempDir(), "e2e", "acme/web")
 	keep := []string{"node_modules/"}
@@ -242,10 +249,7 @@ func TestCheckoutClearsLockFilesALeftByAKilledGit(t *testing.T) {
 	run(t, origin, "add", ".")
 	run(t, origin, "commit", "-q", "-m", "lockfile")
 	head := run(t, origin, "rev-parse", "HEAD")
-	m := newMirror(t, origin)
-	if err := m.Fetch(bg, "+refs/heads/*:refs/heads/*"); err != nil {
-		t.Fatal(err)
-	}
+	m := fetchedMirror(t, origin)
 	ws := OpenWorkspace(t.TempDir(), "e2e", "acme/web")
 	if err := ws.Checkout(bg, m, head, nil); err != nil {
 		t.Fatal(err)
@@ -291,10 +295,7 @@ func TestCancelledCheckoutLeavesNoLockFile(t *testing.T) {
 	write(t, filepath.Join(origin, "app.txt"), "v2\n")
 	run(t, origin, "commit", "-q", "-am", "two")
 	second := run(t, origin, "rev-parse", "HEAD")
-	m := newMirror(t, origin)
-	if err := m.Fetch(bg, "+refs/heads/*:refs/heads/*"); err != nil {
-		t.Fatal(err)
-	}
+	m := fetchedMirror(t, origin)
 	ws := OpenWorkspace(t.TempDir(), "check", "acme/web")
 	if err := ws.Checkout(bg, m, first, nil); err != nil {
 		t.Fatal(err)
@@ -367,7 +368,10 @@ func processAlive(pid int) bool {
 		return false
 	}
 	out, err := osexec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-	return err == nil && !strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
+	if err != nil {
+		return syscall.Kill(pid, 0) == nil // it ended meanwhile, or ps cannot tell: then it counts as running
+	}
+	return !strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
 }
 
 // A git killed during the workspace's first `git init` (a run superseded right after it started) leaves a .git that
@@ -378,10 +382,7 @@ func TestCheckoutCompletesAHalfMadeRepository(t *testing.T) {
 	run(t, origin, "add", ".")
 	run(t, origin, "commit", "-q", "-m", "one")
 	head := run(t, origin, "rev-parse", "HEAD")
-	m := newMirror(t, origin)
-	if err := m.Fetch(bg, "+refs/heads/*:refs/heads/*"); err != nil {
-		t.Fatal(err)
-	}
+	m := fetchedMirror(t, origin)
 	// What a killed `git init` has been seen to leave: some directories, no HEAD.
 	for name, left := range map[string][]string{
 		"only objects":         {"objects"},

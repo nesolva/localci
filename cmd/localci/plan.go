@@ -15,8 +15,6 @@ func init() {
 	register("plan", "list the checks a pull request would run, and why others are skipped", false, cmdPlan)
 }
 
-const planLines = 10
-
 // cmdPlan prints the checks a pull request would run, and why others are skipped.
 func cmdPlan(args []string, stdout, stderr io.Writer) int {
 	dir := "."
@@ -84,14 +82,14 @@ func cmdPlan(args []string, stdout, stderr io.Writer) int {
 
 	fmt.Fprintf(stdout, "%s: %d checks would run, %d skipped (%s...%s)\n", *event, len(res.Checks), len(res.Skipped), *base, *head)
 	for i, c := range res.Checks {
-		if i == planLines && !*all {
+		if i == listLines && !*all {
 			fmt.Fprintf(stdout, "... %d more checks (use --all)\n", len(res.Checks)-i)
 			break
 		}
 		fmt.Fprintf(stdout, "run   %s / %s  [%d steps%s]%s\n", c.Workflow, c.Name, len(c.Steps), extras(c), unsupportedNote(c))
 	}
 	for i, s := range res.Skipped {
-		if i == planLines && !*all {
+		if i == listLines && !*all {
 			fmt.Fprintf(stdout, "... %d more skipped (use --all)\n", len(res.Skipped)-i)
 			break
 		}

@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nesolva/localci/internal/event"
+	"github.com/nesolva/localci/internal/report"
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
 )
@@ -197,18 +198,7 @@ func (s *Server) failures(w http.ResponseWriter, r *http.Request) {
 // failureOf flattens a stored test and its failure report.
 func failureOf(t store.Test, arts []store.Artifact) Failure {
 	f := Failure{Test: t.ID, Title: t.Title, File: t.File, Line: t.Line, Shard: t.Shard, Label: ShardLabel(t.Shard), MS: t.MS, Status: t.Status, Class: t.Class}
-	var rep struct {
-		Step       string         `json:"step"`
-		Message    string         `json:"message"`
-		Expected   *string        `json:"expected"`
-		Actual     *string        `json:"actual"`
-		Location   *string        `json:"location"`
-		Aria       *string        `json:"aria"`
-		Console    []string       `json:"console"`
-		Network    []NetworkError `json:"network"`
-		Screenshot *string        `json:"screenshot"`
-		Trace      *string        `json:"trace"`
-	}
+	var rep report.Failure
 	if len(t.Failure) > 0 && json.Unmarshal(t.Failure, &rep) == nil {
 		f.Step, f.Message = rep.Step, rep.Message
 		f.Expected, f.Actual = deref(rep.Expected), deref(rep.Actual)

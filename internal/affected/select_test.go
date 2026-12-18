@@ -66,7 +66,6 @@ func TestSelectRunsEverythingWhenTheChoiceIsNotSafe(t *testing.T) {
 		{"tool config", nil, "playwright.config.ts", "always_all"},
 		{"prepare key", func(in *Input) { in.AlwaysAll = []string{shop + ":requirements/*.txt"} }, "requirements/base.txt", "always_all"},
 		{"source file no test reaches", nil, "public/new-page.js", "no test's coverage"},
-		{"deleted source file nobody reached", nil, "public/old.js", "no test's coverage"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

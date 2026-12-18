@@ -64,11 +64,6 @@ func (l *Log) Append(ctx context.Context, e Event) (int64, error) {
 	return seq, nil
 }
 
-// Subscribe is Subscribe(ctx, store, bus, since) for this log.
-func (l *Log) Subscribe(ctx context.Context, since int64) <-chan Event {
-	return Subscribe(ctx, l.st, l.bus, since)
-}
-
 const batch = 500
 
 // Subscribe delivers every event with seq > since exactly once and in order: first what the store already holds,

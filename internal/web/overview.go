@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"net/http"
 	"sort"
 	"strings"
@@ -13,13 +14,11 @@ type overviewView struct {
 	Running []runCard
 	Queue   []queueRow
 	Recent  []recentRow
-	Idle    bool
 }
 
 type runCard struct {
 	ID        string
 	Suite     string
-	Check     bool
 	Trigger   string
 	By        string
 	Started   int64
@@ -109,18 +108,14 @@ func (s *server) overview(w http.ResponseWriter, r *http.Request) {
 	for i := range v.Queue {
 		v.Queue[i].Pos = i + 1
 	}
-	v.Idle = len(v.Running) == 0
 	s.render(w, http.StatusOK, "overview", v)
 }
 
 // card is one running run: who sent it, how long it has been going, how long is left, and each shard's progress.
 func (s *server) card(r *http.Request, run store.Run) (runCard, error) {
 	ctx := r.Context()
-	c := runCard{ID: run.ID, Suite: run.Suite, Check: run.Kind == store.KindCheck, Trigger: run.Trigger, By: run.RequestedBy,
-		Started: run.Started, Preparing: run.State == store.StatePreparing}
-	if c.Started == 0 {
-		c.Started = run.Created
-	}
+	c := runCard{ID: run.ID, Suite: run.Suite, Trigger: run.Trigger, By: run.RequestedBy,
+		Started: cmp.Or(run.Started, run.Created), Preparing: run.State == store.StatePreparing}
 	c.Elapsed = fmtMS(s.now().UnixMilli() - c.Started)
 	shards, err := s.st.Shards(ctx, run.ID)
 	if err != nil {

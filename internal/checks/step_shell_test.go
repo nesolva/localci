@@ -2,11 +2,9 @@ package checks
 
 import (
 	"fmt"
-	"os"
 	osexec "os/exec"
 	"testing"
 
-	"github.com/nesolva/localci/internal/exec"
 	"github.com/nesolva/localci/internal/store"
 )
 
@@ -14,16 +12,7 @@ import (
 // without bash the container cases would pass whatever the flags are.
 func bashImage(t *testing.T) string {
 	t.Helper()
-	img := os.Getenv("LOCALCI_TEST_BASH_IMAGE")
-	if img == "" {
-		img = "ubuntu:24.04"
-	}
-	if !exec.DockerAvailable() {
-		skipDocker(t, "Docker is not running")
-	}
-	if osexec.Command("docker", "image", "inspect", img).Run() != nil {
-		skipDocker(t, "image %s is not present locally (set LOCALCI_TEST_BASH_IMAGE to one that is)", img)
-	}
+	img := imageOrSkip(t, "LOCALCI_TEST_BASH_IMAGE", "ubuntu:24.04")
 	if osexec.Command("docker", "run", "--rm", "--entrypoint", "sh", img, "-c", "command -v bash").Run() != nil {
 		skipDocker(t, "image %s has no bash", img)
 	}

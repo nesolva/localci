@@ -52,7 +52,7 @@ func (ex *execution) checkout() error {
 // resolveHead makes sure the mirror holds the commit h names and returns its sha.
 func resolveHead(ctx context.Context, m *exec.Mirror, h Head) (string, error) {
 	has := func(sha string) bool {
-		_, err := gitOut(ctx, m.Dir, "cat-file", "-e", sha+"^{commit}")
+		_, err := GitOut(ctx, m.Dir, "cat-file", "-e", sha+"^{commit}")
 		return err == nil
 	}
 	switch {
@@ -69,7 +69,7 @@ func resolveHead(ctx context.Context, m *exec.Mirror, h Head) (string, error) {
 		if h.SHA != "" {
 			return h.SHA, nil
 		}
-		return gitOut(ctx, m.Dir, "rev-parse", "--verify", ref+"^{commit}")
+		return GitOut(ctx, m.Dir, "rev-parse", "--verify", ref+"^{commit}")
 	case h.Branch != "":
 		sha, err := m.FetchBranch(ctx, h.Branch)
 		if err != nil {
@@ -93,7 +93,7 @@ func resolveHead(ctx context.Context, m *exec.Mirror, h Head) (string, error) {
 	if err := m.Fetch(ctx); err != nil {
 		return "", err
 	}
-	return gitOut(ctx, m.Dir, "rev-parse", "--verify", "HEAD^{commit}")
+	return GitOut(ctx, m.Dir, "rev-parse", "--verify", "HEAD^{commit}")
 }
 
 // prepare runs the suite's prepare commands that need to run.

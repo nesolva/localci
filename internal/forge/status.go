@@ -17,19 +17,19 @@ func Context(suite string) string { return "localci/" + suite }
 // Queued is the pending status of a run waiting behind `inLine` others.
 func Queued(suite string, inLine int, url string) Status {
 	return Status{Suite: suite, State: StatePending, TargetURL: url,
-		Description: truncate(fmt.Sprintf("queued · %d in line", inLine))}
+		Description: Truncate(fmt.Sprintf("queued · %d in line", inLine))}
 }
 
 // Running is the pending status of a run with done of total tests finished.
 func Running(suite string, done, total int, since time.Time, url string) Status {
 	return Status{Suite: suite, State: StatePending, TargetURL: url,
-		Description: truncate(fmt.Sprintf("running · %d/%d · since %s", done, total, since.Format("15:04")))}
+		Description: Truncate(fmt.Sprintf("running · %d/%d · since %s", done, total, since.Format("15:04")))}
 }
 
 // Passed is the success status of a finished run.
 func Passed(suite string, passed int, took time.Duration, url string) Status {
 	return Status{Suite: suite, State: StateSuccess, TargetURL: url,
-		Description: truncate(fmt.Sprintf("%d passed · %s", passed, FormatDuration(took)))}
+		Description: Truncate(fmt.Sprintf("%d passed · %s", passed, FormatDuration(took)))}
 }
 
 // Failed is the failure status of a finished run; firstTitle names the first
@@ -39,7 +39,7 @@ func Failed(suite string, failed int, firstTitle, url string) Status {
 	if t := strings.Join(strings.Fields(firstTitle), " "); t != "" {
 		d += ": " + t
 	}
-	return Status{Suite: suite, State: StateFailure, TargetURL: url, Description: truncate(d)}
+	return Status{Suite: suite, State: StateFailure, TargetURL: url, Description: Truncate(d)}
 }
 
 // FormatDuration renders 6m12s, 45s or 1h03m12s.
@@ -54,8 +54,8 @@ func FormatDuration(d time.Duration) string {
 	return fmt.Sprintf("%ds", s)
 }
 
-// truncate cuts s to MaxDescription characters, ending in an ellipsis.
-func truncate(s string) string {
+// Truncate cuts s to MaxDescription characters, ending in an ellipsis.
+func Truncate(s string) string {
 	r := []rune(s)
 	if len(r) <= MaxDescription {
 		return s

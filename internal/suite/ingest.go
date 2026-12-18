@@ -395,14 +395,7 @@ func (ex *execution) failedParallel() []shard.TestID {
 
 // passedAlone lists the tests among ids whose latest rerun passed.
 func (ex *execution) passedAlone(ids []shard.TestID) []shard.TestID {
-	ex.mu.Lock()
-	defer ex.mu.Unlock()
-	last := map[string]attempt{}
-	for _, a := range ex.results {
-		if a.mode == modeRerun {
-			last[a.id] = a
-		}
-	}
+	last := ex.lastRerun()
 	var out []shard.TestID
 	for _, id := range ids {
 		if a, ok := last[string(id)]; ok && a.passed() {

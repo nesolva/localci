@@ -61,14 +61,10 @@ func (r *remembered) add(rows []psRow, root int) {
 	if r.pids == nil {
 		r.pids = map[int]string{}
 	}
-	byPID := map[int]psRow{}
-	for _, row := range rows {
-		byPID[row.pid] = row
-	}
-	for _, pid := range treeMembers(rows, root) {
-		if pid != os.Getpid() {
-			if _, known := r.pids[pid]; !known {
-				r.pids[pid] = byPID[pid].start
+	for _, row := range treeMembers(rows, root) {
+		if row.pid != os.Getpid() {
+			if _, known := r.pids[row.pid]; !known {
+				r.pids[row.pid] = row.start
 			}
 		}
 	}

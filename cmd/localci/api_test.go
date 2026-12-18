@@ -162,13 +162,6 @@ func TestRunChecksQueuesEveryPlannedCheck(t *testing.T) {
 		t.Skip("needs git")
 	}
 	repo := t.TempDir()
-	sh := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
 	wf := filepath.Join(repo, ".github", "workflows")
 	if err := os.MkdirAll(wf, 0o755); err != nil {
 		t.Fatal(err)
@@ -185,10 +178,7 @@ jobs:
     steps:
       - run: echo lint ok
 `), 0o644)
-	sh("init", "-q", "-b", "main")
-	sh("add", ".")
-	sh("commit", "-q", "-m", "ci")
-	sh("remote", "add", "origin", "https://github.com/acme/web.git")
+	commitAll(t, repo, "ci", "https://github.com/acme/web.git")
 	os.WriteFile(filepath.Join(repo, "dirty.txt"), []byte("x"), 0o644) // untracked: left out, like any snapshot
 
 	var cr *checks.Runner

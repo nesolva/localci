@@ -1,0 +1,3 @@
+capacity  3 check slots, 1 job slots (8 CPUs, 16 GiB memory, 2 GiB kept free, Docker 8 GiB)
+gate      warn: the log says what would have waited, nothing waits
+

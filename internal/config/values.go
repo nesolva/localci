@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,7 +48,7 @@ func applyString(c *Config, f *Field, raw string) (auto bool, err error) {
 		}
 		*p = d
 	case *string:
-		if !contains(f.Enum, raw) {
+		if !slices.Contains(f.Enum, raw) {
 			return false, enumError(raw, f)
 		}
 		*p = raw
@@ -74,7 +75,7 @@ func applyString(c *Config, f *Field, raw string) (auto bool, err error) {
 			}
 		}
 		for _, it := range items {
-			if !contains(f.Enum, it) {
+			if !slices.Contains(f.Enum, it) {
 				return false, enumError(it, f)
 			}
 		}
@@ -121,15 +122,6 @@ func enumError(got string, f *Field) error {
 		msg += fmt.Sprintf(" (did you mean %q?)", s)
 	}
 	return fmt.Errorf("%s", msg)
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // ParseSize reads "8GiB", "512MiB", "6g", "1.5G" or a plain byte count.

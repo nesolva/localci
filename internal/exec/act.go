@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -125,11 +127,7 @@ func RunAct(ctx context.Context, spec ActSpec) (Result, error) {
 	args := []string{"act", "pull_request", "-j", spec.Job, "-W", wfPath, "-e", eventPath, "-C", workspace,
 		"--secret-file", empty, "--env-file", empty, "--var-file", empty, "--input-file", empty}
 	args = append(args, actImageArgs()...)
-	keys := make([]string, 0, len(spec.Matrix))
-	for k := range spec.Matrix {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(spec.Matrix))
 	for _, k := range keys {
 		args = append(args, "--matrix", k+":"+actMatrixValue(spec.Matrix[k]))
 	}
@@ -256,11 +254,7 @@ func actReportedSuccess(log string) bool {
 }
 
 func actTarget(spec ActSpec) string {
-	keys := make([]string, 0, len(spec.Matrix))
-	for k := range spec.Matrix {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(spec.Matrix))
 	parts := []string{"job " + spec.Job}
 	for _, k := range keys {
 		parts = append(parts, "matrix "+k+":"+actMatrixValue(spec.Matrix[k]))

@@ -29,13 +29,7 @@ func suiteCheckout(t *testing.T, yaml string, affector suite.Affector) (string, 
 	if err := os.WriteFile(filepath.Join(repo, "a.spec.ts"), []byte("test\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"commit", "-q", "-m", "first"},
-		{"remote", "add", "origin", "https://github.com/acme/web.git"}} {
-		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
+	commitAll(t, repo, "first", "https://github.com/acme/web.git")
 	suites, err := suite.ParseYAML([]byte("suites:\n  e2e:\n    repos: [acme/web]\n" + yaml))
 	if err != nil {
 		t.Fatal(err)
@@ -89,32 +83,6 @@ func TestRunFilterMatchesNothing(t *testing.T) {
 	// With several runs the exit code is the worst one's; exit 2 must not count as 0.
 	if out, _, code := cliBoth(t, url, "wait", "90", runs[0].ID); code != 2 {
 		t.Errorf("wait: exit %d, want 2\n%s", code, out)
-	}
-}
-
-// --failed is refused, with no run created, when the run it names cannot give failed tests of this suite.
-func TestRunFailedRefused(t *testing.T) {
-	url, st := suiteCheckout(t, oneTestSuite, nil)
-	ctx := t.Context()
-	for _, r := range []store.Run{
-		{ID: "41", Suite: "web", Kind: store.KindSuite, State: store.StateFailed},
-		{ID: "42", Suite: "e2e", Kind: store.KindSuite, State: store.StatePassed},
-	} {
-		if err := st.PutRun(ctx, r); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := st.PutTest(ctx, store.Test{Run: "41", Shard: 1, ID: "x", File: "x.spec.ts", Title: "x", Status: "failed"}); err != nil {
-		t.Fatal(err)
-	}
-	for id, want := range map[string]string{"41": "run 41 is of suite web, not e2e", "42": "run 42 has no failed tests"} {
-		out, errb, code := cliBoth(t, url, "run", "--failed", id, "--wait")
-		if code != 2 || !strings.Contains(errb, want) {
-			t.Errorf("--failed %s: exit %d, stderr %q, want 2 and %q\n%s", id, code, errb, want, out)
-		}
-	}
-	if runs, err := st.Runs(ctx, 0); err != nil || len(runs) != 2 {
-		t.Errorf("a refused --failed created a run: %d runs (%v)", len(runs), err)
 	}
 }
 

@@ -1,5 +1,7 @@
 package server
 
+import "github.com/nesolva/localci/internal/report"
+
 // The JSON the local API speaks. The agent CLI decodes the same types, so a field added here reaches both.
 
 // Head is one repository a run tests.
@@ -102,11 +104,7 @@ type RunList struct {
 }
 
 // NetworkError is a failed request seen by the page.
-type NetworkError struct {
-	Method string `json:"method"`
-	URL    string `json:"url"`
-	Status int    `json:"status"`
-}
+type NetworkError = report.NetworkError
 
 // Failure is the agent-ready report of one failed test.
 type Failure struct {

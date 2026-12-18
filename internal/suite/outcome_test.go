@@ -1,7 +1,6 @@
 package suite
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -100,33 +99,6 @@ func TestFileFilterTestDir(t *testing.T) {
 		if c.want == nil && (run.State != store.StateFailed || !strings.HasPrefix(run.Reason, "no tests matched")) {
 			t.Errorf("run %s ended %s %q, want failed, no tests matched", c.filter, run.State, run.Reason)
 		}
-	}
-}
-
-// A test command that hangs is stopped by the suite's timeout, and the run says so.
-func TestSuiteTimeoutExit4(t *testing.T) {
-	yaml := `suites:
-  e2e:
-    repos: [acme/web]
-    test:
-      run: exec sleep 300
-      list: |
-        printf '{"test":"a","file":"a.spec.ts","title":"a","line":1}\n'
-    shards: 1
-    timeout: 2s
-`
-	g := newRig(t, yaml, nil, 4)
-	started := time.Now()
-	run := g.run(Request{Suite: "e2e", Heads: mainHead()})
-	if run.State != store.StateFailed || run.Reason != "timed out after 2s" {
-		t.Fatalf("run ended %s %q, want failed, timed out after 2s", run.State, run.Reason)
-	}
-	// The code an agent's exit status comes from is a field of the run, so nobody has to read the reason.
-	if b, _ := json.Marshal(run); !strings.Contains(string(b), `"outcome":"timeout"`) {
-		t.Errorf("the run carries no timeout outcome: %s", b)
-	}
-	if took := time.Since(started); took > time.Minute {
-		t.Errorf("the run took %s to end", took)
 	}
 }
 

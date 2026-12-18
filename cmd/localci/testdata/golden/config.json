@@ -1,0 +1,151 @@
+{
+  "capacity": {
+    "check_slots": {
+      "source": "flag",
+      "value": 3
+    },
+    "cpus": {
+      "source": "flag",
+      "value": 8
+    },
+    "docker_memory": {
+      "source": "flag",
+      "value": 8589934592
+    },
+    "gate": {
+      "source": "default",
+      "value": "warn"
+    },
+    "job_slots": {
+      "source": "flag",
+      "value": 1
+    },
+    "max_load": {
+      "source": "default",
+      "value": 1.5
+    },
+    "memory": {
+      "source": "flag",
+      "value": 17179869184
+    },
+    "reserve": {
+      "source": "flag",
+      "value": 2147483648
+    }
+  },
+  "config_file": "<config>",
+  "config_file_found": true,
+  "explore": {
+    "source": "file",
+    "value": {
+      "agent": {
+        "env": [
+          "AWS_REGION"
+        ],
+        "minutes": 10
+      },
+      "base_url": "http://127.0.0.1:4310",
+      "goals": [
+        "buy something"
+      ],
+      "schedule": "0 2 * * *",
+      "suite": "shop"
+    }
+  },
+  "fidelity": {
+    "docker_cache": {
+      "source": "default",
+      "value": true
+    },
+    "merge_ref": {
+      "source": "default",
+      "value": true
+    },
+    "path_filters": {
+      "source": "default",
+      "value": true
+    },
+    "toolchains": {
+      "source": "flag",
+      "value": "containers"
+    }
+  },
+  "notify": {
+    "on": {
+      "source": "default",
+      "value": [
+        "failed",
+        "passed"
+      ]
+    }
+  },
+  "repos": {
+    "source": "file",
+    "value": [
+      {
+        "name": "acme/shop",
+        "checks": false
+      },
+      {
+        "name": "acme/web",
+        "checks": true
+      }
+    ]
+  },
+  "server": {
+    "listen": {
+      "source": "default",
+      "value": "local"
+    },
+    "port": {
+      "source": "default",
+      "value": 7357
+    },
+    "worker_port": {
+      "source": "default",
+      "value": 7358
+    }
+  },
+  "suites": {
+    "source": "file",
+    "value": {
+      "shop": {
+        "repos": [
+          "acme/shop"
+        ],
+        "test": {
+          "repo": "acme/shop",
+          "run": "make e2e"
+        }
+      }
+    }
+  },
+  "version": {
+    "source": "default",
+    "value": 1
+  },
+  "watch": {
+    "drafts": {
+      "source": "default",
+      "value": false
+    },
+    "forks": {
+      "source": "default",
+      "value": "label"
+    },
+    "max_age": {
+      "source": "default",
+      "value": "24h"
+    },
+    "poll": {
+      "source": "file",
+      "value": "5m"
+    }
+  },
+  "workers": {
+    "forks": {
+      "source": "default",
+      "value": false
+    }
+  }
+}

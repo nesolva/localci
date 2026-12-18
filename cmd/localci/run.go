@@ -60,13 +60,7 @@ func cmdRun(e *env, files []string) int {
 	if err := e.c.post("/api/runs", req, &res); err != nil {
 		return e.fail(err)
 	}
-	for _, r := range res.Runs {
-		if e.json {
-			e.emit("run", r)
-		} else {
-			fmt.Fprintln(e.out, runLine(r))
-		}
-	}
+	emitOrPrint(e, "run", res.Runs, runLine)
 	for i, s := range res.Skipped {
 		if e.json {
 			e.emit("skipped", s)

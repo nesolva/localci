@@ -25,9 +25,7 @@ var headTypes = []string{"opened", "synchronize", "reopened"}
 // triggers it declares, keyed by event name.
 func readTriggers(n *yaml.Node) map[string]*trigger {
 	out := map[string]*trigger{}
-	if n != nil && n.Kind == yaml.AliasNode {
-		n = n.Alias
-	}
+	n = deref(n)
 	if n == nil {
 		return out
 	}

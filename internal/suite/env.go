@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -148,13 +149,8 @@ func (ex *execution) leaseEnv() []string {
 }
 
 func (e *shardEnv) userEnv(m map[string]string) ([]string, error) {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
 	var out []string
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(m)) {
 		v, err := e.templ().expand(m[k])
 		if err != nil {
 			return nil, fmt.Errorf("env %s: %w", k, err)
@@ -293,11 +289,7 @@ func (e *shardEnv) buildInvoke(ids []shard.TestID, tag string) (invokeSpec, erro
 	base := fmt.Sprintf("shard-%d%s", e.n, tag)
 	testsFile := filepath.Join(ex.logDir, base+".tests")
 	reportFile := filepath.Join(ex.logDir, base+".ndjson")
-	var list strings.Builder
-	for _, id := range ids {
-		list.WriteString(string(id) + "\n")
-	}
-	if err := os.WriteFile(testsFile, []byte(list.String()), 0o644); err != nil {
+	if err := os.WriteFile(testsFile, []byte(joinIDs(ids)), 0o644); err != nil {
 		return invokeSpec{}, err
 	}
 	t := e.templ()

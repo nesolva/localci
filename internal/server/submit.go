@@ -34,6 +34,11 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 	} else {
 		res, err = s.submitSuite(r.Context(), req)
 	}
+	s.accepted(w, r.Context(), res, err)
+}
+
+// accepted answers a submit or retry: the error as its status, or 202 with the result and the event cursor.
+func (s *Server) accepted(w http.ResponseWriter, ctx context.Context, res SubmitResult, err error) {
 	if err != nil {
 		var he *httpError
 		if errors.As(err, &he) {
@@ -43,7 +48,7 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	res.Cursor = s.lastSeq(r.Context())
+	res.Cursor = s.lastSeq(ctx)
 	writeJSON(w, http.StatusAccepted, res)
 }
 
@@ -211,17 +216,7 @@ func (s *Server) retry(w http.ResponseWriter, r *http.Request) {
 	} else {
 		res, err = s.retrySuite(ctx, run)
 	}
-	if err != nil {
-		var he *httpError
-		if errors.As(err, &he) {
-			fail(w, he.status, "%s", he.msg)
-		} else {
-			fail(w, http.StatusInternalServerError, "%v", err)
-		}
-		return
-	}
-	res.Cursor = s.lastSeq(ctx)
-	writeJSON(w, http.StatusAccepted, res)
+	s.accepted(w, ctx, res, err)
 }
 
 func (s *Server) retrySuite(ctx context.Context, run store.Run) (SubmitResult, error) {
@@ -273,21 +268,17 @@ func (s *Server) retryCheck(ctx context.Context, run store.Run) (SubmitResult, e
 	if s.d.Checks == nil {
 		return SubmitResult{}, conflict("checks are not available on this server")
 	}
-	var heads []Head
+	// The check's own record keeps the head branch (not part of Head, so it never reaches the API), so the retry
+	// plans the same github.head_ref as the first run.
+	var heads []struct {
+		Head
+		HeadBranch string `json:"headBranch"`
+	}
 	json.Unmarshal(run.Heads, &heads)
 	if len(heads) != 1 || heads[0].PR == 0 {
 		return SubmitResult{}, bad("a check of a working tree cannot be retried: run `localci run --checks` again")
 	}
-	h := heads[0]
-	// The check's own record keeps the head branch, so the retry plans the
-	// same github.head_ref as the first run.
-	var rec []struct {
-		HeadBranch string `json:"headBranch"`
-	}
-	var headBranch string
-	if json.Unmarshal(run.Heads, &rec) == nil && len(rec) == 1 {
-		headBranch = rec[0].HeadBranch
-	}
+	h, headBranch := heads[0].Head, heads[0].HeadBranch
 	// Only the check being retried starts, and only its status is posted. Submit still plans and names every
 	// check of the pull request first, so a name that carries a matrix suffix is found.
 	want := forge.Context(run.Suite)
