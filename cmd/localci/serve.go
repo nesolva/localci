@@ -42,16 +42,14 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	// agree on one place.
 	abs, err := filepath.Abs(*dataDir)
 	if err != nil {
-		fmt.Fprintln(stderr, "localci: --data-dir:", err)
-		return exitUsage
+		return die(stderr, "localci: --data-dir:", exitUsage, err)
 	}
 	*dataDir = abs
 	// One serve per data dir: the lock comes before anything is touched, the socket included, so a second serve
 	// can never unlink the first one's socket.
 	unlock, err := lockServe(*dataDir)
 	if err != nil {
-		fmt.Fprintln(stderr, "localci:", err)
-		return exitInfra
+		return die(stderr, "localci:", exitInfra, err)
 	}
 	defer unlock()
 	if len(eff.Repos) == 0 {
@@ -66,8 +64,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	// Inside a lease, serve works within what the lease holds instead of waiting for it.
 	shared, err := joinMachine(&eff.Config)
 	if err != nil {
-		fmt.Fprintln(stderr, "localci:", err)
-		return exitInfra
+		return die(stderr, "localci:", exitInfra, err)
 	}
 	err = server.Start(ctx, server.Options{
 		Config:   eff,
@@ -83,8 +80,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		},
 	})
 	if err != nil {
-		fmt.Fprintln(stderr, "localci:", err)
-		return exitInfra
+		return die(stderr, "localci:", exitInfra, err)
 	}
 	return exitOK
 }

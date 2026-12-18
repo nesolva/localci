@@ -3,7 +3,6 @@ package main
 import (
 	"strings"
 	"testing"
-	"unicode"
 
 	"github.com/nesolva/localci/internal/server"
 )
@@ -67,11 +66,7 @@ func TestShowOutputCarriesNoTerminalEscapes(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("%v: exit %d: %s", args, code, errOut)
 		}
-		if i := strings.IndexFunc(out, func(r rune) bool {
-			return r != '\n' && (unicode.IsControl(r) || r == '\u202e' || r == '\u202c')
-		}); i >= 0 {
-			t.Fatalf("%v printed a control character %q:\n%q", args, []rune(out[i:])[0], out)
-		}
+		noControlChars(t, out, strings.Join(args, " "))
 		for _, want := range []string{"pays", "click", "enabled", "disabled", "resolved", "TypeError", "/api/payments", "trace.zip",
 			"  aria: - button", "\n        - link \"Back\""} {
 			if !strings.Contains(out, want) {

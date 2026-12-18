@@ -13,16 +13,21 @@ import (
 )
 
 func dockerImage(t *testing.T) string {
+	return imageOrSkip(t, "LOCALCI_TEST_IMAGE", "alpine:3")
+}
+
+// imageOrSkip returns the image named by env (default def), present locally, or skips.
+func imageOrSkip(t *testing.T, env, def string) string {
 	t.Helper()
-	img := os.Getenv("LOCALCI_TEST_IMAGE")
+	img := os.Getenv(env)
 	if img == "" {
-		img = "alpine:3"
+		img = def
 	}
 	if !exec.DockerAvailable() {
 		skipDocker(t, "Docker is not running")
 	}
 	if osexec.Command("docker", "image", "inspect", img).Run() != nil {
-		skipDocker(t, "image %s is not present locally (set LOCALCI_TEST_IMAGE to one that is)", img)
+		skipDocker(t, "image %s is not present locally (set %s to one that is)", img, env)
 	}
 	return img
 }

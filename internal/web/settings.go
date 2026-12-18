@@ -33,7 +33,6 @@ type settingLine struct {
 	Key    string
 	Value  string
 	Source string
-	Auto   bool
 }
 
 func (s *server) settings(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +53,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 					v.Groups = append(v.Groups, settingsGroup{Name: name})
 					g = &v.Groups[len(v.Groups)-1]
 				}
-				g.Lines = append(g.Lines, settingLine{Key: l.Key, Value: l.Value, Source: string(l.Source), Auto: string(l.Source) == "auto"})
+				g.Lines = append(g.Lines, settingLine{Key: l.Key, Value: l.Value, Source: string(l.Source)})
 			}
 			v.CheckSlots, v.JobSlots = eff.Capacity.CheckSlots, eff.Capacity.JobSlots
 		}

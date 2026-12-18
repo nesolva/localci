@@ -152,15 +152,11 @@ func (s *server) test(w http.ResponseWriter, r *http.Request) {
 	v := testView{Page: Page{Title: t.Title, Run: run.ID, Live: !store.Terminal(run.State)}, R: run, T: t, F: parseFailure(t.Failure),
 		Failed: isFailed(t.Status), Class: t.Class}
 	v.Seq = s.seq(ctx)
-	if p := s.screenshotPath(r, t); p.real != "" {
-		v.Shot = true
-	}
+	v.Shot = s.screenshotPath(r, t).real != ""
 	if v.F.Trace != "" {
 		v.TraceCmd = "npx playwright show-trace " + shellQuote(v.F.Trace)
 	}
-	if len(t.Evidence) > 0 {
-		v.Evidence = scalar(t.Evidence)
-	}
+	v.Evidence = scalar(t.Evidence)
 	steps, nav, err := s.testSteps(r, run, t.ID, attemptParam(r))
 	if err != nil {
 		s.fail(w, r, err)
@@ -262,10 +258,7 @@ func (s *server) screenshotPath(r *http.Request, t store.Test) artifactPath {
 	if found == "" {
 		return artifactPath{}
 	}
-	a, ok := s.inOutputDir(r.Context(), t.Run, found)
-	if !ok {
-		return artifactPath{}
-	}
+	a, _ := s.inOutputDir(r.Context(), t.Run, found) // the zero value when the path lies outside
 	return a
 }
 

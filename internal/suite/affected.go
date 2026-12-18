@@ -112,11 +112,7 @@ func (ex *execution) selectAffected(all, tests []listedTest) ([]listedTest, erro
 	a := ex.r.affector
 	ex.r.mu.Unlock()
 	req := *ex.j.req.Affected
-	refs := make([]TestRef, len(all))
-	for i, t := range all {
-		refs[i] = TestRef{t.id, t.file, t.title}
-	}
-	plan, err := a.Plan(ex.ctx, PlanInput{Run: ex.id, Suite: ex.suite, Request: req, Repos: ex.repoStates(), Tests: refs})
+	plan, err := a.Plan(ex.ctx, PlanInput{Run: ex.id, Suite: ex.suite, Request: req, Repos: ex.repoStates(), Tests: testRefs(all)})
 	if err != nil {
 		if ex.ctx.Err() != nil {
 			return nil, ex.ctx.Err()
@@ -143,6 +139,14 @@ func (ex *execution) selectAffected(all, tests []listedTest) ([]listedTest, erro
 	return out, nil
 }
 
+func testRefs(l []listedTest) []TestRef {
+	out := make([]TestRef, len(l))
+	for i, t := range l {
+		out[i] = TestRef{t.id, t.file, t.title}
+	}
+	return out
+}
+
 func (ex *execution) repoStates() map[string]RepoState {
 	out := map[string]RepoState{}
 	ex.mu.Lock()
@@ -161,16 +165,9 @@ func (ex *execution) affectedDone(all, ran []listedTest) {
 	if a == nil || ex.explainOnly {
 		return
 	}
-	refs := func(l []listedTest) []TestRef {
-		out := make([]TestRef, len(l))
-		for i, t := range l {
-			out[i] = TestRef{t.id, t.file, t.title}
-		}
-		return out
-	}
-	in := DoneInput{Run: ex.id, Suite: ex.suite, Fork: !ex.learns(), Repos: ex.repoStates(), Ran: refs(ran)}
+	in := DoneInput{Run: ex.id, Suite: ex.suite, Fork: !ex.learns(), Repos: ex.repoStates(), Ran: testRefs(ran)}
 	if len(ran) == len(all) {
-		in.Listed = refs(all)
+		in.Listed = testRefs(all)
 	}
 	last := map[string]attempt{}
 	ex.mu.Lock()

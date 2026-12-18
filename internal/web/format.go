@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -13,7 +14,6 @@ var funcs = template.FuncMap{
 	"short": shortID,
 	"pct":   func(f float64) string { return fmt.Sprintf("%.3f%%", f) },
 	"ago":   func(ms int64) string { return agoAt(time.Now(), ms) },
-	"clock": func(ms int64) string { return time.UnixMilli(ms).Format("15:04:05") },
 	"who":   who,
 	"seg":   pathSeg,
 }
@@ -83,19 +83,11 @@ func firstLine(s string) string {
 }
 
 func isDone(status string) bool {
-	switch strings.ToLower(status) {
-	case "passed", "failed", "timedout", "skipped", "interrupted":
-		return true
-	}
-	return false
+	return slices.Contains([]string{"passed", "failed", "timedout", "skipped", "interrupted"}, strings.ToLower(status))
 }
 
 func isFailed(status string) bool {
-	switch strings.ToLower(status) {
-	case "failed", "timedout", "interrupted":
-		return true
-	}
-	return false
+	return slices.Contains([]string{"failed", "timedout", "interrupted"}, strings.ToLower(status))
 }
 
 func gib(b uint64) string {

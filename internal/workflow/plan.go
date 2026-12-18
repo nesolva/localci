@@ -10,15 +10,10 @@ import (
 	"strings"
 )
 
-// Plan returns the checks GitHub Actions would run for ev on commit sha of
-// the repository checked out in repoDir. Workflow files are read from the
-// commit, not from the working tree.
-func Plan(repoDir, sha string, ev Event) ([]Check, error) {
-	r, err := PlanDetailed(repoDir, sha, ev)
-	return r.Checks, err
-}
-
-// PlanDetailed is Plan plus the reasons workflows and jobs were skipped.
+// PlanDetailed returns the checks GitHub Actions would run for ev on commit
+// sha of the repository checked out in repoDir, plus the reasons workflows and
+// jobs were skipped. Workflow files are read from the commit, not from the
+// working tree.
 func PlanDetailed(repoDir, sha string, ev Event) (Result, error) {
 	full, err := git(repoDir, "rev-parse", "--verify", "--quiet", "--end-of-options", sha+"^{commit}")
 	if err != nil {

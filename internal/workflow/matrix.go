@@ -42,6 +42,14 @@ func (c *combo) matches(filter map[string]string) bool {
 	return true
 }
 
+// deref follows a YAML alias to the node it names; nil and other nodes pass through.
+func deref(n *yaml.Node) *yaml.Node {
+	if n != nil && n.Kind == yaml.AliasNode {
+		return n.Alias
+	}
+	return n
+}
+
 // scalar renders a YAML node as the text a workflow author wrote ("3.10"
 // stays "3.10"); collections become compact JSON.
 func scalar(n *yaml.Node) string {
@@ -66,9 +74,7 @@ func scalar(n *yaml.Node) string {
 }
 
 func mapPairs(n *yaml.Node) (keys []string, vals map[string]*yaml.Node) {
-	if n != nil && n.Kind == yaml.AliasNode {
-		n = n.Alias
-	}
+	n = deref(n)
 	vals = map[string]*yaml.Node{}
 	if n == nil || n.Kind != yaml.MappingNode {
 		return nil, vals
@@ -84,9 +90,7 @@ func mapPairs(n *yaml.Node) (keys []string, vals map[string]*yaml.Node) {
 // expandMatrix expands strategy.matrix into its cells. A job without a matrix
 // yields one empty cell. The second result explains matrices it cannot expand.
 func expandMatrix(n *yaml.Node) ([]*combo, string) {
-	if n != nil && n.Kind == yaml.AliasNode {
-		n = n.Alias
-	}
+	n = deref(n)
 	if n == nil || n.Kind == 0 {
 		return []*combo{newCombo()}, ""
 	}
@@ -107,9 +111,7 @@ func expandMatrix(n *yaml.Node) ([]*combo, string) {
 		combos = []*combo{newCombo()}
 		for _, ax := range axes {
 			an := vals[ax]
-			if an.Kind == yaml.AliasNode {
-				an = an.Alias
-			}
+			an = deref(an)
 			if an.Kind != yaml.SequenceNode {
 				return []*combo{newCombo()}, fmt.Sprintf("strategy.matrix.%s is computed at run time", ax)
 			}
@@ -194,9 +196,7 @@ type mapEntry struct {
 
 // seqMapsOrdered reads a list of maps as ordered key/value pairs.
 func seqMapsOrdered(n *yaml.Node) [][]mapEntry {
-	if n != nil && n.Kind == yaml.AliasNode {
-		n = n.Alias
-	}
+	n = deref(n)
 	var out [][]mapEntry
 	if n == nil || n.Kind != yaml.SequenceNode {
 		return nil

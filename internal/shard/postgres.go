@@ -179,20 +179,31 @@ func (p *Postgres) Template(ctx context.Context, key string, seed Seed) (string,
 	// Flush the template once, so the first clone does not pay for it. Needs
 	// superuser or pg_checkpoint; without it the clones simply pay instead.
 	_, _ = p.run(ctx, "psql", "-At", "-c", "checkpoint")
-	_, err = p.run(ctx, "psql", "-At", "-c", fmt.Sprintf("comment on database %s is '%s'", tmp, complete))
-	if err == nil {
-		err = p.rename(ctx, tmp, name)
-	}
-	if err != nil {
-		// Another process may have finished the same template meanwhile.
-		ok, _ := p.isComplete(context.WithoutCancel(ctx), name)
-		_ = p.dropDetached(ctx, tmp)
-		if ok {
-			return name, nil
-		}
+	if err := p.settle(ctx, tmp, name, nil); err != nil {
 		return "", fmt.Errorf("finish template %s: %w", name, err)
 	}
 	return name, nil
+}
+
+// settle marks the finished copy tmp complete and renames it to name. err is how making the copy ended: a copy that
+// failed is only cleaned up after. When anything fails, tmp is dropped, and the result is nil if another process
+// finished name meanwhile.
+func (p *Postgres) settle(ctx context.Context, tmp, name string, err error) error {
+	if err == nil {
+		_, err = p.run(ctx, "psql", "-At", "-c", fmt.Sprintf("comment on database %s is '%s'", tmp, complete))
+	}
+	if err == nil {
+		err = p.rename(ctx, tmp, name)
+	}
+	if err == nil {
+		return nil
+	}
+	ok, _ := p.isComplete(context.WithoutCancel(ctx), name)
+	_ = p.dropDetached(ctx, tmp)
+	if ok {
+		return nil
+	}
+	return err
 }
 
 // rename renames the finished template. PostgreSQL refuses while any session
@@ -296,20 +307,7 @@ func (p *Postgres) Snapshot(ctx context.Context, from, name string) error {
 	if err := p.dropDetached(ctx, name); err != nil { // unfinished leftover, if any
 		return err
 	}
-	err = p.copyLive(ctx, from, tmp)
-	if err == nil {
-		_, err = p.run(ctx, "psql", "-At", "-c", fmt.Sprintf("comment on database %s is '%s'", tmp, complete))
-	}
-	if err == nil {
-		err = p.rename(ctx, tmp, name)
-	}
-	if err != nil {
-		// Another process may have finished the same snapshot meanwhile.
-		ok, _ := p.isComplete(context.WithoutCancel(ctx), name)
-		_ = p.dropDetached(ctx, tmp)
-		if ok {
-			return nil
-		}
+	if err := p.settle(ctx, tmp, name, p.copyLive(ctx, from, tmp)); err != nil {
 		return fmt.Errorf("snapshot %s: %w", name, err)
 	}
 	return nil

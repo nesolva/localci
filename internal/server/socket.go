@@ -123,10 +123,7 @@ func clearStale(path string) error {
 // runtimeDir is the private directory for a socket that does not fit in the data directory: under
 // $XDG_RUNTIME_DIR, else the per-user temporary directory. One per data directory.
 func runtimeDir(dataDir string) (string, error) {
-	dir, err := runtimeDirPath(dataDir)
-	if err != nil {
-		return "", err
-	}
+	dir := runtimeDirPath(dataDir)
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
@@ -138,13 +135,13 @@ func runtimeDir(dataDir string) (string, error) {
 
 // runtimeDirPath is where the fallback directory of dataDir lives. The name is predictable, so whoever uses the
 // directory must check who owns it.
-func runtimeDirPath(dataDir string) (string, error) {
+func runtimeDirPath(dataDir string) string {
 	base := os.Getenv("XDG_RUNTIME_DIR")
 	if base == "" || runtime.GOOS == "darwin" {
 		base = os.TempDir()
 	}
 	sum := sha256.Sum256([]byte(dataDir))
-	return filepath.Join(base, fmt.Sprintf("localci-%d-%s", os.Getuid(), hex.EncodeToString(sum[:4]))), nil
+	return filepath.Join(base, fmt.Sprintf("localci-%d-%s", os.Getuid(), hex.EncodeToString(sum[:4])))
 }
 
 // RemovePointer forgets where the socket was, once the server stops.

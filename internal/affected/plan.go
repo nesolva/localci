@@ -1,12 +1,11 @@
 package affected
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
-	osexec "os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -70,18 +69,16 @@ func (p *Planner) Plan(ctx context.Context, in suite.PlanInput) (suite.Plan, err
 			return suite.Plan{}, fmt.Errorf("%s: %w", repo, err)
 		}
 		bases[repo] = base
-		mb, err := git(ctx, st.Mirror.Dir, "merge-base", base, st.Head)
+		mb, err := suite.GitOut(ctx, st.Mirror.Dir, "merge-base", base, st.Head)
 		if err != nil {
 			return suite.Plan{}, fmt.Errorf("%s: %w", repo, err)
 		}
-		out, err := git(ctx, st.Mirror.Dir, "diff", "--name-only", "--no-renames", "-z", mb, st.Head)
+		out, err := suite.GitOut(ctx, st.Mirror.Dir, "diff", "--name-only", "--no-renames", "-z", mb, st.Head)
 		if err != nil {
 			return suite.Plan{}, fmt.Errorf("%s: %w", repo, err)
 		}
-		for _, f := range strings.Split(out, "\x00") {
-			if f != "" {
-				changed = append(changed, repo+":"+f)
-			}
+		for _, f := range nulList(out) {
+			changed = append(changed, repo+":"+f)
 		}
 	}
 	slices.Sort(changed)
@@ -134,7 +131,7 @@ func resolveBase(ctx context.Context, m *exec.Mirror, branch string) (string, er
 	if err := m.Fetch(ctx); err != nil {
 		return "", err
 	}
-	return git(ctx, m.Dir, "rev-parse", "--verify", "HEAD^{commit}")
+	return suite.GitOut(ctx, m.Dir, "rev-parse", "--verify", "HEAD^{commit}")
 }
 
 // age is how many commits on the base the oldest measurement is behind; -1 when a commit cannot be found.
@@ -152,7 +149,7 @@ func age(ctx context.Context, entries map[string]store.CoverageEntry, repos map[
 			if !ok || st.Mirror == nil || bases[repo] == "" {
 				continue // a repository the suite dropped does not age the map
 			}
-			out, err := git(ctx, st.Mirror.Dir, "rev-list", "--count", sha+".."+bases[repo])
+			out, err := suite.GitOut(ctx, st.Mirror.Dir, "rev-list", "--count", sha+".."+bases[repo])
 			n, err2 := strconv.Atoi(out)
 			if err != nil || err2 != nil {
 				return -1
@@ -161,20 +158,6 @@ func age(ctx context.Context, entries map[string]store.CoverageEntry, repos map[
 		}
 	}
 	return worst
-}
-
-func git(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := osexec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), strings.TrimSpace(errb.String()))
-	}
-	return strings.TrimRight(out.String(), "\n"), nil
 }
 
 // Done implements suite.Affector: it refreshes the map entries of the tests that passed. A fork's report is
@@ -199,7 +182,7 @@ func (p *Planner) Done(ctx context.Context, in suite.DoneInput) {
 		commits[repo] = st.Head
 	}
 	// Only a run of the default branch says what main reaches; any other run may only add to it.
-	merge := !onDefaultBranch(ctx, in.Repos)
+	merge := !suite.OnDefaultBranch(ctx, in.Repos)
 	var entries []store.CoverageEntry
 	var holes []string // tests whose coverage is only partly understood
 	for _, id := range in.Passed {
@@ -243,10 +226,8 @@ func (p *Planner) Done(ctx context.Context, in suite.DoneInput) {
 		if !known {
 			continue
 		}
-		list := make([]string, 0, len(files))
-		for f := range files {
-			list = append(list, f)
-		}
+		// Non-nil: an empty set is stored as [], not null.
+		list := slices.AppendSeq(make([]string, 0, len(files)), maps.Keys(files))
 		slices.Sort(list)
 		// Too many files to be a choice, or one too long to keep: a set that is cut would select nothing for a
 		// change in what was cut, so the test keeps running instead.
@@ -274,21 +255,9 @@ func (p *Planner) Done(ctx context.Context, in suite.DoneInput) {
 	p.Store.PutCoverage(ctx, in.Suite.Name, entries, keep)
 }
 
-// onDefaultBranch says whether every repository of the run was tested at a commit the mirror's default branch
-// already holds. What cannot be told counts as not on it: adding files is the safe way to be wrong.
-func onDefaultBranch(ctx context.Context, repos map[string]suite.RepoState) bool {
-	if len(repos) == 0 {
-		return false
-	}
-	for _, st := range repos {
-		if st.Mirror == nil || st.Head == "" {
-			return false
-		}
-		if _, err := git(ctx, st.Mirror.Dir, "merge-base", "--is-ancestor", st.Head, "HEAD"); err != nil {
-			return false
-		}
-	}
-	return true
+// nulList splits the output of a git command run with -z into its names.
+func nulList(out string) []string {
+	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 })
 }
 
 // resolver qualifies the files a report names with the repository that tracks them.
@@ -307,16 +276,14 @@ func newResolver(ctx context.Context, s *suite.Suite, st map[string]suite.RepoSt
 		if r.dirs[repo] == "" {
 			continue
 		}
-		out, err := git(ctx, r.dirs[repo], "ls-files", "-z")
+		out, err := suite.GitOut(ctx, r.dirs[repo], "ls-files", "-z")
 		if err != nil {
 			continue
 		}
 		r.set[repo] = map[string]bool{}
-		for _, f := range strings.Split(out, "\x00") {
-			if f != "" {
-				r.tracked[repo] = append(r.tracked[repo], f)
-				r.set[repo][f] = true
-			}
+		for _, f := range nulList(out) {
+			r.tracked[repo] = append(r.tracked[repo], f)
+			r.set[repo][f] = true
 		}
 	}
 	return r
@@ -415,11 +382,14 @@ func (p *Planner) dump(tc suite.TestCtx, b Backend) ([]string, bool, error) {
 	}
 	root := tc.Dirs[b.Repo]
 	rel, incomplete, err := ParseDump(b.Format, data, root, func() []string {
-		out, err := git(context.Background(), root, "ls-files", "-z")
+		if root == "" {
+			return nil // git would run in the working directory instead of failing
+		}
+		out, err := suite.GitOut(context.Background(), root, "ls-files", "-z")
 		if err != nil {
 			return nil
 		}
-		return strings.Split(out, "\x00")
+		return nulList(out)
 	})
 	if err != nil {
 		return nil, false, err

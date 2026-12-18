@@ -1,0 +1,11 @@
+#12 high  pay button stays disabled  (run 7, <time>)  goal: buy something
+#11 high  pay button stays disabled  (run 7, <time>)  goal: buy something
+#10 high  pay button stays disabled  (run 7, <time>)  goal: buy something
+#9 high  pay button stays disabled  (run 7, <time>)  goal: buy something
+#8 high  pay button stays disabled  (run 7, <time>)  goal: buy something
+#7 high  pay button stays disabled  (run 7, <time>)  goal: buy something
+#6 high  pay button stays disabled  (run 7, <time>)  goal: buy something
+#5 high  pay button stays disabled  (run 7, <time>)  goal: buy something
+#4 high  pay button stays disabled  (run 7, <time>)  goal: buy something
+#3 high  pay button stays disabled  (run 7, <time>)  goal: buy something
+2 more: localci findings --all

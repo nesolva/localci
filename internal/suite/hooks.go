@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -155,23 +156,18 @@ func (r *Runner) Handler() http.Handler {
 }
 
 func (ex *execution) testCtx(test string) TestCtx {
-	tc := TestCtx{Run: ex.id, Suite: ex.suite.Name, Test: test, Dirs: map[string]string{}}
+	tc := TestCtx{Run: ex.id, Suite: ex.suite.Name, Test: test}
 	ex.mu.Lock()
 	e := ex.envOf[test]
 	tc.Remote = ex.remote[test]
-	for k, v := range ex.dirs {
-		tc.Dirs[k] = v
-	}
+	tc.Dirs = maps.Clone(ex.dirs)
 	ex.mu.Unlock()
 	if e != nil {
 		tc.Shard, tc.DB = e.n, e.dbName
 		tc.Env, tc.Expand = e.coreEnv(), e.templ().expand
 		e.mu.Lock()
 		tc.Out = e.out
-		tc.Ports = map[string]int{}
-		for k, v := range e.ports {
-			tc.Ports[k] = v
-		}
+		tc.Ports = maps.Clone(e.ports)
 		e.mu.Unlock()
 	}
 	return tc

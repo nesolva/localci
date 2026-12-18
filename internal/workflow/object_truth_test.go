@@ -14,8 +14,7 @@ jobs:
     if: matrix.cfg
     steps: [{run: echo loop}]
 `
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "acme/shop", Branch: "main"},
-		map[string][]byte{".github/workflows/ci.yml": []byte(wf)})
+	res := planYAML(Event{Name: "pull_request", Repo: "acme/shop", Branch: "main"}, wf)
 	if len(res.Checks) != 1 {
 		t.Errorf("planned %+v, skipped %+v, want the job", res.Checks, res.Skipped)
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -137,10 +138,7 @@ func (ex *execution) borrowStack(n int, ids []shard.TestID) (*shardEnv, bool) {
 		return nil, false
 	}
 	st.mu.Lock()
-	ports := make(map[string]int, len(st.ports))
-	for k, v := range st.ports {
-		ports[k] = v
-	}
+	ports := maps.Clone(st.ports)
 	st.mu.Unlock()
 	e := &shardEnv{ex: ex, n: n, ports: ports, dbName: st.dbName, dbURL: st.dbURL, shared: true}
 	ex.mu.Lock()

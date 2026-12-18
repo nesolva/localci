@@ -87,30 +87,19 @@ func (v val) truth() truth {
 	return truthFalse
 }
 
-// and is GitHub's &&: the left value when it is falsy, else the right one.
-func and(l, r val) val {
+// logic is GitHub's && (decisive is truthFalse) and || (decisive is truthTrue):
+// the left value when it is the decisive one, else the right one. An unknown left
+// stays unknown unless the right one is decisive.
+func logic(l, r val, decisive truth) val {
 	switch l.truth() {
-	case truthFalse:
+	case decisive:
 		return l
-	case truthTrue:
+	case truthUnknown:
+	default:
 		return r
 	}
-	if r.truth() == truthFalse {
-		return val{why: l.why, known: truthFalse}
-	}
-	return unknownVal(l.why)
-}
-
-// or is GitHub's ||: the left value when it is truthy, else the right one.
-func or(l, r val) val {
-	switch l.truth() {
-	case truthTrue:
-		return l
-	case truthFalse:
-		return r
-	}
-	if r.truth() == truthTrue {
-		return val{why: l.why, known: truthTrue}
+	if r.truth() == decisive {
+		return val{why: l.why, known: decisive}
 	}
 	return unknownVal(l.why)
 }
@@ -202,9 +191,7 @@ func typedVal(n *yaml.Node) val {
 // object read the first time instead of reading it 2^n times. The objects are
 // only read afterwards, so sharing them is safe.
 func typedValIn(n *yaml.Node, seen map[*yaml.Node]*val) val {
-	if n != nil && n.Kind == yaml.AliasNode {
-		n = n.Alias
-	}
+	n = deref(n)
 	if n != nil && n.Kind == yaml.MappingNode {
 		if v, ok := seen[n]; ok {
 			if v == nil {
@@ -406,32 +393,22 @@ func (p *parser) accept(tok string) bool {
 	return false
 }
 
-func (p *parser) parseOr() (val, error) {
-	l, err := p.parseAnd()
-	if err != nil {
-		return val{}, err
-	}
-	for p.accept("||") {
-		r, err := p.parseAnd()
-		if err != nil {
-			return val{}, err
-		}
-		l = or(l, r)
-	}
-	return l, nil
-}
+func (p *parser) parseOr() (val, error) { return p.binary(p.parseAnd, "||", truthTrue) }
 
-func (p *parser) parseAnd() (val, error) {
-	l, err := p.parseEq()
+func (p *parser) parseAnd() (val, error) { return p.binary(p.parseEq, "&&", truthFalse) }
+
+// binary reads next (op next)*, folded left with logic.
+func (p *parser) binary(next func() (val, error), op string, decisive truth) (val, error) {
+	l, err := next()
 	if err != nil {
 		return val{}, err
 	}
-	for p.accept("&&") {
-		r, err := p.parseEq()
+	for p.accept(op) {
+		r, err := next()
 		if err != nil {
 			return val{}, err
 		}
-		l = and(l, r)
+		l = logic(l, r, decisive)
 	}
 	return l, nil
 }

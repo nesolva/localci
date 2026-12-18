@@ -421,10 +421,7 @@ func TestWatchRateLimitPausesUntilReset(t *testing.T) {
 	if n := f.count("GET /repos/acme/web/pulls"); n != 1 {
 		t.Fatalf("second repo polled %d times, want once (after the pause)", n)
 	}
-}
-
-func TestWatchPlainForbiddenIsNotAPause(t *testing.T) {
-	g := &GitHub{clock: &fakeClock{now: t0}}
+	// A 403 without rate-limit headers is a permission error, not a pause.
 	if rl := g.rateLimit(&response{status: 403, header: map[string][]string{}}); rl != nil {
 		t.Fatalf("a 403 without rate-limit headers is a permission error, got pause until %v", rl.Reset)
 	}

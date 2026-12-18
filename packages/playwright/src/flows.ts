@@ -1,7 +1,7 @@
 import type { APIRequestContext, BrowserContext, Page, TestInfo } from "@playwright/test";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import { relFile, testId } from "./ids";
+import { testIdOf } from "./ids";
 
 /** What a flow input or output is: a JSON string, number, boolean, or any other JSON value. */
 export type FlowType = "string" | "number" | "boolean" | "json";
@@ -335,11 +335,6 @@ export function createFlowCaller(env: FlowEnv): FlowCaller {
   return caller;
 }
 
-/** The test id of `info`, the way the reporter prints it. */
-function idOf(info: TestInfo): string {
-  return testId(info.project.name, relFile(info.config.rootDir, info.file), info.titlePath.slice(1));
-}
-
 /** The `flow` fixture: a `flow` function bound to the test's page, context and request. */
 export async function flowFixture(
   fx: { page: Page; context: BrowserContext; request: APIRequestContext; baseURL?: string },
@@ -348,7 +343,7 @@ export async function flowFixture(
 ): Promise<void> {
   await use(
     createFlowCaller({
-      test: idOf(info),
+      test: testIdOf(info),
       page: fx.page,
       context: fx.context,
       request: fx.request,

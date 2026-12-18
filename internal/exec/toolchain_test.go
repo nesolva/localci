@@ -31,7 +31,7 @@ func TestToolchainAsImage(t *testing.T) {
 	}
 	for _, c := range cases {
 		tc, err := ResolveToolchain(context.Background(), read, c.tools, ToolchainContainers)
-		if err != nil || tc.Image != c.want || tc.UsesMise() {
+		if err != nil || tc.Image != c.want || tc.Wrap("x") != "x" {
 			t.Errorf("%v: image %q, err %v; want %q", c.tools, tc.Image, err, c.want)
 		}
 		if tc.Key() != "image:"+c.want {

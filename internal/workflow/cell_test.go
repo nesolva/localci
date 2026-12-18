@@ -17,8 +17,7 @@ jobs:
     strategy: {matrix: {os: [linux], node: [18]}}
     steps: [{run: echo b}]
 `
-	res := PlanWorkflows("0123abc", Event{Name: "pull_request", Repo: "a/b", Branch: "main"},
-		map[string][]byte{".github/workflows/ci.yml": []byte(yml)})
+	res := planYAML(Event{Name: "pull_request", Repo: "a/b", Branch: "main"}, yml)
 	got := map[string][2]string{}
 	for _, c := range res.Checks {
 		got[c.Job] = [2]string{c.Name, c.Cell}

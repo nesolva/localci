@@ -1,0 +1,3 @@
+{"type":"eta","run":"42","state":"failed","eta_ms":0}
+{"type":"eta","run":"43","state":"queued","eta_ms":360000}
+{"type":"eta","run":"44","state":"running","eta_ms":0}

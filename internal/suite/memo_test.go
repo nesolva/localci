@@ -2,6 +2,7 @@ package suite
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -85,7 +86,7 @@ func TestAMemoizedRunReportsWhatAPlainRunDoesAndBuildsEachPrefixOnce(t *testing.
 		if m.State != p.State {
 			t.Fatalf("run %d: memoized %s, plain %s", i, m.State, p.State)
 		}
-		if mine := memoized.outcomes(m.ID); !equalMaps(mine, want) {
+		if mine := memoized.outcomes(m.ID); !maps.Equal(mine, want) {
 			t.Fatalf("run %d: memoized outcomes differ from the plain run\n memoized %v\n plain    %v", i, mine, want)
 		}
 		saved, _ := memoized.flowCalls()
@@ -111,7 +112,7 @@ func TestAForkRunDoesNotChangeThePrefixTree(t *testing.T) {
 	}
 	g.commit(map[string]string{"tests.txt": strings.Join(append(slices.Clone(memoIDs[:4]), "memo.evil.x.t1"), "\n") + "\n"})
 	g.mustPass(g.run(Request{Suite: "e2e", Heads: mainHead(), Fork: true}))
-	if after, _ := memo.Load(dir); !equalMaps2(after, before) {
+	if after, _ := memo.Load(dir); !maps.EqualFunc(after, before, slices.Equal) {
 		t.Fatalf("a fork run changed the prefixes: %v -> %v", before, after)
 	}
 	g.mustPass(g.run(Request{Suite: "e2e", Heads: mainHead()}))
@@ -127,28 +128,4 @@ func TestMemoFalseLearnsNothing(t *testing.T) {
 	if got, _ := memo.Load(filepath.Join(g.data, "state", "e2e")); len(got) != 0 {
 		t.Fatalf("memo: false learned %v", got)
 	}
-}
-
-func equalMaps(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if b[k] != v {
-			return false
-		}
-	}
-	return true
-}
-
-func equalMaps2(a, b map[string][]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if !slices.Equal(b[k], v) {
-			return false
-		}
-	}
-	return true
 }

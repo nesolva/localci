@@ -36,10 +36,7 @@ func cmdFindings(e *env, _ []string) int {
 	if err := e.c.get("/api/findings?"+q.Encode(), &l); err != nil {
 		return e.fail(err)
 	}
-	shown := l.Findings
-	if !flagOn(e, "all") && len(shown) > listLines {
-		shown = shown[:listLines]
-	}
+	shown := capped(e, l.Findings)
 	for _, f := range shown {
 		if e.json {
 			e.emit("finding", f)

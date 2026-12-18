@@ -298,7 +298,7 @@ func (g *GitHub) SetStatus(ctx context.Context, repo, sha string, st Status) err
 	body := map[string]string{
 		"state":       string(st.State),
 		"context":     Context(st.Suite),
-		"description": truncate(st.Description),
+		"description": Truncate(st.Description),
 	}
 	if st.TargetURL != "" {
 		body["target_url"] = st.TargetURL

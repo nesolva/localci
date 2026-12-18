@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -524,10 +525,7 @@ func (ex *execution) confirmSuspects() error {
 	}
 	iso.mu.Lock()
 	suspects := slices.Clone(iso.suspects)
-	alone := map[string][]string{}
-	for k, v := range iso.alone {
-		alone[k] = v
-	}
+	alone := maps.Clone(iso.alone)
 	iso.mu.Unlock()
 	if len(suspects) == 0 {
 		return nil

@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	osexec "os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,13 +60,8 @@ func parsePS(out []byte) []psRow {
 // treeStats sums root, its descendants and the members of its process group
 // (orphans re-parented away from the tree still belong to it).
 func treeStats(rows []psRow, root int) Sample {
-	byPID := map[int]psRow{}
-	for _, r := range rows {
-		byPID[r.pid] = r
-	}
 	var s Sample
-	for _, pid := range treeMembers(rows, root) {
-		r := byPID[pid]
+	for _, r := range treeMembers(rows, root) {
 		s.CPU += r.cpu
 		s.RSSKB += r.rssKB
 		s.Procs++
@@ -74,7 +70,7 @@ func treeStats(rows []psRow, root int) Sample {
 }
 
 // treeMembers lists root, its descendants (whatever group they are in) and the members of its process group.
-func treeMembers(rows []psRow, root int) []int {
+func treeMembers(rows []psRow, root int) []psRow {
 	children := map[int][]int{}
 	byPID := map[int]psRow{}
 	for _, r := range rows {
@@ -100,9 +96,5 @@ func treeMembers(rows []psRow, root int) []int {
 			in[r.pid] = true
 		}
 	}
-	pids := make([]int, 0, len(in))
-	for pid := range in {
-		pids = append(pids, pid)
-	}
-	return pids
+	return slices.DeleteFunc(slices.Clone(rows), func(r psRow) bool { return !in[r.pid] })
 }
