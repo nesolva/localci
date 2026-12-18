@@ -368,7 +368,10 @@ func processAlive(pid int) bool {
 		return false
 	}
 	out, err := osexec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-	return err == nil && !strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
+	if err != nil {
+		return syscall.Kill(pid, 0) == nil // it ended meanwhile, or ps cannot tell: then it counts as running
+	}
+	return !strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
 }
 
 // A git killed during the workspace's first `git init` (a run superseded right after it started) leaves a .git that

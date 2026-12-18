@@ -90,7 +90,10 @@ func pidsGone(t *testing.T, file string) bool {
 	for time.Now().Before(deadline) {
 		gone := true
 		for _, s := range pids {
-			pid, _ := strconv.Atoi(s)
+			pid, err := strconv.Atoi(s)
+			if err != nil {
+				t.Fatalf("pid file: %q", b)
+			}
 			if processAlive(pid) {
 				gone = false
 			}
