@@ -248,6 +248,27 @@ exit 1`
 	}
 }
 
+func TestAgentEnvPassesOnlyTheNamedVariablesThatAreSet(t *testing.T) {
+	t.Setenv("AWS_REGION", "eu-west-1")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "not-named")
+	g := newRig(t)
+	x := g.explorer(`env > "$LOCALCI_OUTPUT_DIR/env"`, 5, SystemClock)
+	x.Cfg.Agent.Env = []string{"AWS_REGION", "AWS_NOT_SET_ANYWHERE"}
+	if _, err := x.Run(context.Background(), g.env); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(g.env.OutDir, "env"))
+	got := string(b)
+	if !strings.Contains(got, "AWS_REGION=eu-west-1\n") {
+		t.Errorf("AWS_REGION was not passed:\n%s", got)
+	}
+	for _, leak := range []string{"AWS_SECRET_ACCESS_KEY", "AWS_NOT_SET_ANYWHERE"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("%s reached the agent", leak)
+		}
+	}
+}
+
 func TestAgentEnvRejectsAnythingButAVariableName(t *testing.T) {
 	base := map[string]any{"schedule": "0 2 * * *", "suite": "e2e", "base_url": "http://x", "goals": []any{"g"}}
 	for _, bad := range []string{"AWS_*", "AWS_REGION=eu", "aws_region", "1AWS", "", "AWS REGION"} {
