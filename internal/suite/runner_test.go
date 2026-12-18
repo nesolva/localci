@@ -341,7 +341,7 @@ func TestNewerRequestSupersedesAQueuedRun(t *testing.T) {
 
 func TestTimeoutFailsTheRunAndStopsEverything(t *testing.T) {
 	g := newRig(t, fakeSuite("    timeout: 4s\n"), []string{"hang1"}, 4)
-	run := g.run(Request{Suite: "e2e", Heads: mainHead()})
+	run := g.waitWithin(mustSubmit(t, g, Request{Suite: "e2e", Heads: mainHead()}), time.Minute)
 	if run.State != store.StateFailed || run.Reason != "timed out after 4s" {
 		t.Fatalf("run = %s (%s), want failed, timed out after 4s", run.State, run.Reason)
 	}

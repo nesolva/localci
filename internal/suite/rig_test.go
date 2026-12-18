@@ -140,7 +140,7 @@ func (g *rig) waitWithin(id string, d time.Duration) store.Run {
 	defer cancel()
 	run, err := g.r.Wait(ctx, id)
 	if err != nil {
-		g.t.Fatalf("run %s did not finish in %s: %v", id, d, err)
+		g.t.Fatalf("run %s did not finish in %s (a requeued shard waiting on its own run's grant?): %v", id, d, err)
 	}
 	return run
 }
