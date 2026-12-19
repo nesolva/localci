@@ -174,5 +174,9 @@ CREATE TABLE workers (
 `, `
 -- Migration 9: why a failed run failed, when the CLI's exit code depends on it (see Run.Outcome).
 ALTER TABLE runs ADD COLUMN outcome TEXT NOT NULL DEFAULT '';
+`, `
+-- Migration 10: what the run's shared stack cost, apart from its shards (see Run.StackMem).
+ALTER TABLE runs ADD COLUMN stack_cpu REAL NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN stack_mem INTEGER NOT NULL DEFAULT 0;
 `,
 }

@@ -146,3 +146,15 @@ func TestCountTenantIgnoresDockerExceptOneStack(t *testing.T) {
 		t.Errorf("isolated on the same VM: %+v", got)
 	}
 }
+
+// A stack measured apart takes its CPUs off the machine once, and the count never goes under one, however little the
+// stack leaves.
+func TestPlanMachineWithTheStackMeasuredApart(t *testing.T) {
+	per := Cost{MilliCPUs: 2600, Memory: 13 << 28, Split: Split{StackMilli: 2000, StackMemory: 1 << 30, LaneMilli: 600}}
+	for _, c := range []struct{ cpus, want int }{{1, 1}, {2, 1}, {4, 3}, {12, 16}} {
+		got := PlanMachine(capacity.Machine{CPUs: c.cpus}, Ask{Per: per, Tests: 100, Level: LevelTenant})
+		if got.Shards != c.want || got.LimitedBy != LimitCPU {
+			t.Errorf("%d CPUs: %+v, want %d shards by cpu", c.cpus, got, c.want)
+		}
+	}
+}

@@ -253,3 +253,20 @@ func TestCLINeverFallsBackToTCP(t *testing.T) {
 		t.Errorf("%d requests reached the TCP port", hits.Load())
 	}
 }
+
+// A run whose shards shared one stack says what that stack used, on a line of its own.
+func TestShowSaysWhatTheSharedStackUsed(t *testing.T) {
+	url, st := realServer(t, nil)
+	putFailure(t, st, "6", "pays")
+	if err := st.SetRunStack(t.Context(), "6", 2, 1<<30); err != nil {
+		t.Fatal(err)
+	}
+	out, code := realCLI(t, url, "show", "6")
+	if code != 0 || !strings.Contains(out, "\nshared stack · 2.0 CPUs · 1 GiB\n") {
+		t.Errorf("exit %d, show lacks the stack's line:\n%s", code, out)
+	}
+	out, _ = realCLI(t, url, "show", "6", "--json")
+	if !strings.Contains(out, `{"type":"stack","cpus":2,"memory":1073741824}`) {
+		t.Errorf("show --json lacks the stack:\n%s", out)
+	}
+}

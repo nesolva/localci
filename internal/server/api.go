@@ -143,6 +143,9 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := RunDetail{Run: s.summarize(r.Context(), run)}
+	if run.StackMem > 0 {
+		d.Stack = &StackInfo{CPUs: run.StackCPU, Memory: run.StackMem}
+	}
 	if shards, err := s.d.Store.Shards(r.Context(), run.ID); err == nil {
 		for _, sh := range shards {
 			d.ShardList = append(d.ShardList, ShardInfo{N: sh.N, State: sh.State, Label: ShardLabel(sh.N), LogPath: sh.LogPath})

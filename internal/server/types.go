@@ -88,11 +88,18 @@ type PrepareInfo struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
-// RunDetail is a run with its shards and its prepare steps.
+// StackInfo is what the run's shared stack was seen to use: CPUs in cores, memory in bytes.
+type StackInfo struct {
+	CPUs   float64 `json:"cpus"`
+	Memory int64   `json:"memory"`
+}
+
+// RunDetail is a run with its shards, its prepare steps and, when its shards shared one, the stack's cost.
 type RunDetail struct {
 	Run
 	ShardList []ShardInfo   `json:"shard_list,omitempty"`
 	Prepare   []PrepareInfo `json:"prepare,omitempty"`
+	Stack     *StackInfo    `json:"stack,omitempty"`
 }
 
 // RunList answers GET /api/runs. Cursor is the newest event number at the time of the call: pass it back as
