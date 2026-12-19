@@ -69,9 +69,11 @@ redacts flow events again when it reads them, because the report file is written
 ### Events the core adds
 
 Besides the package's events, the core writes its own into the run's event log: `checkpoint.restored`
-(`flow`, `key`, `db`), `checkpoint.evicted` (`flow`, `key`, `bytes`) and `db.writes` (tables a test wrote,
-reserved). A report cannot forge them: a type of the table above is read as what it is, any other type
-starting with `run.`, `shard.`, `step.`, `test.`, `db.` or `checkpoint.` is stored as `report.invalid`.
+(`flow`, `key`, `db`), `checkpoint.evicted` (`flow`, `key`, `bytes`), `db.writes` (tables a test wrote,
+reserved) and `lanes.changed` (`lanes`, `max`, `why`: the test processes a run whose number moves has open or
+opening, the most it may have, and what made it lower them, empty when nothing did). The `run.planned` of such a run
+also says `mode` and `max`. A report cannot forge them: a type of the table above is read as what it is, any other type
+starting with `run.`, `shard.`, `step.`, `test.`, `db.`, `checkpoint.` or `lanes.` is stored as `report.invalid`.
 
 ### `failure`
 
@@ -210,4 +212,5 @@ the flows it calls. Results are the same as a run without memoization.
 
 Asking for work releases the shard's previous batch. The call changes what is handed out, so it is a POST with the
 run's hook token. Shards of the local machine use the same plan in process. `suites.<name>.memo: false` turns memoization and learning off for a suite (the baseline when measuring what it saves). Memoization needs `isolation: isolated`;
-under `shared-db` and `tenant` the tests keep their shards and only per-test browser checkpoints are restored.
+under `shared-db` the tests keep their shards, under `tenant` they are handed out in batches, and in both only
+per-test browser checkpoints are restored.

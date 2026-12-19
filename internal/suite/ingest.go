@@ -217,13 +217,13 @@ func (i *ingest) handle(ev report.Event) {
 }
 
 // coreKind reports whether kind belongs to the events localci itself emits (run, shard, step, test and database
-// state, checkout, prepare), which followers trust.
+// state, checkout, prepare, lanes), which followers trust.
 func coreKind(kind string) bool {
 	switch kind {
-	case "checkout", "prepare", "run", "shard", "step", "test", "db", "checkpoint":
+	case "checkout", "prepare", "run", "shard", "step", "test", "db", "checkpoint", "lanes":
 		return true
 	}
-	for _, p := range []string{"run.", "shard.", "step.", "test.", "db.", "checkpoint."} {
+	for _, p := range []string{"run.", "shard.", "step.", "test.", "db.", "checkpoint.", "lanes."} {
 		if strings.HasPrefix(kind, p) {
 			return true
 		}
