@@ -238,9 +238,12 @@ func (r *crewRig) drain() error {
 	r.t.Helper()
 	deadline := time.After(30 * time.Second)
 	for {
-		if busy := r.busyLanes(); len(busy) > 0 {
-			r.finish(nil, busy[0])
+		r.mu.Lock() // a lane stopped with the run may leave at any time: end whichever is on a batch now
+		for n, end := range r.busy {
+			delete(r.busy, n)
+			end <- nil
 		}
+		r.mu.Unlock()
 		select {
 		case err := <-r.done:
 			return err
