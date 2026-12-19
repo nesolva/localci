@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -159,6 +160,34 @@ func TestGoldenText(t *testing.T) {
 				t.Errorf("exit %d, want %d (stderr: %s)", code, c.code, errb)
 			}
 			golden(t, c.name, out)
+		})
+	}
+}
+
+// A run whose number of test processes moves says how many it has in place of the planned shards, and why it has
+// fewer: the gate's "X is over Y" shortened, any other reason as it is, none when nothing lowered them.
+func TestGoldenLanes(t *testing.T) {
+	var runs []server.Run
+	for i, l := range []server.Lanes{
+		{Lanes: 2, Max: 16, Why: "load 19.0 is over 18.0"},
+		{Lanes: 3, Max: 8, Why: "memory stall 25.5% is over 20.0%"},
+		{Lanes: 1, Max: 4, Why: "swapping out 3.0 MiB/s, over 1.0 for 20 s"},
+		{Lanes: 6, Max: 16},
+	} {
+		r := queuedRun()
+		r.ID, r.State, r.ETAMS, r.Lanes = strconv.Itoa(43+i), "running", 0, &l
+		runs = append(runs, r)
+	}
+	routes := fixtureRoutes()
+	routes["GET /api/queue"] = server.Queue{Runs: runs}
+	url := fake(t, routes)
+	for _, cmd := range []string{"status", "queue"} {
+		t.Run(cmd, func(t *testing.T) {
+			out, errb, code := cli(t, url, cmd)
+			if code != 0 {
+				t.Errorf("exit %d (stderr: %s)", code, errb)
+			}
+			golden(t, cmd+"_lanes.txt", out)
 		})
 	}
 }

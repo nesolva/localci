@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -96,7 +97,10 @@ func runLine(r server.Run) string {
 		if r.Tests > 0 {
 			parts = append(parts, plural(r.Tests, "test", "tests"))
 		}
-		if r.Shards > 0 {
+		switch {
+		case r.Lanes != nil:
+			parts = append(parts, lanesText(*r.Lanes))
+		case r.Shards > 0:
 			parts = append(parts, plural(r.Shards, "shard", "shards"))
 		}
 		if r.ETAMS > 0 {
@@ -109,6 +113,35 @@ func runLine(r server.Run) string {
 		return strings.Join(parts, " · ")
 	}
 	return finishedLine(r, r.Kind == store.KindCheck)
+}
+
+// lanesText is `lanes 2 of 16 (load 19, limit 18)`; the reason is there only when something lowered the lanes.
+func lanesText(l server.Lanes) string {
+	s := fmt.Sprintf("lanes %d of %d", l.Lanes, l.Max)
+	if why := trim(l.Why, 100); why != "" {
+		s += " (" + shortReason(why) + ")"
+	}
+	return s
+}
+
+// overLimit is how the gate says a figure is over its limit: `load 19.0 is over 18.0`.
+var overLimit = regexp.MustCompile(`^(.+) ([0-9]+(?:\.[0-9]+)?%?) is over ([0-9]+(?:\.[0-9]+)?%?)$`)
+
+// shortReason turns a gate reason of that form into `load 19, limit 18`; any other is returned as it is.
+func shortReason(why string) string {
+	m := overLimit.FindStringSubmatch(why)
+	if m == nil {
+		return why
+	}
+	short := func(figure string) string {
+		number, percent := strings.CutSuffix(figure, "%")
+		number = strings.TrimSuffix(number, ".0")
+		if percent {
+			number += "%"
+		}
+		return number
+	}
+	return fmt.Sprintf("%s %s, limit %s", m[1], short(m[2]), short(m[3]))
 }
 
 // waitingText is what a run waits for (a queued run, or one that has prepared and waits for its shards): `waiting: load 37.0 is over 18.0`. It comes from the machine and from

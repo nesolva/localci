@@ -38,12 +38,23 @@ type Run struct {
 	Passed int `json:"passed"`
 	Failed int `json:"failed"`
 	Shards int `json:"shards,omitempty"`
+	// Lanes is set while a run whose number of test processes moves has not ended; it says more than Shards, which
+	// stays what was planned.
+	Lanes *Lanes `json:"lanes,omitempty"`
 	// Affected: the run chose only the tests its diff can affect; it posts localci/<suite> (affected).
 	Affected bool `json:"affected,omitempty"`
 	// ETAMS is the time still needed, from earlier runs' medians; 0 when unknown.
 	ETAMS int64 `json:"eta_ms,omitempty"`
 	// Waiting is what a queued run waits for; absent once it runs.
 	Waiting *Waiting `json:"waiting,omitempty"`
+}
+
+// Lanes is how many test processes a run has open or opening, the most it may have, and what made it lower them
+// (empty when nothing did).
+type Lanes struct {
+	Lanes int    `json:"lanes"`
+	Max   int    `json:"max"`
+	Why   string `json:"why,omitempty"`
 }
 
 // Waiting says what keeps a queued run from starting. Why is one of queued, load, memory, swap, pressure, probe or

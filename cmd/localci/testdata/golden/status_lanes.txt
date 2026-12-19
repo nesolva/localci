@@ -1,0 +1,6 @@
+localci up · 4 running · 0 queued · 4/10 cpus busy
+#43 running e2e · acme/web working tree a1b2c3+ · 128 tests · lanes 2 of 16 (load 19, limit 18) · localci wait 43
+#44 running e2e · acme/web working tree a1b2c3+ · 128 tests · lanes 3 of 8 (memory stall 25.5%, limit 20%) · localci wait 44
+#45 running e2e · acme/web working tree a1b2c3+ · 128 tests · lanes 1 of 4 (swapping out 3.0 MiB/s, over 1.0 for 20 s) · localci wait 45
+#46 running e2e · acme/web working tree a1b2c3+ · 128 tests · lanes 6 of 16 · localci wait 46
+#42 failed 2/128 · e2e · 5m12s · localci show 42
