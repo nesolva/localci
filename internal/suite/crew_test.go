@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -81,7 +85,9 @@ func newCrewRig(t *testing.T, tests, planned, max int, plan planner) *crewRig {
 
 func calmMachine(free uint64) machine.Sample {
 	return machine.Sample{Load1: machine.Known(1.0), MemTotal: machine.Known(uint64(32 << 30)), MemAvailable: machine.Known(free),
-		SwapOutBytes: machine.Known(uint64(0)), Pressure: machine.Pressure{Level: machine.Known(machine.PressureNormal)}}
+		SwapOutBytes: machine.Known(uint64(0)), Pressure: machine.Pressure{Level: machine.Known(machine.PressureNormal)},
+		Docker: machine.DockerOK, DockerTotal: machine.Known(uint64(16 << 30)), DockerUsed: machine.Known(uint64(0)),
+		DockerLocalci: machine.Known(uint64(0))}
 }
 
 func (r *crewRig) open(ctx context.Context, n int) (func() error, func(), error) {
@@ -557,4 +563,202 @@ func TestLanesUsingWhatTheyReservedLeaveRoomForTheNext(t *testing.T) {
 	if err := r.end(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// laneRun is a whole run whose lanes can move: an automatic count, a fake machine and a raiser on its own clock.
+type laneRun struct {
+	*rig
+	probe          *machine.Fake
+	sclock, cclock *machine.FakeClock
+}
+
+func newLaneRun(t *testing.T, tests, cpus int, mode sched.Mode) *laneRun {
+	t.Helper()
+	yaml := strings.Replace(fakeSuite(""), "    shards: 2\n", "", 1)
+	g := &laneRun{rig: newRig(t, yaml, numbered("held", tests), cpus)}
+	start := time.Unix(1_700_000_000, 0)
+	g.sclock, g.cclock = machine.NewFakeClock(start), machine.NewFakeClock(start)
+	g.probe = machine.NewFake(g.sclock, calmMachine(11<<30))
+	th := sched.DefaultThresholds()
+	th.Reopen, th.Reserve = 0, 1<<30
+	g.sc.WithMachine(g.probe, g.sclock, sched.WithThresholds(th), sched.WithMode(mode))
+	g.r.d.clock = g.cclock
+	return g
+}
+
+// lanes waits until n lanes are in their first batch, all of them held.
+func (g *laneRun) lanes(n int) {
+	g.t.Helper()
+	waitFor(g.t, fmt.Sprintf("%d lanes on a batch", n), func() bool {
+		shards, _ := g.invocations()
+		return len(shards) == n
+	})
+}
+
+func (g *laneRun) window() {
+	g.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for range 2 { // before and after: the raiser has come back
+		if err := g.cclock.AwaitGuards(ctx, 1); err != nil {
+			g.t.Fatalf("no raiser is waiting: %v", err)
+		}
+		g.cclock.Advance(sched.DefaultThresholds().Reopen / 2)
+	}
+}
+
+func (g *laneRun) release() {
+	g.t.Helper()
+	if err := os.WriteFile(filepath.Join(g.shared, "go"), nil, 0o644); err != nil {
+		g.t.Fatal(err)
+	}
+}
+
+// onlyOneLaneFits takes the memory a second lane would need, until the returned function is called.
+func (g *laneRun) onlyOneLaneFits() func() {
+	g.t.Helper()
+	other, err := g.sc.AdmitGrant(context.Background(), sched.Request{Cost: sched.Cost{CPUs: 1, Memory: 15 << 29}})
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return other.Release
+}
+
+// A run whose lanes move starts with what fits, adds a lane per window while the machine allows, also while no batch
+// ends, and leaves nothing behind: no grant, database or stack.
+func TestLanesMoveInARun(t *testing.T) {
+	g := newLaneRun(t, 20, 4, sched.ModeOn)
+	release := g.onlyOneLaneFits()
+	id := mustSubmit(t, g.rig, Request{Suite: "e2e", Heads: mainHead()})
+	g.lanes(1)
+	release()
+	g.window()
+	g.lanes(2)
+	g.window()
+	g.lanes(3)
+	g.release()
+	run := g.wait(id)
+	g.mustPass(run)
+
+	if _, tests := g.invocations(); tests != 20 {
+		t.Errorf("the test commands were given %d tests, want 20", tests)
+	}
+	if all := g.attempts(run.ID); len(all) != 20 || len(last(all)) != 20 {
+		t.Errorf("%d attempts of %d tests are stored, want each of 20 once", len(all), len(last(all)))
+	}
+	if st := g.sc.Stats(); st.Running != 0 {
+		t.Errorf("%d grants are still held", st.Running)
+	}
+	if left := g.dbFiles(); len(left) != 0 {
+		t.Errorf("databases left: %v", left)
+	}
+	for _, pid := range pidsIn(filepath.Join(g.shared, "stack.pids")) {
+		if alive(pid) {
+			t.Errorf("stack process %d is alive", pid)
+		}
+	}
+	events, err := g.st.EventsAfter(context.Background(), 0, 10_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var counts []int
+	var planned struct {
+		Mode string
+		Max  int
+	}
+	for _, e := range events {
+		var d struct{ Lanes int }
+		switch e.Kind {
+		case "lanes.changed":
+			if err := json.Unmarshal(e.Data, &d); err != nil {
+				t.Fatal(err)
+			}
+			counts = append(counts, d.Lanes)
+		case "run.planned":
+			if err := json.Unmarshal(e.Data, &planned); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if planned.Mode != "fast" || planned.Max < 3 {
+		t.Errorf("run.planned said mode %q, max %d, want fast and at least 3", planned.Mode, planned.Max)
+	}
+	if len(counts) < 4 || !slices.Equal(counts[:3], []int{1, 2, 3}) || counts[len(counts)-1] != 0 {
+		t.Errorf("lanes.changed said %v, want 1, 2, 3 and at last 0", counts)
+	}
+}
+
+// P4: while another run waits in line this one gets no new lane, and that run starts when this one ends.
+func TestLanesNoneIsAddedPastARunInTheLine(t *testing.T) {
+	g := newLaneRun(t, 20, 4, sched.ModeOn)
+	release := g.onlyOneLaneFits()
+	id := mustSubmit(t, g.rig, Request{Suite: "e2e", Heads: mainHead()})
+	g.lanes(1)
+	other := make(chan *sched.Grant, 1)
+	go func() {
+		gr, err := g.sc.AdmitGrant(context.Background(), sched.Request{Label: "other", Exclusive: true})
+		if err != nil {
+			t.Error(err)
+		}
+		other <- gr
+	}()
+	waitFor(t, "the other run in line", func() bool { return g.sc.Stats().Waiting == 1 })
+	release()
+	g.window()
+	g.window()
+	if st := g.sc.Stats(); st.Running != 1 || st.Waiting != 1 {
+		t.Errorf("%d grants and %d waiting, want this run's one and the other in line", st.Running, st.Waiting)
+	}
+	g.release()
+	g.mustPass(g.wait(id))
+	select {
+	case gr := <-other:
+		gr.Release()
+	case <-time.After(30 * time.Second):
+		t.Fatal("the other run did not start")
+	}
+}
+
+// In warn the lanes are the planned ones whatever the machine says, and the log says once what would have been done.
+func TestLanesWarnOnlySaysWhatItWouldDo(t *testing.T) {
+	g := newLaneRun(t, 20, 2, sched.ModeWarn)
+	var said strings.Builder
+	var mu sync.Mutex
+	g.r.d.Logger = log.New(lockedWriter{&mu, &said}, "", 0)
+	g.probe.Set(func(s *machine.Sample) { s.Load1 = machine.Known(100.0) })
+	id := mustSubmit(t, g.rig, Request{Suite: "e2e", Heads: mainHead()})
+	g.lanes(2)
+	g.release()
+	g.mustPass(g.wait(id))
+
+	shards, tests := g.invocations()
+	slices.Sort(shards)
+	if !slices.Equal(slices.Compact(shards), []string{"1", "2"}) || tests != 20 {
+		t.Errorf("shards %v ran %d tests, want lanes 1 and 2 and all 20", shards, tests)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if n := strings.Count(said.String(), "would have retired a lane"); n != 1 {
+		t.Errorf("the log says it %d times, want once:\n%s", n, said.String())
+	}
+	events, err := g.st.EventsAfter(context.Background(), 0, 10_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if e.Kind == "lanes.changed" {
+			t.Errorf("lanes.changed: %s", e.Data)
+		}
+	}
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }

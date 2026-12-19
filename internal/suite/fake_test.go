@@ -152,6 +152,13 @@ func fakeRun() {
 			time.Sleep(400 * time.Millisecond)
 			_, err := os.Stat(marker)
 			ok = err != nil
+		case strings.HasPrefix(id, "held"): // until the test lets them all go
+			for {
+				if _, err := os.Stat(filepath.Join(dir, "go")); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
 		case strings.HasPrefix(id, "slow"):
 			time.Sleep(5 * time.Second)
 		case strings.HasPrefix(id, "crash"):
