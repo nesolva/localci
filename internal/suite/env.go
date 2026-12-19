@@ -27,6 +27,8 @@ type shardEnv struct {
 	dbURL  string
 	shared bool      // dbName is the run's shared database: the run owns it, close() leaves it
 	mem    *memWatch // what the services' samples feed: the run's, or on a worker the shard's own
+	// ctx is what the environment was opened with. It bounds the life of its services too.
+	ctx context.Context
 
 	mu       sync.Mutex
 	ports    map[string]int
@@ -48,12 +50,26 @@ func (ex *execution) openEnv(ctx context.Context, n int, ids []shard.TestID) (*s
 
 // openEnvIn is openEnv for a stack whose memory feeds mem. On a worker gen is the generation of the shard the primary
 // handed out, and it names the database too: the worker can be given a shard again while it still closes the last
-// generation of it. 0 is a shard of the machine's own run.
+// generation of it. 0 is a shard of the machine's own run. A stack that does not start marks the run as an
+// infrastructure failure.
 func (ex *execution) openEnvIn(ctx context.Context, n int, ids []shard.TestID, mem *memWatch, gen int) (*shardEnv, error) {
+	e, err := ex.buildEnv(ctx, n, ids, mem, gen)
+	var broken *stackError
+	if errors.As(err, &broken) {
+		ex.setInfra(broken.reason)
+	}
+	return e, err
+}
+
+// buildEnv is openEnvIn for a caller that decides what a stack that does not start means for the run: it gets a
+// *stackError and nothing is marked. Cancelling ctx while the environment opens leaves no process, service or
+// database behind and is no one's failure. ctx bounds the services too, so once buildEnv has returned an
+// environment, cancel it only after close.
+func (ex *execution) buildEnv(ctx context.Context, n int, ids []shard.TestID, mem *memWatch, gen int) (*shardEnv, error) {
 	if e, ok := ex.borrowStack(n, ids); ok {
 		return e, nil
 	}
-	e := &shardEnv{ex: ex, n: n, ports: map[string]int{}, mem: mem}
+	e := &shardEnv{ex: ex, n: n, ports: map[string]int{}, mem: mem, ctx: ctx}
 	ex.mu.Lock()
 	for _, id := range ids {
 		ex.envOf[string(id)] = e
@@ -64,9 +80,11 @@ func (ex *execution) openEnvIn(ctx context.Context, n int, ids []shard.TestID, m
 		// dbName is set only once the clone is ours: close() drops it, and a clone that failed because the
 		// name exists means the database belongs to someone else.
 		name := shard.WorkerShardName(ex.instance(), ex.suite.Name, ex.id, n, gen)
+		// A clone is made with the run's context, not ctx: one cut off half-way may leave a database that nothing
+		// drops. checkLogSchema then fails on a cancelled ctx, and close drops it.
 		if ex.iso != nil && ex.iso.shared != "" && n >= 1 && n <= ex.iso.nShared {
 			name, e.shared = ex.iso.shared, true
-		} else if err := ex.db.drv.Clone(ctx, ex.db.tpl, name); err != nil {
+		} else if err := ex.db.drv.Clone(ex.ctx, ex.db.tpl, name); err != nil {
 			e.close()
 			return nil, fmt.Errorf("clone database: %w", err)
 		} else if err := ex.checkLogSchema(ctx, name); err != nil {
@@ -83,10 +101,18 @@ func (ex *execution) openEnvIn(ctx context.Context, n int, ids []shard.TestID, m
 		e.dbURL = url
 	}
 	for _, sv := range ex.suite.Stack {
+		if err := ctx.Err(); err != nil {
+			e.close()
+			return nil, err
+		}
 		if err := e.startService(ctx, sv); err != nil {
 			e.close()
 			return nil, fmt.Errorf("stack %s: %w", sv.Name, err)
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		e.close()
+		return nil, err
 	}
 	return e, nil
 }
@@ -193,15 +219,15 @@ func (e *shardEnv) startService(ctx context.Context, sv Service) error {
 	svc, err := exec.StartService(ctx, spec, ready)
 	if err != nil {
 		e.mem.drop(src)
-		if e.ex.ctx.Err() == nil { // a run that was cancelled while it waited did not meet a broken stack
-			why := err.Error()
-			var se *exec.ServiceError
-			if errors.As(err, &se) {
-				why = se.Reason // without the end of its log, which is in the shard's log file
-			}
-			e.ex.setInfra(fmt.Sprintf("stack %s did not start: %s", sv.Name, why))
+		if ctx.Err() != nil || e.ex.ctx.Err() != nil { // cancelled while it waited: it did not meet a broken stack
+			return err
 		}
-		return err
+		why := err.Error()
+		var se *exec.ServiceError
+		if errors.As(err, &se) {
+			why = se.Reason // without the end of its log, which is in the shard's log file
+		}
+		return &stackError{reason: fmt.Sprintf("stack %s did not start: %s", sv.Name, why), err: err}
 	}
 	e.mu.Lock()
 	e.svcs = append(e.svcs, svc)
@@ -211,12 +237,22 @@ func (e *shardEnv) startService(ctx context.Context, sv Service) error {
 	return nil
 }
 
+// stackError is a stack that did not start: the infrastructure's failure, not the tests'. reason is what the run
+// says if it goes down with it (see setInfra).
+type stackError struct {
+	reason string
+	err    error
+}
+
+func (e *stackError) Error() string { return e.err.Error() }
+func (e *stackError) Unwrap() error { return e.err }
+
 // serviceDied is the stack losing a service before anyone stopped it. Tests that run on from here prove nothing
 // (and a rerun on a dead stack proves less), so the run is an infrastructure failure and ends now: the processes
 // of the test commands still running are stopped and their tests end interrupted.
 func (e *shardEnv) serviceDied(name string, r exec.Result) {
 	ex := e.ex
-	if ex.ctx.Err() != nil { // the run is ending anyway: the context took the service down
+	if ex.ctx.Err() != nil || e.ctx.Err() != nil { // the run or the environment is ending: its context took it down
 		return
 	}
 	ex.setInfra(fmt.Sprintf("stack %s exited before the run ended (code %d)", name, r.ExitCode))
@@ -497,7 +533,7 @@ func (m *memWatch) drop(src *memSource) {
 	m.tell()
 }
 
-// hold makes g the grant that hears the total; nil ends the observation (the grant is being given back).
+// hold makes g the grant that hears the total (sched.Grants when the run holds several); nil ends the observation (the grant is being given back).
 func (m *memWatch) hold(g observer) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

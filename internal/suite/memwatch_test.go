@@ -115,6 +115,46 @@ func TestObserveFreesWhatARunHasMaterialized(t *testing.T) {
 	}
 }
 
+// A run that holds several grants is seen as a whole: what it uses counts against what each of them reserved, so
+// memory it has materialized is not held back a second time.
+func TestObserveOfSeveralGrantsHoldsBackOnlyWhatTheyHaveNotUsed(t *testing.T) {
+	clock := machine.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	probe := machine.NewFake(clock, machine.Sample{
+		Load1:        machine.Known(1.0),
+		MemTotal:     machine.Known(uint64(16 * gib)),
+		MemAvailable: machine.Known(uint64(12 * gib)),
+	})
+	s := sched.New(8, 0).WithMachine(probe, clock)
+	four := sched.Request{Cost: sched.Cost{CPUs: 1, Memory: 4 * gib}}
+	base, err := s.AdmitGrant(t.Context(), four)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Release()
+	extra, _ := s.Try(four)
+	if extra == nil {
+		t.Fatalf("no second grant: %+v", s.Stats())
+	}
+	defer extra.Release()
+	var m memWatch
+	m.hold(sched.Grants{base, extra})
+	defer m.hold(nil)
+
+	// Both have taken their 4 GiB, so 4 GiB is free, of which 2 GiB must stay so.
+	probe.Set(func(s *machine.Sample) { s.MemAvailable = machine.Known(uint64(4 * gib)) })
+	m.onSample(m.source())(kb(8 << 10))
+	for range 3 {
+		awaitTimer(t, clock)
+		clock.Advance(time.Second)
+		awaitTimer(t, clock)
+	}
+	next, stale := s.Try(sched.Request{Cost: sched.Cost{CPUs: 1, Memory: 2 * gib}})
+	if next == nil {
+		t.Fatalf("the next lane does not fit (stale %v): %+v", stale, s.Stats())
+	}
+	next.Release()
+}
+
 func awaitTimer(t *testing.T, clock *machine.FakeClock) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

@@ -317,7 +317,7 @@ func (i *ingest) reportedWrites(b *report.Writes) {
 func (i *ingest) tenantFlowBegin(b *report.FlowBegin) {
 	ex := i.ex
 	iso := ex.iso
-	if iso == nil || iso.pg == nil || iso.shared == "" || iso.tenant == "" || b.Flow != iso.tenant || i.n < 1 || i.n > iso.nShared {
+	if iso == nil || iso.pg == nil || iso.shared == "" || iso.tenant == "" || b.Flow != iso.tenant || i.n < 1 { // every lane of a tenant run is on the shared database
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ex.ctx), 30*time.Second)

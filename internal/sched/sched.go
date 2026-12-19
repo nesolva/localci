@@ -192,6 +192,25 @@ func (g *Grant) Observe(rss uint64) {
 	g.s.publish(w)
 }
 
+// Grants are the grants of one piece of work that is seen as a whole. Observe tells them what all of it holds now:
+// each hears up to what it reserved, in order, and the last the rest, so that nothing they reserved and use is held
+// back twice. Do not change the slice once something may call Observe on it.
+type Grants []*Grant
+
+// Observe is Grant.Observe for the whole set.
+func (gs Grants) Observe(rss uint64) {
+	for i, g := range gs {
+		part := rss
+		if i < len(gs)-1 {
+			g.s.mu.Lock()
+			part = min(rss, g.w.memory)
+			g.s.mu.Unlock()
+		}
+		g.Observe(part)
+		rss -= part
+	}
+}
+
 // Correct books memory in place of what the grant reserved, once the work says what it needs. The work is already
 // running, so nothing is refused: what does not fit only makes later requests wait. As for work that runs alone, a
 // grant holds no more than the scheduler may hand out. After Release it does nothing.
