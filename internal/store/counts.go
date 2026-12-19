@@ -57,6 +57,16 @@ func (s *Store) FirstEvent(ctx context.Context, run, kind string) (Event, bool, 
 	return evs[0], true, nil
 }
 
+// LastEvent returns the last event of a kind in a run.
+func (s *Store) LastEvent(ctx context.Context, run, kind string) (Event, bool, error) {
+	evs, err := s.queryEvents(ctx, `SELECT seq,ts,run,shard,kind,test,step,data FROM events WHERE run=? AND kind=?
+		ORDER BY seq DESC LIMIT 1`, run, kind)
+	if err != nil || len(evs) == 0 {
+		return Event{}, false, err
+	}
+	return evs[0], true, nil
+}
+
 // TestEnds returns the seq of the last test.end event of every test of a run, by test id.
 func (s *Store) TestEnds(ctx context.Context, run string) (map[string]int64, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT test, MAX(seq) FROM events WHERE run=? AND kind='test.end' GROUP BY test`, run)

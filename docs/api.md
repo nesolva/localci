@@ -26,6 +26,11 @@ its own token in `$LOCALCI_HOOK_TOKEN`; see [the report protocol](protocol.md).
 |---|---|
 | `POST /api/runs` | `202 {runs, skipped, cursor}`. `400` when `failed` names a run that does not exist, is a check, belongs to another suite or has no failed tests; no run is created. |
 
+A run that has not ended and whose number of test processes moves with the machine's load carries
+`lanes: {lanes, max, why}`: how many it has open or opening, the most it may have, and, when something lowered them, what
+did (absent otherwise). `status` and `queue` print it as `lanes 2 of 16 (load 19, limit 18)`, in place of the planned
+shards.
+
 A run that failed carries `outcome` when its tests are not the whole story: `timeout` (the suite's `timeout` stopped it)
 or `no_tests_matched` (files, `grep` or `failed` selected no test). Branch on it, not on `reason`, which is text for
 people. When the run also carries `infra`, it is an infrastructure failure first.
