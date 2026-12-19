@@ -39,12 +39,14 @@ type crewRig struct {
 	done           chan error
 
 	mu      sync.Mutex
-	busy    map[int]chan error // lanes with a batch: send ends it, an error is a crash
-	hold    map[int]chan error // lanes that stay opening until told how to end
-	fail    map[int]bool       // lanes that cannot open
-	took    map[string]int     // how often each test was handed out
-	atClose map[int]int        // by lane: the grants held when its environment was closed
-	opening map[int]bool       // lanes waiting in open
+	busy    map[int]chan error    // lanes with a batch: send ends it, an error is a crash
+	hold    map[int]chan error    // lanes that stay opening until told how to end
+	fail    map[int]bool          // lanes that cannot open
+	took    map[string]int        // how often each test was handed out
+	atClose map[int]int           // by lane: the grants held when its environment was closed
+	opening map[int]bool          // lanes waiting in open
+	closing map[int]bool          // lanes whose environment is closing
+	stuck   map[int]chan struct{} // lanes whose environment does not close until the channel does
 }
 
 // newCrewRig prepares tests tests, one batch each (their medians are a batch long), for lanes planned and at most max.
@@ -54,7 +56,8 @@ func newCrewRig(t *testing.T, tests, planned, max int, plan planner) *crewRig {
 	start := time.Unix(1_700_000_000, 0)
 	r := &crewRig{t: t, ex: ex, sclock: machine.NewFakeClock(start), cclock: machine.NewFakeClock(start),
 		busy: map[int]chan error{}, hold: map[int]chan error{}, fail: map[int]bool{}, took: map[string]int{},
-		atClose: map[int]int{}, opening: map[int]bool{}}
+		atClose: map[int]int{}, opening: map[int]bool{},
+		closing: map[int]bool{}, stuck: map[int]chan struct{}{}}
 	r.probe = machine.NewFake(r.sclock, calmMachine(11<<30))
 	th := sched.DefaultThresholds()
 	th.Reopen, th.Reserve = 0, 1<<30
@@ -115,8 +118,13 @@ func (r *crewRig) open(ctx context.Context, n int) (func() error, func(), error)
 	}
 	closeEnv := func() {
 		r.mu.Lock()
-		defer r.mu.Unlock()
 		r.atClose[n] = r.grants()
+		r.closing[n] = true
+		stuck := r.stuck[n]
+		r.mu.Unlock()
+		if stuck != nil {
+			<-stuck
+		}
 	}
 	run := func() error {
 		defer closeEnv()
@@ -135,6 +143,7 @@ func (r *crewRig) open(ctx context.Context, n int) (func() error, func(), error)
 			select {
 			case err := <-end:
 				if err != nil {
+					r.c.Release(n) // as runBatches does before it closes the environment
 					return err
 				}
 			case <-r.ex.ctx.Done():
@@ -488,6 +497,68 @@ func TestLanesEndWithNothingButTheBase(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A lane whose command crashed takes no more batches: while its environment is still closing it must not count as one
+// that can take what is left, or the other retires and tests are never run.
+func TestLanesACrashedLaneThatIsStillClosingDoesNotCount(t *testing.T) {
+	r := newCrewRig(t, 5, 2, 2, nil)
+	closed := r.stick(1)
+	r.start()
+	r.waitBusy(1, 2)
+	r.gate(true)
+	r.finish(errors.New("crashed"), 1)
+	r.waitClosing(1)
+	r.finish(nil, 2)
+	waitFor(t, "lane 2 on its next batch or gone", func() bool { return slices.Contains(r.busyLanes(), 2) || r.grants() == 1 })
+	if !slices.Contains(r.busyLanes(), 2) {
+		t.Fatal("lane 2 retired counting on the lane that crashed")
+	}
+	closed()
+	if err := r.drain(); err == nil {
+		t.Error("the run passed, want the crash")
+	}
+	r.ran(5)
+	if got := r.lanesSaid(); !slices.Equal(got, []string{"2/", "1/", "0/"}) {
+		t.Errorf("lanes.changed said %q", got)
+	}
+}
+
+// With no other lane open or opening, a crash ends the adding of lanes at once, not when the environment has closed.
+func TestLanesNoneIsAddedAfterTheOnlyLaneCrashed(t *testing.T) {
+	r := newCrewRig(t, 5, 1, 2, nil)
+	closed := r.stick(1)
+	r.start()
+	r.waitBusy(1)
+	r.finish(errors.New("crashed"), 1)
+	r.waitClosing(1)
+	select {
+	case <-r.c.raised:
+	case <-time.After(5 * time.Second):
+		t.Error("the raiser goes on while the only lane, crashed, closes its environment")
+	}
+	closed()
+	if err := r.drain(); err == nil {
+		t.Error("the run passed, want the crash")
+	}
+}
+
+// stick keeps lane n's environment from closing until the returned function is called.
+func (r *crewRig) stick(n int) (let func()) {
+	ch := make(chan struct{})
+	r.stuck[n] = ch
+	let = sync.OnceFunc(func() { close(ch) })
+	r.t.Cleanup(let)
+	return let
+}
+
+func (r *crewRig) waitClosing(n int) {
+	r.t.Helper()
+	waitFor(r.t, fmt.Sprintf("lane %d closing", n), func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.closing[n]
+	})
 }
 
 // P8: a lane that cannot open fails the run only when no other is open or opening. The open one, with the gate closed,

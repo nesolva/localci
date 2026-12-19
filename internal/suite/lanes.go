@@ -572,13 +572,19 @@ func (c *crew) Next(ctx context.Context, n int) (memo.Work, error) {
 	return w, err
 }
 
-// Release ends the batch lane n has. In warn it is also how a lane is known to have left.
+// Release ends the batch lane n has, and the lane takes no other: when its command crashed or the run is stopping this
+// is where the crew learns it. From here, not only once the environment has closed, the lane does not count as one that
+// can take what is left, and with no other open or opening none is added.
 func (c *crew) Release(n int) {
-	if c.warn {
-		c.mu.Lock()
+	c.mu.Lock()
+	switch l := c.lanes[n]; {
+	case c.warn:
 		delete(c.lanes, n)
-		c.mu.Unlock()
+	case l != nil && l.phase == laneOpen: // one that never opened is notOpened's
+		l.phase = laneClosing
+		c.settle()
 	}
+	c.mu.Unlock()
 	c.planner.Release(n)
 }
 
