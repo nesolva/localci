@@ -20,6 +20,7 @@ import (
 //	setter*  holds a marker file for a while (global state)
 //	reader*  fails if the marker exists when it finishes (conflicts with a setter running beside it)
 //	broken*  always fails
+//	crash*   ends the test command with code 3 in the middle of the test
 //	hang*    starts a child process and never ends
 //	ghost*   is never reported at all
 //	slow*    takes 5 seconds
@@ -153,6 +154,9 @@ func fakeRun() {
 			ok = err != nil
 		case strings.HasPrefix(id, "slow"):
 			time.Sleep(5 * time.Second)
+		case strings.HasPrefix(id, "crash"):
+			fmt.Fprintln(os.Stderr, "crashing on purpose")
+			os.Exit(3)
 		case strings.HasPrefix(id, "broken"):
 			ok = false
 		case strings.HasPrefix(id, "flaky"):

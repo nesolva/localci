@@ -422,7 +422,7 @@ func (ex *execution) run() error {
 	}
 	defer ex.dropShared()
 	ex.memoStart(ids)
-	_, plan := ex.memoState()
+	plan, letter := ex.lanePlan(medians)
 	errs := make([]error, len(ex.layout.Shards))
 	var wg sync.WaitGroup
 	for i, tids := range ex.layout.Shards {
@@ -442,13 +442,16 @@ func (ex *execution) run() error {
 			}
 			defer freeSlot()
 			if plan != nil {
-				errs[i] = ex.runMemoShard(i+1, plan)
+				errs[i] = ex.runLane(i+1, plan, letter)
 				return
 			}
 			errs[i] = ex.runShard(i+1, tids)
 		}()
 	}
 	wg.Wait()
+	if plan != nil {
+		ex.recordUnrun()
+	}
 	ex.closeShared()
 	if err := errors.Join(errs...); err != nil {
 		return err
