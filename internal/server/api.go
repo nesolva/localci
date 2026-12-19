@@ -69,6 +69,14 @@ func (s *Server) summarize(ctx context.Context, r store.Run) Run {
 			out.Shards = p.Shards
 		}
 	}
+	if !store.Terminal(r.State) {
+		if ev, ok, _ := s.d.Store.LastEvent(ctx, r.ID, "lanes.changed"); ok {
+			var l Lanes
+			if json.Unmarshal(ev.Data, &l) == nil {
+				out.Lanes = &l
+			}
+		}
+	}
 	if s.d.Suites != nil && r.Kind == store.KindSuite && !store.Terminal(r.State) {
 		if eta, ok, err := s.d.Suites.ETA(ctx, r.ID); err == nil && ok {
 			out.ETAMS = eta.Milliseconds()
