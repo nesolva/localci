@@ -385,25 +385,41 @@ func (ex *execution) run() error {
 	if ex.limitedBy != "" {
 		planned["limited_by"] = ex.limitedBy
 	}
+	lanes, parallel := ex.laneMode(remoteN), 0
+	for _, tids := range ex.layout.Shards {
+		parallel += len(tids)
+	}
+	limit := 0
+	if lanes == lanesMove {
+		limit = ex.laneLimit(per, parallel)
+		planned["mode"], planned["max"] = "fast", limit
+	}
 	ex.emit(0, "run.planned", "", "", planned)
 	if len(ids) == 0 {
 		return nil
 	}
 
-	// The shards need the machine: give back the preparation slot first so waiting never holds capacity.
+	// The shards need the machine: give back the preparation slot first so waiting never holds capacity. Where the
+	// number of lanes moves this asks for the stack and one lane, in one request, and each further lane for its own.
+	var level string
 	if !s.Exclusive {
 		release()
 		count := max(ex.localShards, 1)
+		if lanes == lanesMove {
+			count = 1
+		}
 		ex.pauseTimeout()
 		// The first nShared of the layout share a database (with tenant, the stack too); the rest are on their own.
-		level, shared := shard.LevelSharedDB, 0
+		shared := 0
+		level = shard.LevelSharedDB
 		if ex.iso != nil {
 			shared = min(ex.iso.nShared, count)
 			if ex.iso.tenant != "" {
 				level = shard.LevelTenant
 			}
 		}
-		g, err = d.Sched.AdmitGrant(ex.ctx, sched.Request{Cost: layoutCost(per, level, shared, count-shared), Label: ex.id})
+		g, err = d.Sched.AdmitGrant(ex.ctx, sched.Request{Cost: layoutCost(per, level, shared, count-shared), Label: ex.id,
+			CountsDocker: lanes == lanesMove && laneRequest(ex.id, level, per).Docker > 0})
 		ex.resumeTimeout()
 		if err != nil {
 			release = func() {}
@@ -424,8 +440,20 @@ func (ex *execution) run() error {
 	ex.memoStart(ids)
 	plan, letter := ex.lanePlan(medians)
 	errs := make([]error, len(ex.layout.Shards))
+	shards, unrun := ex.layout.Shards, 0
+	switch lanes {
+	case lanesMove:
+		c := ex.newCrew(plan, parallel)
+		c.base, c.extra, c.planned, c.max = g, laneRequest(ex.id, level, per), ex.localShards, limit
+		c.open = ex.openLane(c, letter)
+		errs = []error{c.run()}
+		shards, unrun = nil, max(c.first, 1)
+	case lanesSay:
+		c := ex.newCrew(plan, parallel)
+		c.warn, plan = true, c
+	}
 	var wg sync.WaitGroup
-	for i, tids := range ex.layout.Shards {
+	for i, tids := range shards {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -450,7 +478,7 @@ func (ex *execution) run() error {
 	}
 	wg.Wait()
 	if plan != nil {
-		ex.recordUnrun()
+		ex.recordUnrun(unrun)
 	}
 	ex.closeShared()
 	if err := errors.Join(errs...); err != nil {
