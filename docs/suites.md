@@ -86,6 +86,31 @@ A fixed `shards: N` is never changed, however little is free: the run waits unti
 what it waits for. A number the machine cannot offer while other programs hold its memory keeps the run waiting until
 they give it back, and the work queued behind it waits too.
 
+### Lanes
+
+The test command does not get all of its shard's tests at once. It runs once per **batch**, about a minute of tests by
+their durations, and a shard that finishes early takes the next one. Every batch of a shard uses the same database, so
+**your test command's global setup must be safe to run again** on a database it has already set up.
+
+With `shards: auto` and `capacity.gate: on`, the number of these test processes, called **lanes**, also moves while the
+run runs:
+
+- The run starts with one lane per planned shard, as many of them as are granted when it starts; one lane is enough to
+  start.
+- While tests are left to hand out it adds a lane when the machine has room and nothing else is waiting: at most one
+  every 15 seconds, and never more than the whole machine can take or than there are tests.
+- While the machine is over a limit (load, swapping or memory pressure, see [config](config.md)), a lane stops at the
+  end of its batch and gives its room back. No test is stopped, and the last lane always stays.
+- Each new lane has its own number and its own environment: its database, and its stack unless [tenant
+  isolation](isolation.md) shares one. A lane that cannot start fails the run only when no other lane is open or
+  starting.
+
+`localci show` lists a shard per lane, and the `lanes.changed` event says how many there are.
+
+The number stays as planned with a fixed `shards: N`, with `capacity.gate: warn` or `off` (in `warn` the log says
+`would have retired a lane` where `on` would have), when some shards run on workers, for an `exclusive` suite, and under
+`shared-db`, where each shard's tests are chosen together and run in one command.
+
 A suite has no measured cost on its first run, so localci assumes one CPU and 1.5 GiB per shard. Say better with `cost`;
 it counts until the suite has runs of its own, and from then on what was measured wins:
 
