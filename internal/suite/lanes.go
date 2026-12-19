@@ -551,6 +551,8 @@ func (c *crew) note(why string) {
 // Next gives lane n its next batch, or none when the lane is to retire.
 func (c *crew) Next(ctx context.Context, n int) (memo.Work, error) {
 	if c.brake(n) {
+		// The lane retires without another Next: a memoized lane may be waiting for what its last batch built.
+		c.planner.Release(n)
 		return memo.Work{Done: true}, nil
 	}
 	w, err := c.planner.Next(ctx, n)
