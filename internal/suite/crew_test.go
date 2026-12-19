@@ -572,9 +572,9 @@ type laneRun struct {
 	sclock, cclock *machine.FakeClock
 }
 
-func newLaneRun(t *testing.T, tests, cpus int, mode sched.Mode) *laneRun {
+func newLaneRun(t *testing.T, tests, cpus int, mode sched.Mode, extra ...string) *laneRun {
 	t.Helper()
-	yaml := strings.Replace(fakeSuite(""), "    shards: 2\n", "", 1)
+	yaml := strings.Replace(fakeSuite(strings.Join(extra, "")), "    shards: 2\n", "", 1)
 	g := &laneRun{rig: newRig(t, yaml, numbered("held", tests), cpus)}
 	start := time.Unix(1_700_000_000, 0)
 	g.sclock, g.cclock = machine.NewFakeClock(start), machine.NewFakeClock(start)
@@ -617,7 +617,7 @@ func (g *laneRun) release() {
 // onlyOneLaneFits takes the memory a second lane would need, until the returned function is called.
 func (g *laneRun) onlyOneLaneFits() func() {
 	g.t.Helper()
-	other, err := g.sc.AdmitGrant(context.Background(), sched.Request{Cost: sched.Cost{CPUs: 1, Memory: 15 << 29}})
+	other, err := g.sc.AdmitGrant(context.Background(), sched.Request{Cost: sched.Cost{CPUs: 1, Memory: 8 << 30}})
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -625,9 +625,14 @@ func (g *laneRun) onlyOneLaneFits() func() {
 }
 
 // A run whose lanes move starts with what fits, adds a lane per window while the machine allows, also while no batch
-// ends, and leaves nothing behind: no grant, database or stack.
+// ends, and leaves nothing behind: no grant, database or stack. Where the lanes share one stack an added one joins it.
 func TestLanesMoveInARun(t *testing.T) {
-	g := newLaneRun(t, 20, 4, sched.ModeOn)
+	t.Run("each lane with its stack", func(t *testing.T) { lanesMoveInARun(t, "", 3) })
+	t.Run("tenant", func(t *testing.T) { lanesMoveInARun(t, tenantKeys, 1) })
+}
+
+func lanesMoveInARun(t *testing.T, keys string, stacks int) {
+	g := newLaneRun(t, 20, 4, sched.ModeOn, keys)
 	release := g.onlyOneLaneFits()
 	id := mustSubmit(t, g.rig, Request{Suite: "e2e", Heads: mainHead()})
 	g.lanes(1)
@@ -652,7 +657,11 @@ func TestLanesMoveInARun(t *testing.T) {
 	if left := g.dbFiles(); len(left) != 0 {
 		t.Errorf("databases left: %v", left)
 	}
-	for _, pid := range pidsIn(filepath.Join(g.shared, "stack.pids")) {
+	pids := pidsIn(filepath.Join(g.shared, "stack.pids"))
+	if len(pids) != stacks {
+		t.Errorf("%d stacks were started for three lanes, want %d", len(pids), stacks)
+	}
+	for _, pid := range pids {
 		if alive(pid) {
 			t.Errorf("stack process %d is alive", pid)
 		}
