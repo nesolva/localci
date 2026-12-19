@@ -67,12 +67,12 @@ def run_pytest(
 
 
 def summary(out: str) -> str:
-    """pytest's last line without the time or the warnings: `2 failed, 4 passed`.
+    """pytest's summary line without the time or the warnings: `2 failed, 4 passed`.
 
     Warnings are left out because pytest 7.0 warns about the finder module of an editable install (a throwaway
     venv here), which says nothing about the plugin.
     """
-    line = re.search(r"=+ (.*?) in [\d.]+s", out.strip().splitlines()[-1]).group(1)
+    line = re.findall(r"=+ (.*?) in [\d.]+s", out)[-1]  # not the last line: `out` ends with what went to stderr
     return re.sub(r", \d+ warnings?", "", line)
 
 
