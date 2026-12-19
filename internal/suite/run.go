@@ -642,18 +642,38 @@ func (ex *execution) workOutShardCost() (shard.Cost, error) {
 	if key.Memory > 0 {
 		per.Memory = key.Memory
 	}
-	if cpu, mem, ok := ex.learnedCost(); ok {
-		// Learned costs are as measured: 1.11 CPUs is 1.11, not 2. A shard is never taken for less than one CPU.
-		per.CPUs, per.MilliCPUs, per.Memory = 0, max(int(math.Round(cpu*1000)), 1000), uint64(mem)
+	if l, ok := ex.learnedRun(); ok {
+		// Learned costs are as measured: 1.11 CPUs is 1.11, not 2. A shard with its own stack is never taken for less
+		// than one CPU; where the stack was measured apart, such a shard is the stack and a lane.
+		milli, mem := int(math.Round(l.cpu*1000)), uint64(l.mem)
+		if l.stackMem > 0 {
+			stack := int(math.Round(l.stackCPU * 1000))
+			per.Split = shard.Split{StackMilli: stack, StackMemory: uint64(l.stackMem), LaneMilli: milli}
+			milli, mem = milli+stack, mem+uint64(l.stackMem)
+		}
+		per.CPUs, per.MilliCPUs, per.Memory = 0, max(milli, 1000), mem
 	}
 	return dockerCost(per, key, len(ex.suite.Stack) > 0), nil
 }
 
+// learned is what one run measured: its largest shard and, when its shards shared a stack, that stack apart.
+type learned struct {
+	cpu, stackCPU float64
+	mem, stackMem int64
+}
+
 // learnedCost is the largest shard of the last runs of this suite that has a cost.
 func (ex *execution) learnedCost() (cpu float64, mem int64, ok bool) {
+	l, ok := ex.learnedRun()
+	return l.cpu, l.mem, ok
+}
+
+// learnedRun is the last run of this suite that has a shard cost. In a run with a shared stack only the lanes on it
+// count: shard 0 (the serial group and the reruns) starts a stack of its own.
+func (ex *execution) learnedRun() (learned, bool) {
 	runs, err := ex.r.d.Store.Runs(ex.bg, 0)
 	if err != nil {
-		return 0, 0, false
+		return learned{}, false
 	}
 	seen := 0
 	for _, run := range runs {
@@ -667,16 +687,19 @@ func (ex *execution) learnedCost() (cpu float64, mem int64, ok bool) {
 		if err != nil {
 			continue
 		}
-		var runCPU float64 // declared per run: what one run measured, not a mix of several
-		var runMem int64
+		// declared per run: what one run measured, not a mix of several
+		l := learned{stackCPU: run.StackCPU, stackMem: run.StackMem}
 		for _, sh := range shards {
-			runCPU, runMem = max(runCPU, sh.CostCPU), max(runMem, sh.CostMem)
+			if run.StackMem > 0 && sh.N == 0 {
+				continue
+			}
+			l.cpu, l.mem = max(l.cpu, sh.CostCPU), max(l.mem, sh.CostMem)
 		}
-		if runMem > 0 {
-			return runCPU, runMem, true
+		if l.mem > 0 {
+			return l, true
 		}
 	}
-	return 0, 0, false
+	return learned{}, false
 }
 
 func (ex *execution) putShard(n int, state string, log string, cost sched.Cost, cpu float64) {

@@ -76,6 +76,12 @@ The `run.planned` event says what held the count down in `limited_by`: `cpu`, `m
 machine's memory cannot be read, a run plans one shard at a time. With `capacity.gate: warn` or `off` the count follows
 the capacity you configured instead of the machine as it is now.
 
+With [tenant isolation](isolation.md) the shards share one stack, so it is paid once. localci measures it apart from
+the shards, and a run needs the stack plus one lane (a shard's test process) per shard, in CPUs and in memory: the CPUs
+hold as many lanes as fit in what the stack leaves. A lane counts as at least 0.25 CPU; a shard with a stack of its own
+counts as at least one CPU. `localci show` prints what the stack used on its own line. Until the suite has a run
+measured this way, half of a shard's memory is taken for the stack and every shard for all of its CPUs.
+
 A fixed `shards: N` is never changed, however little is free: the run waits until N shards fit, and `localci queue` says
 what it waits for. A number the machine cannot offer while other programs hold its memory keeps the run waiting until
 they give it back, and the work queued behind it waits too.

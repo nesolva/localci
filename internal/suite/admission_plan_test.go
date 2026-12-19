@@ -85,6 +85,10 @@ func TestAdmissionMatchesPlanAtEveryLevel(t *testing.T) {
 		{CPUs: 2, Memory: gib, Docker: 2 * gib},
 		{Memory: 2 * gib, NoDocker: true},
 		{Memory: 16 * gib},
+		// The stack measured apart: it is paid once on a shared stack, on every shard anywhere else.
+		{MilliCPUs: 2600, Memory: gib + 3*gib/10, Split: shard.Split{StackMilli: 2000, StackMemory: gib, LaneMilli: 600}},
+		{MilliCPUs: 1000, Memory: 2 * gib, Split: shard.Split{StackMilli: 300, StackMemory: gib, LaneMilli: 100}},
+		{MilliCPUs: 6000, Memory: 3 * gib, Split: shard.Split{StackMilli: 5000, StackMemory: 2 * gib, LaneMilli: 1000}},
 	}
 	under := func(c sched.Cost, m capacity.Machine) bool {
 		return c.MilliCPUs <= m.CPUs*1000 && (m.FreeMemory == 0 || c.Memory <= m.FreeMemory) &&

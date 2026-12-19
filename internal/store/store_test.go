@@ -477,3 +477,56 @@ func TestInterruptedTestsOfAnInfrastructureRunAreNotFailures(t *testing.T) {
 		t.Fatalf("flaky = %+v, want d from the ordinary run only", got)
 	}
 }
+
+// Migration 10 adds the shared stack's cost to a version 9 database and keeps every row; the figure then stays
+// through the run's later updates, and a run requeued after a crash starts without it.
+func TestMigrationForTheStackCostKeepsEveryRow(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	old, err := openDB(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:9] {
+		if _, err := old.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := old.Exec(`PRAGMA user_version = 9;
+		INSERT INTO runs(id,suite,kind,state,created,outcome) VALUES('1','web','suite','failed',5,'timeout'),('2','web','suite','running',6,'');
+		INSERT INTO shards(run,n,state,cost_cpu,cost_mem) VALUES('1',1,'passed',1.5,1024),('1',2,'passed',0.5,2048)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	s := open(t, path)
+	runs, err := s.Runs(ctx, 0)
+	if err != nil || len(runs) != 2 || runs[1].Outcome != "timeout" || runs[1].StackMem != 0 {
+		t.Fatalf("runs after the upgrade = %+v, %v; want both, with no stack figure", runs, err)
+	}
+	shards, err := s.Shards(ctx, "1")
+	if err != nil || len(shards) != 2 || shards[0].CostCPU != 1.5 || shards[1].CostMem != 2048 {
+		t.Fatalf("shards after the upgrade = %+v, %v", shards, err)
+	}
+
+	for _, id := range []string{"1", "2"} {
+		if err := s.SetRunStack(ctx, id, 2, 1<<30); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetRunState(ctx, "1", StatePassed, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRun(ctx, Run{ID: "1", Suite: "web", Kind: KindSuite, State: StatePassed, Created: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.Run(ctx, "1"); err != nil || r.StackCPU != 2 || r.StackMem != 1<<30 {
+		t.Fatalf("stack after the run's updates = %v CPUs, %d bytes, %v", r.StackCPU, r.StackMem, err)
+	}
+	if _, err := s.RecoverStale(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.Run(ctx, "2"); err != nil || r.State != StateQueued || r.StackCPU != 0 || r.StackMem != 0 {
+		t.Fatalf("requeued run = %+v, %v; want no stack figure", r, err)
+	}
+}

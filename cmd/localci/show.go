@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nesolva/localci/internal/config"
 	"github.com/nesolva/localci/internal/server"
 	"github.com/nesolva/localci/internal/store"
 )
@@ -67,6 +68,9 @@ func cmdShow(e *env, args []string) int {
 		for _, p := range detail.Prepare {
 			e.emit("prepare", p)
 		}
+		if detail.Stack != nil {
+			e.emit("stack", detail.Stack)
+		}
 		for _, sh := range detail.ShardList {
 			e.emit("shard", sh)
 		}
@@ -102,6 +106,9 @@ func cmdShow(e *env, args []string) int {
 	}
 	for _, p := range detail.Prepare {
 		fmt.Fprintln(e.out, prepareLine(p))
+	}
+	if st := detail.Stack; st != nil {
+		fmt.Fprintf(e.out, "shared stack · %.1f CPUs · %s\n", st.CPUs, config.FormatSize(uint64(st.Memory)))
 	}
 	shards := capped(e, detail.ShardList)
 	for _, sh := range shards {

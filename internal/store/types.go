@@ -56,6 +56,11 @@ type Run struct {
 	// Outcome says why a failed run failed when more than its tests decides what the caller should do about it:
 	// OutcomeTimeout or OutcomeNoTests, "" otherwise. It is what the CLI's exit code comes from, never the reason.
 	Outcome string `json:"outcome,omitempty"`
+	// StackCPU (cores) and StackMem (bytes) are what the run's shared stack was seen to use: with it, no shard's cost
+	// contains a stack it did not start. 0 is a run without a shared stack, or from before the two were measured
+	// apart. Only SetRunStack writes them.
+	StackCPU float64 `json:"stack_cpu,omitempty"`
+	StackMem int64   `json:"stack_mem,omitempty"`
 }
 
 // The outcome codes of a run. They are part of the API: add new ones, never rename one.
