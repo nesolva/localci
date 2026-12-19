@@ -17,7 +17,8 @@ test:
 
 - `python -m localci_pytest list [pytest args]` prints the suite's tests as NDJSON `{test,file,title,line}` and runs
   none. It exits with 2 if a test file does not collect.
-- With `LOCALCI_TESTS=<file of test ids>` only those tests run; the others are deselected.
+- With `LOCALCI_TESTS=<file of test ids>` only those tests run; the others are deselected. Test files that hold none
+  of them are not imported at all ([which files a shard imports](#which-files-a-shard-imports)).
 - Without `LOCALCI_REPORT` the plugin does nothing, so the same suite runs outside localci unchanged, with or without
   `-p localci_pytest`.
 
@@ -36,6 +37,16 @@ Fixtures of your own show as `setup: <name>` and, for `yield` fixtures, `teardow
 Keep pytest's rootdir at the repository's root (a `pytest.ini` or `pyproject.toml` there): a test's `file` is relative to
 the rootdir, and file filters and `--affected` read it as relative to the repository. `list` runs without the
 suite's `env`: read service URLs inside tests or fixtures, not at import time.
+
+## Which files a shard imports
+
+A shard imports only the test files that hold its tests. It knows which those are from the run's own listing
+(`LOCALCI_LISTING_FILE`). `conftest.py`, `__init__.py` and files that `python_files` does not match load as usual.
+When a listed test cannot be mapped to a file (for one, where there is no listing: a worker machine), every test file
+is collected and the shard's log says so once.
+
+Set `LOCALCI_PYTEST_COLLECT=all` (in the suite's `env`) if your test files need each other to be imported: one that
+registers something another relies on, or that only resolves once pytest has put its folder on `sys.path`.
 
 Works with `pytest-rerunfailures` (each attempt is reported) and `pytest-xdist`. Requires Python 3.9+ and pytest 7+;
 nothing else. What is reported, and how failures and statuses are mapped, is in

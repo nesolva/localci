@@ -7,9 +7,11 @@ import os
 import re
 import sys
 import time
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
 import pytest
+from _pytest.pathlib import fnmatch_ex  # how pytest itself matches `python_files`
 
 from . import hooks
 from .ids import TITLE_SEP, Described, describe
@@ -35,6 +37,36 @@ def _shard() -> int:
         return max(1, int(os.environ.get("LOCALCI_SHARD") or 1))
     except ValueError:
         return 1
+
+
+def _read_ids(path: str) -> Set[str]:
+    with open(path, encoding="utf-8") as f:
+        return {line.strip() for line in f if line.strip()}
+
+
+def _listed_files(path: Optional[str]) -> Dict[str, str]:
+    """Test id -> file, from what the run's `list` command printed. Empty when there is no listing to read."""
+    files: Dict[str, str] = {}
+    if path:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if not line.startswith("{"):
+                        continue  # whatever else the command printed
+                    try:
+                        entry = json.loads(line)
+                    except ValueError:
+                        continue
+                    test, file = entry.get("test"), entry.get("file")
+                    if isinstance(test, str) and isinstance(file, str):
+                        files[test] = file
+        except OSError:
+            pass
+    return files
+
+
+def _same_file_key(path: str) -> str:
+    return os.path.normcase(os.path.realpath(path))
 
 
 class _Open(NamedTuple):
@@ -75,6 +107,8 @@ class Recorder:
         self.worker = hasattr(config, "workerinput")
         self.attempt: Optional[_Attempt] = None
         self.begun = False
+        # The test files to import; None: all of them.
+        self.only_files: Optional[Set[str]] = None
         self._attempts: Dict[str, int] = {}
         self._step_counts: Dict[str, int] = {}
 
@@ -107,13 +141,57 @@ class Recorder:
 
     # -- collection --------------------------------------------------------------------------------------------
 
+    def pytest_sessionstart(self, session: pytest.Session) -> None:
+        # Here and not while collecting, where pytest captures what is printed.
+        self.only_files = self._files_of_the_listed_tests()
+
+    def _files_of_the_listed_tests(self) -> Optional[Set[str]]:
+        """The files that hold the tests of this shard; None to collect the whole tree."""
+        tests = os.environ.get("LOCALCI_TESTS")
+        if not tests or os.environ.get("LOCALCI_PYTEST_COLLECT") == "all":
+            return None
+        try:
+            wanted = _read_ids(tests)
+        except (OSError, ValueError):
+            return None  # `pytest_collection_modifyitems` fails the run
+        # An id is a hash of the file and the titles: only the listing says which file it came from.
+        listed = _listed_files(os.environ.get("LOCALCI_LISTING_FILE"))
+        files: Set[str] = set()
+        unmapped = 0
+        for test in wanted:
+            path = os.path.join(str(self.config.rootpath), listed.get(test, ""))
+            if os.path.isfile(path):
+                files.add(_same_file_key(path))
+            else:
+                unmapped += 1
+        if not unmapped:
+            return files
+        if not self.worker:  # an xdist worker would repeat what the process that started it says
+            print(
+                "localci_pytest: collecting every test file: %d of %d listed tests cannot be mapped to a file"
+                % (unmapped, len(wanted)),
+                file=sys.stderr,
+            )
+        return None
+
+    def pytest_ignore_collect(self, collection_path: Path, config: pytest.Config) -> Optional[bool]:
+        """Skips the test files with none of this shard's tests, so they are never imported."""
+        if self.only_files is None or collection_path.suffix != ".py":
+            return None
+        # `python_files = *.py` matches these too, and they are not test files.
+        if collection_path.name in ("conftest.py", "__init__.py"):
+            return None
+        if not any(fnmatch_ex(pattern, collection_path) for pattern in config.getini("python_files")):
+            return None
+        # Never False: that would overrule `collect_ignore` and other plugins.
+        return None if _same_file_key(str(collection_path)) in self.only_files else True
+
     def pytest_collection_modifyitems(self, session: pytest.Session, config: pytest.Config, items: List[pytest.Item]) -> None:
         path = os.environ.get("LOCALCI_TESTS")
         if not path:
             return
         try:
-            with open(path, encoding="utf-8") as f:
-                wanted = {line.strip() for line in f if line.strip()}
+            wanted = _read_ids(path)
         except OSError as e:
             # Running everything would be the wrong answer to a shard that was told what to run.
             raise pytest.UsageError("localci_pytest: cannot read $LOCALCI_TESTS: %s" % e)
