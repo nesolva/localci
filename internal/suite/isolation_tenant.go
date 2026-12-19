@@ -134,7 +134,7 @@ func (ex *execution) borrowStack(n int, ids []shard.TestID) (*shardEnv, bool) {
 	iso.mu.Lock()
 	st := iso.stack
 	iso.mu.Unlock()
-	if st == nil || n < 1 || n > iso.nShared {
+	if st == nil || n < 1 { // a number past nShared is a lane added later, on the same stack
 		return nil, false
 	}
 	st.mu.Lock()

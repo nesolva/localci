@@ -527,23 +527,27 @@ func TestReportLineCannotForgeAnSSEFrame(t *testing.T) {
 }
 
 // A framework's report cannot pass itself off as localci's own state events
-// (the dashboard, statuses and restarts read run.state).
+// (the dashboard, statuses and restarts read run.state, and how many lanes a run has from lanes.changed).
 func TestReportLineCannotSpoofACoreEvent(t *testing.T) {
-	t.Setenv("FAKE_RAW", `{"v":1,"t":"run.state","ts":1,"state":"passed","spoof":"yes"}`)
-	g := newRig(t, fakeSuite(""), []string{"pass1"}, 4)
-	run := g.run(Request{Suite: "e2e", Heads: mainHead()})
-	g.mustPass(run)
-	evs, _ := g.st.RunEvents(context.Background(), run.ID)
-	kept := false
-	for _, e := range evs {
-		spoof := strings.Contains(string(e.Data), `"spoof"`)
-		if spoof && e.Kind != "report.invalid" {
-			t.Errorf("report line stored as a %s event", e.Kind)
-		}
-		kept = kept || spoof
-	}
-	if !kept {
-		t.Error("the line was dropped instead of kept as data")
+	for _, kind := range []string{"run.state", "lanes.changed"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Setenv("FAKE_RAW", `{"v":1,"t":"`+kind+`","ts":1,"state":"passed","lanes":9,"spoof":"yes"}`)
+			g := newRig(t, fakeSuite(""), []string{"pass1"}, 4)
+			run := g.run(Request{Suite: "e2e", Heads: mainHead()})
+			g.mustPass(run)
+			evs, _ := g.st.RunEvents(context.Background(), run.ID)
+			kept := false
+			for _, e := range evs {
+				spoof := strings.Contains(string(e.Data), `"spoof"`)
+				if spoof && e.Kind != "report.invalid" {
+					t.Errorf("report line stored as a %s event", e.Kind)
+				}
+				kept = kept || spoof
+			}
+			if !kept {
+				t.Error("the line was dropped instead of kept as data")
+			}
+		})
 	}
 }
 

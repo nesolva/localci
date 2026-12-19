@@ -201,7 +201,9 @@
       "oneOf": [
         { "properties": { "t": { "const": "checkpoint.restored" }, "flow": { "type": "string" }, "key": { "type": "string" }, "db": { "type": "boolean" } } },
         { "properties": { "t": { "const": "checkpoint.evicted" }, "flow": { "type": "string" }, "key": { "type": "string" }, "bytes": { "type": "integer" } } },
-        { "properties": { "t": { "const": "db.writes" }, "test": { "$ref": "#/definitions/id" }, "tables": { "type": "array", "items": { "type": "string" } } } }
+        { "properties": { "t": { "const": "db.writes" }, "test": { "$ref": "#/definitions/id" }, "tables": { "type": "array", "items": { "type": "string" } } } },
+        { "properties": { "t": { "const": "lanes.changed" }, "lanes": { "type": "integer", "description": "test processes of the run that are open or opening" }, "max": { "type": "integer" }, "why": { "type": "string", "description": "what made the run lower them, empty when nothing did" } } },
+        { "properties": { "t": { "const": "run.planned" }, "mode": { "type": "string" }, "max": { "type": "integer", "description": "the most lanes the run may have, when their number moves" } } }
       ]
     },
     "end": {

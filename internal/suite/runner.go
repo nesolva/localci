@@ -14,6 +14,7 @@ import (
 
 	"github.com/nesolva/localci/internal/event"
 	"github.com/nesolva/localci/internal/forge"
+	"github.com/nesolva/localci/internal/machine"
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
 )
@@ -76,6 +77,8 @@ type Deps struct {
 	// requests from forks use them (off: a fork's code would run on another machine).
 	Remote      Remote
 	RemoteForks bool
+	// clock is what a run waits on between looks at the machine; nil is the system's. Tests set their own.
+	clock machine.Clock
 }
 
 // Runner runs suites. Create one per process.
@@ -133,6 +136,9 @@ func New(d Deps) (*Runner, error) {
 	}
 	if d.RepoURL == nil {
 		d.RepoURL = func(repo string) string { return "https://github.com/" + repo + ".git" }
+	}
+	if d.clock == nil {
+		d.clock = machine.SystemClock
 	}
 	base, stop := context.WithCancel(context.Background())
 	r := &Runner{d: d, suites: map[string]*Suite{}, base: base, stop: stop,
