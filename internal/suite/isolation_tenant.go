@@ -99,6 +99,7 @@ func (ex *execution) planTenant(ids []shard.TestID, medians map[shard.TestID]tim
 		per, _ := ex.shardCost()
 		fit := shard.PlanMachine(ex.liveMachine(), shard.Ask{Per: per, Tests: parallel, Level: shard.LevelTenant, MemoryUnknown: ex.r.d.Sched.MemoryUnknown()})
 		n, ex.limitedBy = fit.Shards, fit.LimitedBy
+		n = ex.capCount(n)
 	}
 	ex.layout = shard.Plan(ids, medians, n, serial)
 	iso.nShared = len(ex.layout.Shards)

@@ -645,7 +645,12 @@ type laneRun struct {
 
 func newLaneRun(t *testing.T, tests, cpus int, mode sched.Mode, extra ...string) *laneRun {
 	t.Helper()
-	yaml := strings.Replace(fakeSuite(strings.Join(extra, "")), "    shards: 2\n", "", 1)
+	return newLaneRunOf(t, strings.Replace(fakeSuite(strings.Join(extra, "")), "    shards: 2\n", "", 1), tests, cpus, mode)
+}
+
+// newLaneRunOf is newLaneRun for a suite written out in full.
+func newLaneRunOf(t *testing.T, yaml string, tests, cpus int, mode sched.Mode) *laneRun {
+	t.Helper()
 	g := &laneRun{rig: newRig(t, yaml, numbered("held", tests), cpus)}
 	start := time.Unix(1_700_000_000, 0)
 	g.sclock, g.cclock = machine.NewFakeClock(start), machine.NewFakeClock(start)

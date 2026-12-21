@@ -57,10 +57,11 @@ func (s *Store) FirstEvent(ctx context.Context, run, kind string) (Event, bool, 
 	return evs[0], true, nil
 }
 
-// LastEvent returns the last event of a kind in a run.
-func (s *Store) LastEvent(ctx context.Context, run, kind string) (Event, bool, error) {
-	evs, err := s.queryEvents(ctx, `SELECT seq,ts,run,shard,kind,test,step,data FROM events WHERE run=? AND kind=?
-		ORDER BY seq DESC LIMIT 1`, run, kind)
+// LastLanes returns the last lanes.changed event of a run. The kind is written out in the query so that the partial
+// index events_lanes can serve it: a bound kind would read the run's events backwards.
+func (s *Store) LastLanes(ctx context.Context, run string) (Event, bool, error) {
+	evs, err := s.queryEvents(ctx, `SELECT seq,ts,run,shard,kind,test,step,data FROM events WHERE run=? AND kind='lanes.changed'
+		ORDER BY seq DESC LIMIT 1`, run)
 	if err != nil || len(evs) == 0 {
 		return Event{}, false, err
 	}

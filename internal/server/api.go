@@ -62,15 +62,19 @@ func (s *Server) summarize(ctx context.Context, r store.Run) Run {
 	if c, err := s.d.Store.TestCounts(ctx, r.ID); err == nil {
 		out.Tests, out.Passed, out.Failed = c.Total, c.Passed, c.Failed
 	}
+	planned := false
 	if ev, ok, _ := s.d.Store.FirstEvent(ctx, r.ID, "run.planned"); ok {
-		var p struct{ Tests, Shards int }
+		var p struct{ Tests, Shards, Max int }
 		if json.Unmarshal(ev.Data, &p) == nil {
 			out.Tests = max(out.Tests, p.Tests)
 			out.Shards = p.Shards
+			planned = p.Max > 0
 		}
 	}
-	if !store.Terminal(r.State) {
-		if ev, ok, _ := s.d.Store.LastEvent(ctx, r.ID, "lanes.changed"); ok {
+	// Only a run whose lanes move says a maximum, and only such a run ever has the event: for any other, reading the
+	// run's events for it would find nothing.
+	if planned && !store.Terminal(r.State) {
+		if ev, ok, _ := s.d.Store.LastLanes(ctx, r.ID); ok {
 			var l Lanes
 			if json.Unmarshal(ev.Data, &l) == nil {
 				out.Lanes = &l
@@ -164,6 +168,10 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 			var p PrepareInfo
 			if e.Kind == "prepare" && json.Unmarshal(e.Data, &p) == nil {
 				d.Prepare = append(d.Prepare, p)
+			}
+			var plan PlanInfo
+			if e.Kind == "run.planned" && json.Unmarshal(e.Data, &plan) == nil && plan.said() {
+				d.Plan = &plan
 			}
 		}
 	}

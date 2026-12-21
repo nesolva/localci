@@ -45,6 +45,7 @@ type Config struct {
 		JobSlots      int
 		MaxLoad       float64 // load average per CPU above which no new work starts
 		Gate          string  // on | warn | off
+		MaxShards     int     // most shards one run may have, 0 = no limit
 	}
 	Fidelity struct {
 		MergeRef    bool
@@ -149,6 +150,9 @@ var Fields = []Field{
 	{Key: "capacity.gate", Kind: kEnum, Default: "warn", Enum: []string{"on", "warn", "off"},
 		Doc: "Whether localci holds back new work when the machine is short of memory or busy: `on` holds it, `warn` only logs what it would have held back (to tune the settings above), `off` never does, as before. `warn` is the default until the thresholds are calibrated on a calm machine.",
 		ref: func(c *Config) any { return &c.Capacity.Gate }},
+	{Key: "capacity.max_shards", Kind: kInt, Default: "0", Min: 0, Max: 64,
+		Doc: "The most shards (parallel test processes) one run of a suite may have, workers' included; `0` is no limit. A suite's own `max_shards` and `localci run --max-shards` can lower it, never raise it. With a suite's `shards: N` the lower of the two is used.",
+		ref: func(c *Config) any { return &c.Capacity.MaxShards }},
 	{Key: "fidelity.merge_ref", Kind: kBool, Default: "true",
 		Doc: "Test the pull request's merge result (`refs/pull/N/merge`) instead of its head.",
 		ref: func(c *Config) any { return &c.Fidelity.MergeRef }},
@@ -162,7 +166,7 @@ var Fields = []Field{
 		Doc: "Give the `docker run` lines of a check a cache volume that survives from one run to the next.",
 		ref: func(c *Config) any { return &c.Fidelity.DockerCache }},
 	{Key: "suites", Kind: kMap, Default: "{}", noEnv: true,
-		Doc: "E2E suites, each a mapping under its name (lowercase letters, digits and `-`): `repos`, `trigger`, `prepare`, `database`, `stack`, `test`, `shards` (a number or `auto`), `isolation`, `timeout`. See docs/suites.md.",
+		Doc: "E2E suites, each a mapping under its name (lowercase letters, digits and `-`): `repos`, `trigger`, `prepare`, `database`, `stack`, `test`, `shards` (a number or `auto`), `max_shards`, `mode` (`fast` or `slow`), `isolation`, `timeout`. See docs/suites.md.",
 		ref: func(c *Config) any { return &c.Suites }},
 	{Key: "explore", Kind: kSection, Default: "(off)", noEnv: true,
 		Doc: "The nightly exploratory agent: `schedule` (cron, five fields), `suite` (the suite whose stack it explores), `base_url` (where the app listens), `goals` (what it tries, in your words), `agent.command`, `agent.minutes` and `agent.env`. Off when the section is absent; when present it needs all of `schedule`, `suite`, `base_url` and at least one goal. See docs/explore.md.",

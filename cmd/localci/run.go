@@ -7,16 +7,18 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nesolva/localci/internal/affected"
 	"github.com/nesolva/localci/internal/server"
+	"github.com/nesolva/localci/internal/suite"
 )
 
 func init() {
 	register("run", "run a suite (or the checks) on this checkout's working tree", true,
-		agent("run", "[--suite s | --checks] [--grep re] [--failed <id>] [--affected [--base b] [--explain]] [--wait] [files…]\n\nThe run gets the server's environment (`localci serve`, or the service when installed), not the one of the shell that ran this command. Pass values to the tests through the suite's `env:`.", func(fs *flag.FlagSet) {
+		agent("run", "[--suite s | --checks] [--mode fast|slow] [--max-shards n] [--grep re] [--failed <id>] [--affected [--base b] [--explain]] [--wait] [files…]\n\nThe run gets the server's environment (`localci serve`, or the service when installed), not the one of the shell that ran this command. Pass values to the tests through the suite's `env:`.", func(fs *flag.FlagSet) {
 			fs.String("suite", "", "suite to run (default: the only one configured)")
 			fs.Bool("checks", false, "run the pull request checks of this checkout instead of a suite")
 			fs.String("grep", "", "only tests whose file and title match this regular expression")
@@ -24,6 +26,8 @@ func init() {
 			fs.Bool("affected", false, "only the tests the diff can affect (all of them when that is not safe)")
 			fs.String("base", "", "with --affected: the branch the diff starts from (default: the default branch)")
 			fs.Bool("explain", false, "with --affected: choose the tests, run none, and say why each one (or why all)")
+			fs.String("mode", "", "fast (default): use what the machine can spare; slow: start with one parallel process, use at most a quarter of the CPUs and run at low priority, to keep working meanwhile")
+			fs.Int("max-shards", 0, "never run more than this many shards (parallel test processes) at once; the lowest of this, the suite's max_shards and capacity.max_shards applies (0: no limit)")
 			fs.Bool("wait", false, "wait for the run and print how it ended")
 			fs.Duration("timeout", defaultWait, "with --wait: give up after this long (exit 4)")
 			fs.Bool("force", false, "with --checks: run even when this tree already passed")
@@ -44,6 +48,17 @@ func cmdRun(e *env, files []string) int {
 		Dir: cwd, Files: repoRelative(cwd, files),
 		Affected: get("affected").String() == "true", Base: get("base").String(), Explain: get("explain").String() == "true",
 	}
+	if m := get("mode").String(); m != "" && !suite.ValidMode(m) {
+		fmt.Fprintf(e.err, "localci: --mode %q is not known: use fast or slow\n", m)
+		return exitUsage
+	}
+	req.Mode = get("mode").String()
+	n, err := strconv.Atoi(get("max-shards").String())
+	if err != nil || n < 0 {
+		fmt.Fprintln(e.err, "localci: --max-shards takes a number of at least 0 (0 is no limit)")
+		return exitUsage
+	}
+	req.MaxShards = n
 	if (req.Base != "" || req.Explain) && !req.Affected {
 		fmt.Fprintln(e.err, "localci: --base and --explain go with --affected")
 		return exitUsage

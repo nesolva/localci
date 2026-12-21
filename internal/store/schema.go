@@ -178,5 +178,9 @@ ALTER TABLE runs ADD COLUMN outcome TEXT NOT NULL DEFAULT '';
 -- Migration 10: what the run's shared stack cost, apart from its shards (see Run.StackMem).
 ALTER TABLE runs ADD COLUMN stack_cpu REAL NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN stack_mem INTEGER NOT NULL DEFAULT 0;
+`, `
+-- Migration 11: every summary of a run that has not ended asks for its last lanes.changed (see Store.LastLanes); a run
+-- has thousands of other events, so that kind has an index of its own.
+CREATE INDEX events_lanes ON events(run, seq) WHERE kind = 'lanes.changed';
 `,
 }

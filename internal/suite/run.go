@@ -75,7 +75,9 @@ type execution struct {
 	costOnce sync.Once
 	// limitedBy is what bounded an automatic shard count, "" for `shards: N` (the `limited_by` of run.planned).
 	limitedBy string
-	remote    map[string]bool // test id -> it runs on a worker now (guarded by mu)
+	// lim is the mode and the limits on the run's shard count (limits.go).
+	lim    limits
+	remote map[string]bool // test id -> it runs on a worker now (guarded by mu)
 	// localShards is how many of the layout's shards run here: the first ones, the rest go to workers.
 	localShards int
 	infra       string // why the stack or the tenant flow broke, "" while it did not (see setInfra)
@@ -353,6 +355,7 @@ func (ex *execution) run() error {
 	// The shards past the first localN go to workers: every slot they offer when the count is automatic, and with
 	// a fixed count all but at least one, which stays here.
 	remoteN := ex.remoteSlots()
+	ex.workOutLimits(ex.mayMove(remoteN))
 	localN := n
 	if n == 0 {
 		parallel := 0
@@ -364,7 +367,13 @@ func (ex *execution) run() error {
 		fit := shard.PlanMachine(ex.liveMachine(), shard.Ask{Per: per, Tests: parallel, MemoryUnknown: d.Sched.MemoryUnknown()})
 		localN, ex.limitedBy = fit.Shards, fit.LimitedBy
 		n = localN + remoteN
+		if c := ex.capCount(n); c < n { // the limits count the workers' shards too: they go first
+			n = c
+			localN = min(localN, n)
+			remoteN = n - localN
+		}
 	} else {
+		n = ex.capCount(n)
 		remoteN = min(remoteN, n-1)
 		localN = n - remoteN
 	}
@@ -392,7 +401,9 @@ func (ex *execution) run() error {
 	limit := 0
 	if lanes == lanesMove {
 		limit = ex.laneLimit(per, parallel)
-		planned["mode"], planned["max"] = "fast", limit
+		planned["mode"], planned["max"] = ex.modeName(), limit
+	} else if ex.lim.slow {
+		planned["mode"] = ModeSlow
 	}
 	ex.emit(0, "run.planned", "", "", planned)
 	if len(ids) == 0 {

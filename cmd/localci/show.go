@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"net/url"
@@ -71,6 +72,9 @@ func cmdShow(e *env, args []string) int {
 		if detail.Stack != nil {
 			e.emit("stack", detail.Stack)
 		}
+		if detail.Plan != nil {
+			e.emit("plan", detail.Plan)
+		}
 		for _, sh := range detail.ShardList {
 			e.emit("shard", sh)
 		}
@@ -106,6 +110,9 @@ func cmdShow(e *env, args []string) int {
 	}
 	for _, p := range detail.Prepare {
 		fmt.Fprintln(e.out, prepareLine(p))
+	}
+	if pl := detail.Plan; pl != nil {
+		fmt.Fprintln(e.out, planLine(*pl))
 	}
 	if st := detail.Stack; st != nil {
 		fmt.Fprintf(e.out, "shared stack · %.1f CPUs · %s\n", st.CPUs, config.FormatSize(uint64(st.Memory)))
@@ -231,6 +238,18 @@ func failureText(f server.Failure, full bool) []string {
 }
 
 // prepareLine is one prepare step: skipped, or ran and why (a run from before the reason was recorded says only ran).
+// planLine says the mode of a run and what limited it: "mode slow · at most 3 lanes · limited by max_shards".
+func planLine(p server.PlanInfo) string {
+	parts := []string{"mode " + cmp.Or(p.Mode, "fast")}
+	if p.Max > 0 {
+		parts = append(parts, "at most "+plural(p.Max, "lane", "lanes"))
+	}
+	if p.LimitedBy != "" {
+		parts = append(parts, "limited by "+p.LimitedBy)
+	}
+	return strings.Join(parts, " · ")
+}
+
 func prepareLine(p server.PrepareInfo) string {
 	did := "ran"
 	switch {
