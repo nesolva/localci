@@ -175,3 +175,21 @@ func TestLanesAServiceThatDiesWhileTheLaneOpensDoesNotFailTheRun(t *testing.T) {
 		t.Errorf("the run is an infrastructure failure: %q", run.Infra)
 	}
 }
+
+// A mode other than fast or slow, and a negative limit, are refused where they are written: in the suite and in a run's
+// request.
+func TestLimitsRefuseWhatIsNotAModeOrALimit(t *testing.T) {
+	for key, want := range map[string]string{"mode: quick": "fast or slow", "max_shards: -1": "at least 0", "max_shards: many": "use a number", "mode: slow": ""} {
+		_, err := ParseYAML([]byte(fakeSuite("    " + key + "\n")))
+		if (want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", key, err, want)
+		}
+	}
+	g := newRig(t, fakeSuite(""), numbered("pass", 2), 2)
+	for _, req := range []Request{{Mode: "quick"}, {MaxShards: -1}} {
+		req.Suite, req.Heads = "e2e", mainHead()
+		if id, err := g.r.Submit(req); err == nil {
+			t.Errorf("%+v was submitted as run %s", req, id)
+		}
+	}
+}

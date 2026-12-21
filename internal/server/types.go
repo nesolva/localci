@@ -105,12 +105,27 @@ type StackInfo struct {
 	Memory int64   `json:"memory"`
 }
 
+// PlanInfo is what a run's plan said about its mode and limits: the mode (fast or slow), the most lanes it may have
+// where they move (0 where they do not) and what held its shard count down, if anything.
+type PlanInfo struct {
+	Mode      string `json:"mode,omitempty"`
+	Max       int    `json:"max,omitempty"`
+	LimitedBy string `json:"limited_by,omitempty"`
+}
+
+// said is whether the plan has anything to tell about the mode or a limit: a run planned with no mode and held down
+// by the machine alone has not.
+func (p PlanInfo) said() bool {
+	return p.Mode != "" || p.LimitedBy == "max_shards" || p.LimitedBy == "slow"
+}
+
 // RunDetail is a run with its shards, its prepare steps and, when its shards shared one, the stack's cost.
 type RunDetail struct {
 	Run
 	ShardList []ShardInfo   `json:"shard_list,omitempty"`
 	Prepare   []PrepareInfo `json:"prepare,omitempty"`
 	Stack     *StackInfo    `json:"stack,omitempty"`
+	Plan      *PlanInfo     `json:"plan,omitempty"`
 }
 
 // RunList answers GET /api/runs. Cursor is the newest event number at the time of the call: pass it back as

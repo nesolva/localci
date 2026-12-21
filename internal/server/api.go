@@ -169,6 +169,10 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 			if e.Kind == "prepare" && json.Unmarshal(e.Data, &p) == nil {
 				d.Prepare = append(d.Prepare, p)
 			}
+			var plan PlanInfo
+			if e.Kind == "run.planned" && json.Unmarshal(e.Data, &plan) == nil && plan.said() {
+				d.Plan = &plan
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, d)
