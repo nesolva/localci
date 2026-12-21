@@ -50,6 +50,7 @@ the screenshot and trace.
 | Command | Use |
 |---|---|
 | `localci run --affected --wait` | only the tests the diff can reach; `--explain` says why, running nothing |
+| `localci run --mode slow --wait` | when the user is working on the machine: one process to start, at most a quarter of the CPUs, low priority; slower |
 | `localci flows` | reusable setup flows, so the agent calls one instead of rewriting it |
 | `localci map --file <path>` | which tests are [known to reach a file](suites.md#coverage), from stored coverage; runs nothing |
 | `localci run --checks --wait` | the pull-request checks of this checkout |

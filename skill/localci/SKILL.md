@@ -67,6 +67,7 @@ The loop is **run, wait, show, triage, fix, run --failed**.
 | `localci flows` | the reusable flows: inputs, outputs, use, time and how often a checkpoint was restored |
 | `localci run --checks --wait` | the pull-request checks of this checkout (the `.github/workflows` jobs), one line per check |
 | `localci run --grep "pays" --wait` | only tests whose file and title match |
+| `localci run --mode slow --wait` | use `--mode slow` when the user is working on the machine: one process to start, at most a quarter of the CPUs, low priority; the run takes longer. `--max-shards N` caps it |
 | `localci run tests/cart.spec.ts --wait` | only these test files |
 | `localci status` | one screen: what runs, what waits, how the last runs ended |
 | `localci queue`, `localci runs` | active runs, recent runs (10 lines; `--all` for more) |
