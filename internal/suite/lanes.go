@@ -288,7 +288,7 @@ type laneOpener func(ctx context.Context, n int) (run func() error, drop func(),
 func (ex *execution) openLane(plan planner, letter string) laneOpener {
 	return func(ctx context.Context, n int) (func() error, func(), error) {
 		ex.putShard(n, store.StateRunning, ex.laneLog(n), sched.Cost{}, 0)
-		e, err := ex.buildEnv(ctx, n, nil, &ex.mem, 0)
+		e, err := ex.buildLaneEnv(ctx, n, &ex.mem)
 		if err != nil {
 			return nil, nil, err
 		}
