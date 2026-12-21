@@ -85,3 +85,14 @@ func (l limits) heldBy() string {
 func (ex *execution) mayMove(remoteN int) bool {
 	return ex.suite.Shards == 0 && !ex.suite.Exclusive && remoteN == 0 && ex.r.d.Sched.Stats().Gating
 }
+
+// slowNice is how much nicer than the rest of the machine the processes of a slow run are.
+const slowNice = 10
+
+// nice is the niceness the run's processes (its stack and its test commands) get.
+func (ex *execution) nice() int {
+	if ex.lim.slow {
+		return slowNice
+	}
+	return 0
+}

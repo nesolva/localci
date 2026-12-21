@@ -213,7 +213,7 @@ func (e *shardEnv) startService(ctx context.Context, sv Service) error {
 	}
 	spec := exec.Spec{Cmd: cmd, Dir: e.ex.dirs[sv.Repo], Env: append(user, e.coreEnv()...),
 		LogPath:   filepath.Join(e.ex.logDir, fmt.Sprintf("shard-%d.%s.log", e.n, slug(sv.Name))),
-		KillGrace: 5 * time.Second, SampleEvery: time.Second}
+		KillGrace: 5 * time.Second, SampleEvery: time.Second, Nice: e.ex.nice()}
 	src := e.mem.source()
 	spec.OnSample = e.mem.onSample(src)
 	svc, err := exec.StartService(ctx, spec, ready)
@@ -352,7 +352,7 @@ func (e *shardEnv) buildInvoke(ids []shard.TestID, tag string) (invokeSpec, erro
 		core = append(core, "LOCALCI_API="+strings.TrimRight(ex.r.d.API, "/")+"/runs/"+ex.id, "LOCALCI_HOOK_TOKEN="+ex.hookToken)
 	}
 	spec := exec.Spec{Cmd: cmd, Dir: ex.dirs[ex.suite.Test.Repo], Env: append(user, core...),
-		LogPath: filepath.Join(ex.logDir, base+".log"), KillGrace: 5 * time.Second, SampleEvery: time.Second}
+		LogPath: filepath.Join(ex.logDir, base+".log"), KillGrace: 5 * time.Second, SampleEvery: time.Second, Nice: ex.nice()}
 	return invokeSpec{spec: spec, reportFile: reportFile, outDir: outDir}, nil
 }
 

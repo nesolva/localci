@@ -6,6 +6,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,9 @@ type Spec struct {
 	SampleEvery time.Duration
 	// OnSample receives each sample, from the sampling goroutine.
 	OnSample func(Sample)
+	// Nice is added to the niceness the command's processes would have (0 = none, at most 19): a higher number yields
+	// the CPU to everything else on the machine. Its children inherit it.
+	Nice int
 }
 
 // Result is how a process ended.
@@ -78,6 +82,10 @@ func Start(ctx context.Context, spec Spec) (*Proc, error) {
 		return nil, err
 	}
 	cmd := osexec.Command("bash", "-eo", "pipefail", "-c", spec.Cmd)
+	if spec.Nice > 0 {
+		// nice replaces itself with bash, so the niceness is set before the first command runs, with no gap.
+		cmd = osexec.Command("nice", "-n", strconv.Itoa(min(spec.Nice, 19)), "bash", "-eo", "pipefail", "-c", spec.Cmd)
+	}
 	cmd.Dir = spec.Dir
 	base := os.Environ()
 	if spec.MinimalEnv {
