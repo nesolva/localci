@@ -87,7 +87,13 @@ func (s *Server) submitSuite(ctx context.Context, req SubmitRequest) (SubmitResu
 	if !ok {
 		return SubmitResult{}, bad("unknown suite %q (configured: %s)", name, strings.Join(s.d.Suites.Names(), ", "))
 	}
-	sr := suite.Request{Suite: name, Trigger: "manual", RequestedBy: requestedBy,
+	if !suite.ValidMode(req.Mode) {
+		return SubmitResult{}, bad("mode %q is not known (use fast or slow)", req.Mode)
+	}
+	if req.MaxShards < 0 {
+		return SubmitResult{}, bad("max_shards: use a number of at least 0 (0 is no limit)")
+	}
+	sr := suite.Request{Suite: name, Trigger: "manual", RequestedBy: requestedBy, Mode: req.Mode, MaxShards: req.MaxShards,
 		Tests: suite.Filter{Grep: req.Grep, Files: req.Files, FailedOf: req.Failed}}
 	if req.Affected {
 		sr.Affected = &suite.AffectedRequest{Base: req.Base, Explain: req.Explain}

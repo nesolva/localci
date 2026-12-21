@@ -171,6 +171,9 @@ type SubmitRequest struct {
 	Affected bool   `json:"affected,omitempty"`
 	Base     string `json:"base,omitempty"`
 	Explain  bool   `json:"explain,omitempty"`
+	// Mode is `fast` or `slow` (empty: the suite's, else fast) and MaxShards a limit on the run's shards (0: none).
+	Mode      string `json:"mode,omitempty"`
+	MaxShards int    `json:"max_shards,omitempty"`
 }
 
 // Skipped is a check that was left out, and why.

@@ -74,6 +74,7 @@ capacity:
   job_slots: auto
   max_load: 1.5       # times the CPUs
   gate: warn          # on | warn | off
+  max_shards: 0       # 0: no limit
 fidelity:
   merge_ref: true
   path_filters: true

@@ -33,6 +33,7 @@ capacity:
   job_slots: auto
   max_load: 1.5       # times the CPUs
   gate: warn          # on | warn | off
+  max_shards: 0       # 0: no limit
 fidelity:
   merge_ref: true
   path_filters: true
@@ -62,11 +63,12 @@ server:
 | `capacity.job_slots` | `auto` | `LOCALCI_CAPACITY_JOB_SLOTS` | `--capacity-job-slots` | Pull request runs in progress at once. `auto` is half the check slots, at least 1. |
 | `capacity.max_load` | `1.5` | `LOCALCI_CAPACITY_MAX_LOAD` | `--capacity-max-load` | How busy the machine may be before localci starts no new check, as a factor of its CPUs: with 8 CPUs, `1.5` is a load of 12. |
 | `capacity.gate` | `warn` | `LOCALCI_CAPACITY_GATE` | `--capacity-gate` | Whether localci holds back new work when the machine is short of memory or busy: `on` holds it, `warn` only logs what it would have held back (to tune the settings above), `off` never does, as before. `warn` is the default until the thresholds are calibrated on a calm machine. |
+| `capacity.max_shards` | `0` | `LOCALCI_CAPACITY_MAX_SHARDS` | `--capacity-max-shards` | The most shards (parallel test processes) one run of a suite may have, workers' included; `0` is no limit. A suite's own `max_shards` and `localci run --max-shards` can lower it, never raise it. With a suite's `shards: N` the lower of the two is used. |
 | `fidelity.merge_ref` | `true` | `LOCALCI_FIDELITY_MERGE_REF` | `--fidelity-merge-ref` | Test the pull request's merge result (`refs/pull/N/merge`) instead of its head. |
 | `fidelity.path_filters` | `true` | `LOCALCI_FIDELITY_PATH_FILTERS` | `--fidelity-path-filters` | Honour a workflow's `paths` and `paths-ignore`. |
 | `fidelity.toolchains` | `auto` | `LOCALCI_FIDELITY_TOOLCHAINS` | `--fidelity-toolchains` | How `setup-*` tool versions are provided. `auto` uses `mise` when installed, else containers. |
 | `fidelity.docker_cache` | `true` | `LOCALCI_FIDELITY_DOCKER_CACHE` | `--fidelity-docker-cache` | Give the `docker run` lines of a check a cache volume that survives from one run to the next. |
-| `suites` | `{}` | n/a | n/a | E2E suites, each a mapping under its name (lowercase letters, digits and `-`): `repos`, `trigger`, `prepare`, `database`, `stack`, `test`, `shards` (a number or `auto`), `isolation`, `timeout`. See docs/suites.md. |
+| `suites` | `{}` | n/a | n/a | E2E suites, each a mapping under its name (lowercase letters, digits and `-`): `repos`, `trigger`, `prepare`, `database`, `stack`, `test`, `shards` (a number or `auto`), `max_shards`, `mode` (`fast` or `slow`), `isolation`, `timeout`. See docs/suites.md. |
 | `explore` | `(off)` | n/a | n/a | The nightly exploratory agent: `schedule` (cron, five fields), `suite` (the suite whose stack it explores), `base_url` (where the app listens), `goals` (what it tries, in your words), `agent.command`, `agent.minutes` and `agent.env`. Off when the section is absent; when present it needs all of `schedule`, `suite`, `base_url` and at least one goal. See docs/explore.md. |
 | `notify.on` | `failed, passed` | `LOCALCI_NOTIFY_ON` | `--notify-on` | Which outcomes of a run you started by hand (`localci run`, a retry) raise a desktop notification: any of `failed`, `passed`. Cancelled runs never do. Env and flag take a comma-separated list. |
 | `server.port` | `7357` | `LOCALCI_SERVER_PORT` | `--server-port` | Port of the dashboard (127.0.0.1 only). The CLI uses the API socket in the data directory, not this port. |

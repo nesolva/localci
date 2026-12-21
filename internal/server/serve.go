@@ -104,7 +104,7 @@ func Start(ctx context.Context, o Options) error {
 	}
 	hub := NewWorkerHub(0)
 	runner, err := suite.New(suite.Deps{Store: st, Log: elog, Sched: sc, Logger: o.Log, DataDir: o.DataDir, Suites: suites, API: base,
-		Remote: hub, RemoteForks: cfg.Workers.Forks, RepoURL: localRepoURL(cfg.Repos)})
+		Remote: hub, RemoteForks: cfg.Workers.Forks, MaxShards: cfg.Capacity.MaxShards, RepoURL: localRepoURL(cfg.Repos)})
 	if err != nil {
 		return err
 	}
