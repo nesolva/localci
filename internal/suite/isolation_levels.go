@@ -403,12 +403,18 @@ func (ex *execution) applyLevel(ids []shard.TestID, medians map[shard.TestID]tim
 		if s.Shards > 0 { // a fixed count waits for its memory: what is free now must not change its level or its number
 			on = ex.wholeMachine()
 		}
+		fixed := s.Shards
+		if c := ex.lim.start; c > 0 && (fixed == 0 || c < fixed) {
+			fixed = c // a limit holds the count the way `shards: N` does
+		}
 		ch := shard.Choose(shard.AutoInput{
 			Machine: on, Cost: per, Tests: parallel, Known: iso.known, Trusted: iso.trusted,
-			Measured: measurable, Fixed: s.Shards, Tenant: tenantAvailable(s), MemoryUnknown: ex.r.d.Sched.MemoryUnknown()})
+			Measured: measurable, Fixed: fixed, Tenant: tenantAvailable(s), MemoryUnknown: ex.r.d.Sched.MemoryUnknown()})
 		level, n = ch.Level, ch.Shards
 		if ch.LimitedBy != shard.LimitFixed {
 			ex.limitedBy = ch.LimitedBy
+		} else if fixed != s.Shards {
+			ex.limitedBy = ex.lim.heldBy() // says what held the count down
 		}
 	}
 	var sharedShards, isolatedShards int

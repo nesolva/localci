@@ -254,7 +254,19 @@ func (ex *execution) laneLimit(per shard.Cost, parallel int) int {
 	if ex.iso != nil && ex.iso.tenant != "" {
 		ask.Level = shard.LevelTenant
 	}
-	return max(ex.localShards, shard.PlanMachine(ex.wholeMachine(), ask).Shards)
+	n := shard.PlanMachine(ex.wholeMachine(), ask).Shards
+	if ex.lim.limit > 0 {
+		n = min(n, ex.lim.limit)
+	}
+	return max(ex.localShards, n)
+}
+
+// modeName is the run's mode, as run.planned says it.
+func (ex *execution) modeName() string {
+	if ex.lim.slow {
+		return ModeSlow
+	}
+	return ModeFast
 }
 
 // laneRequest is what a lane above the first asks of the scheduler: a lane at level, without what the run pays once.

@@ -51,6 +51,10 @@ type Request struct {
 	Fork bool
 	// Affected, when set, runs only the tests the diff can affect (see Affector).
 	Affected *AffectedRequest
+	// Mode is `fast` or `slow` ("" is the suite's, else fast) and MaxShards a limit of this run's shard count
+	// (0 = none): the flags of `localci run`. The lowest limit wins over the suite's and the configuration's.
+	Mode      string
+	MaxShards int
 	// Explore, when set, makes this an exploratory run (see ExploreRequest): default branches only, never a pull
 	// request, no tests.
 	Explore *ExploreRequest
@@ -77,6 +81,8 @@ type Deps struct {
 	// requests from forks use them (off: a fork's code would run on another machine).
 	Remote      Remote
 	RemoteForks bool
+	// MaxShards is `capacity.max_shards`: the most shards any run may have (0 = no limit).
+	MaxShards int
 	// clock is what a run waits on between looks at the machine; nil is the system's. Tests set their own.
 	clock machine.Clock
 }
@@ -195,6 +201,12 @@ func (r *Runner) Submit(req Request) (string, error) {
 	}
 	if req.Explore != nil && (len(req.Heads) > 0 || req.Fork || req.Affected != nil || !req.Tests.empty()) {
 		return "", errors.New("an exploratory run takes the default branches only: no heads, filter or affected")
+	}
+	if !ValidMode(req.Mode) {
+		return "", fmt.Errorf("mode %q is not known (use fast or slow)", req.Mode)
+	}
+	if req.MaxShards < 0 {
+		return "", errors.New("max shards: use a number of at least 0 (0 is no limit)")
 	}
 	if err := r.checkAffected(req); err != nil {
 		return "", err
