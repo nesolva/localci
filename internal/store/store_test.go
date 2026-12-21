@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -528,5 +529,54 @@ func TestMigrationForTheStackCostKeepsEveryRow(t *testing.T) {
 	}
 	if r, err := s.Run(ctx, "2"); err != nil || r.State != StateQueued || r.StackCPU != 0 || r.StackMem != 0 {
 		t.Fatalf("requeued run = %+v, %v; want no stack figure", r, err)
+	}
+}
+
+// Migration 11 puts the last lanes.changed of a run behind an index of its own: a version 10 database keeps its events,
+// the query for it names the index, and a run with thousands of other events is not read through.
+func TestMigrationForLanesIndexServesTheLastLanesEvent(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	old, err := openDB(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:10] {
+		if _, err := old.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := old.Exec(`PRAGMA user_version = 10;
+		INSERT INTO events(ts,run,shard,kind,test,step,data) VALUES
+			(1,'1',0,'lanes.changed','','','{"lanes":1}'), (2,'1',1,'test.end','a','',NULL), (3,'1',0,'lanes.changed','','','{"lanes":2}'),
+			(4,'1',1,'test.end','b','',NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	s := open(t, path)
+	ev, ok, err := s.LastLanes(ctx, "1")
+	if err != nil || !ok || string(ev.Data) != `{"lanes":2}` {
+		t.Fatalf("last lanes.changed after the upgrade = %q, %v, %v; want the second one", ev.Data, ok, err)
+	}
+	if _, ok, err := s.LastLanes(ctx, "2"); ok || err != nil {
+		t.Fatalf("a run without the event gave %v, %v", ok, err)
+	}
+	rows, err := s.r.QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT seq FROM events WHERE run=? AND kind='lanes.changed' ORDER BY seq DESC LIMIT 1`, "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if !strings.Contains(strings.Join(plan, "\n"), "events_lanes") {
+		t.Errorf("the query plan is %q, want it to use events_lanes", plan)
 	}
 }

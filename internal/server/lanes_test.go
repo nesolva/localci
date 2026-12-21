@@ -12,6 +12,7 @@ func TestQueueCarriesTheLastLanesOfARunThatHasNotEnded(t *testing.T) {
 	r := newRig(t)
 	putRuns(t, r, map[string]string{"7": store.StateRunning, "8": store.StateRunning, "9": store.StatePassed})
 	for _, e := range []store.Event{
+		{Run: "7", Kind: "run.planned", Data: json.RawMessage(`{"tests":40,"shards":6,"mode":"fast","max":16}`)}, // lanes that move say a maximum
 		{Run: "7", Kind: "lanes.changed", Data: json.RawMessage(`{"lanes":6,"max":16,"why":""}`)},
 		{Run: "7", Kind: "lanes.changed", Data: json.RawMessage(`{"lanes":2,"max":16,"why":"load 19.0 is over 18.0"}`)},
 		{Run: "7", Kind: "test.end", Data: json.RawMessage(`{}`)},
