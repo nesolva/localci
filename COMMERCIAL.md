@@ -15,13 +15,12 @@ license text, or a commercial license signed with Nesolva, does.
 | A project of your own that you sell, or mean to | commercial |
 | As part of a product or service offered to others for money | commercial |
 
-If you are not sure, ask before you use it.
+If you are not sure, [ask](mailto:hello@nesolva.com) before you use it.
 
 ## How to get one
 
-[Open an issue](https://github.com/nesolva/localci/issues/new) titled "Commercial license", without any confidential
-information, and Nesolva will reply with how to go on. Price and terms are agreed in writing for each license. Until then,
-nothing here is an offer.
+Write to [hello@nesolva.com](mailto:hello@nesolva.com) with "localci commercial license" in the subject, and Nesolva will
+reply with how to go on. Price and terms are agreed in writing for each license. Until then, nothing here is an offer.
 
 ## What stays the same
 

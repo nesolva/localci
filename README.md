@@ -137,7 +137,8 @@ repositories and without them to look for a new version, and to nobody else. See
 ## License
 
 - **Personal and other noncommercial use is free**, under the [PolyForm Noncommercial License 1.0.0](LICENSE).
-- **Companies and any other commercial use need a paid license.** See [COMMERCIAL.md](COMMERCIAL.md).
+- **Companies and any other commercial use need a paid license.** See [COMMERCIAL.md](COMMERCIAL.md) or
+  write to [hello@nesolva.com](mailto:hello@nesolva.com).
 
 Both cover the `localci` program and the packages in [`packages/`](packages). Versions up to 0.2.2 (and 0.1.0 of the
 packages) were released under the MIT license and stay under it.
