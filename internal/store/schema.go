@@ -179,5 +179,16 @@ ALTER TABLE runs ADD COLUMN outcome TEXT NOT NULL DEFAULT '';
 ALTER TABLE runs ADD COLUMN filter TEXT NOT NULL DEFAULT '';
 ALTER TABLE tests ADD COLUMN started INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX runs_suite ON runs(suite, created);
+`, `
+-- Migration 11: the place of a run in its suite's line (see Run.Rank), what a suite run was asked for, whole (a retry
+-- asks for the same; parked is a queued run that waits for the server to come back), and the attempts after the first.
+ALTER TABLE runs ADD COLUMN rank REAL NOT NULL DEFAULT 0;
+UPDATE runs SET rank=created;
+CREATE TABLE requests (
+	run     TEXT PRIMARY KEY,
+	request TEXT NOT NULL,
+	parked  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX tests_again ON tests(run, test) WHERE retry>0;
 `,
 }

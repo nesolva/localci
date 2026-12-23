@@ -58,6 +58,8 @@ type Run struct {
 	Outcome string `json:"outcome,omitempty"`
 	// Filter is what narrowed the run to some tests, as a person would type it (`--grep "pays"`, files); "" for all.
 	Filter string `json:"filter,omitempty"`
+	// Rank orders the runs that wait: lower goes first. It is the run's creation time unless it was let ahead of others.
+	Rank float64 `json:"-"`
 }
 
 // The outcome codes of a run. They are part of the API: add new ones, never rename one.

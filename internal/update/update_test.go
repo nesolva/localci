@@ -146,11 +146,17 @@ func waitPhase(t *testing.T, u *Updater, phase string) Status {
 func TestApplyInstallsAndRestartsOnceNoRunIsActive(t *testing.T) {
 	publish(t, "0.3.0", script("0.3.0"))
 	exe, data := installed(t), t.TempDir()
-	var active, changes atomic.Int64
+	var active, changes, held atomic.Int64
 	active.Store(2)
 	restarted := make(chan string, 1)
 	u := New(Options{Version: "0.2.2", Exe: exe, DataDir: data, Changed: func() { changes.Add(1) },
-		Active:  func(context.Context) (int, error) { return int(active.Load()), nil },
+		Hold: func() { held.Add(1) },
+		Active: func(context.Context) (int, error) {
+			if held.Load() != 1 {
+				t.Error("counts the runs while new ones may still start")
+			}
+			return int(active.Load()), nil
+		},
 		Restart: func(p string) { restarted <- p }})
 	if err := u.Check(t.Context()); err != nil {
 		t.Fatal(err)

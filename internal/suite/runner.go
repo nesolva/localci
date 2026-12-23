@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/nesolva/localci/internal/event"
 	"github.com/nesolva/localci/internal/forge"
@@ -53,7 +55,17 @@ type Request struct {
 	// Explore, when set, makes this an exploratory run (see ExploreRequest): default branches only, never a pull
 	// request, no tests.
 	Explore *ExploreRequest
+	// First puts the run ahead of the ones that wait, behind any other put first. A run of only what failed always is: it
+	// is short, and somebody waits for it.
+	First bool
 }
+
+// WatchTrigger is the trigger of the runs `localci watch` asks for. A newer one replaces the last: only the newest state
+// of the files matters.
+const WatchTrigger = "watch"
+
+// maxPassed is how many times a run can be passed by runs put first, so that it always gets its turn.
+const maxPassed = 3
 
 // Deps is everything a Runner needs from the outside.
 type Deps struct {
@@ -95,6 +107,8 @@ type Runner struct {
 	areas  map[string]HookFunc
 
 	affector Affector
+
+	held bool // no run starts: the server is about to restart
 }
 
 type suiteQueue struct {
@@ -110,6 +124,9 @@ type job struct {
 	ctx    context.Context
 	cancel context.CancelCauseFunc
 	done   chan struct{}
+	rank   float64 // its place in the line, as the store has it
+	first  bool
+	passed int // how many runs were put ahead of it
 }
 
 // stopCause is why a run was told to stop; it becomes the run's reason.
@@ -200,14 +217,24 @@ func (r *Runner) Submit(req Request) (string, error) {
 	id := r.newID()
 	heads, _ := json.Marshal(req.Heads)
 	ctx := context.Background()
-	if err := r.d.Store.PutRun(ctx, store.Run{ID: id, Suite: s.Name, Kind: store.KindSuite, Heads: heads,
+	created := time.Now().UnixMilli()
+	if err := r.d.Store.PutRun(ctx, store.Run{ID: id, Created: created, Suite: s.Name, Kind: store.KindSuite, Heads: heads,
 		Trigger: req.Trigger, RequestedBy: req.RequestedBy, State: store.StateQueued, Fork: req.Fork,
 		Affected: req.Affected != nil, Filter: trim(req.Tests.String(), 300)}); err != nil {
 		return "", err
 	}
-	jctx, cancel := context.WithCancelCause(r.base)
-	j := &job{id: id, suite: s, req: req, ctx: jctx, cancel: cancel, done: make(chan struct{})}
+	if err := r.keepRequest(ctx, id, req); err != nil {
+		return "", err
+	}
 	r.appendEvent(store.Event{Run: id, Kind: "run.state", Data: stateData(store.StateQueued, "")})
+	r.enqueue(s, id, req, float64(created), req.First || req.Tests.FailedOf != "")
+	return id, nil
+}
+
+// enqueue puts a stored run in its suite's line and starts the line when it stands still.
+func (r *Runner) enqueue(s *Suite, id string, req Request, rank float64, first bool) {
+	jctx, cancel := context.WithCancelCause(r.base)
+	j := &job{id: id, suite: s, req: req, ctx: jctx, cancel: cancel, done: make(chan struct{}), rank: rank, first: first}
 
 	r.mu.Lock()
 	q := r.queues[s.Name]
@@ -231,11 +258,14 @@ func (r *Runner) Submit(req Request) (string, error) {
 		}
 		q.waiting = kept
 	}
-	q.waiting = append(q.waiting, j)
+	q.add(j)
 	r.jobs[id] = j
-	start := !q.working
-	q.working = true
+	start := !q.working && !r.held
+	q.working = q.working || start
 	r.mu.Unlock()
+	if j.rank != rank {
+		r.d.Store.SetRank(context.Background(), id, j.rank)
+	}
 
 	if running != nil {
 		r.stopJob(running, causeSuperseded)
@@ -247,7 +277,36 @@ func (r *Runner) Submit(req Request) (string, error) {
 		r.wg.Add(1)
 		go r.work(s.Name)
 	}
-	return id, nil
+}
+
+// add puts j in line: at the end, or ahead of what can still be passed when it goes first. Its rank says the same to
+// whoever reads the store.
+func (q *suiteQueue) add(j *job) {
+	at := len(q.waiting)
+	if j.first {
+		for at > 0 && !q.waiting[at-1].first && q.waiting[at-1].passed < maxPassed {
+			at--
+		}
+	}
+	before := math.Inf(-1)
+	switch {
+	case at > 0:
+		before = q.waiting[at-1].rank
+	case q.running != nil:
+		before = q.running.rank
+	}
+	if at == len(q.waiting) {
+		if j.rank <= before { // the same millisecond, or a clock that went back
+			j.rank = before + 0.001
+		}
+	} else {
+		next := q.waiting[at].rank
+		j.rank = (max(before, next-1) + next) / 2
+		for _, w := range q.waiting[at:] {
+			w.passed++
+		}
+	}
+	q.waiting = slices.Insert(q.waiting, at, j)
 }
 
 // Cancel stops a queued or running run. It reports whether the run was still active.
@@ -296,7 +355,7 @@ func (r *Runner) work(suite string) {
 	for {
 		r.mu.Lock()
 		q := r.queues[suite]
-		if len(q.waiting) == 0 {
+		if len(q.waiting) == 0 || r.held {
 			q.working, q.running = false, nil
 			r.mu.Unlock()
 			return
@@ -330,14 +389,37 @@ func (r *Runner) Wait(ctx context.Context, id string) (store.Run, error) {
 	return r.d.Store.Run(ctx, id)
 }
 
-// Close cancels every run and waits until they have torn down.
+// Close cancels every run and waits until they have torn down. While the runner is held the runs that wait are parked
+// instead: the next one takes them up (see Restore).
 func (r *Runner) Close() {
 	r.mu.Lock()
-	var all []*job
+	var all, parked []*job
+	for _, q := range r.queues {
+		if !r.held {
+			break
+		}
+		kept := q.waiting[:0]
+		for _, j := range q.waiting {
+			if j.req.Explore != nil { // what it runs is this process's
+				kept = append(kept, j)
+				continue
+			}
+			parked = append(parked, j)
+			delete(r.jobs, j.id)
+		}
+		q.waiting = kept
+	}
 	for _, j := range r.jobs {
 		all = append(all, j)
 	}
 	r.mu.Unlock()
+	for _, j := range parked {
+		if r.d.Store.Park(context.Background(), j.id) != nil {
+			r.finishRun(j.id, store.StateCancelled, string(causeShutdown), "")
+		}
+		j.cancel(causeShutdown)
+		close(j.done)
+	}
 	for _, j := range all {
 		r.stopJob(j, causeShutdown)
 	}
@@ -378,6 +460,13 @@ func prKey(heads []Head) string {
 // supersedeKey is what a newer run replaces: the same pull requests in the same mode. A full run does not
 // replace an affected one (their statuses differ, the affected one would be left pending).
 func supersedeKey(req Request) string {
+	if req.Trigger == WatchTrigger {
+		key := "watch " + req.Tests.String()
+		for _, h := range req.Heads {
+			key += "\x00" + h.Dir
+		}
+		return key
+	}
 	key := prKey(req.Heads)
 	if key != "" && req.Affected != nil {
 		key += " (affected)"

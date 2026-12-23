@@ -132,6 +132,42 @@ relative to the repository; in a suite of several repositories `owner/name:path`
 as without coverage are those that stored runs of the suite have seen, a renamed or deleted one included until those
 runs are pruned.
 
+## Watch
+
+`localci watch` runs the affected tests every time you save. Leave it open in a second terminal, inside the checkout:
+
+```bash
+localci watch                        # the only suite, or --suite <name>
+localci watch --grep cart            # only tests whose file and title match
+localci watch tests/cart.spec.ts     # only these files
+localci watch --all --grep cart      # every test of the filter, affected or not
+```
+
+```
+watching /work/shop · Ctrl-C stops
+16:08:51 #14 started
+16:09:02 #14 passed 3/3 · 11s
+16:09:28 #15 started
+16:09:40 #15 failed 1/3 · 12s · localci show 15
+  tests/cart.spec.ts:21 updates the total: expected "$30.00", received "$20.00"
+```
+
+- It starts with a run of the tree as it is, and then one per save. It waits until the files hold still, so a
+  formatter or a branch switch is one run, and saving a file without a change is none.
+- A save while its run is going replaces that run: only the newest state matters.
+- It runs what everything the branch and the working tree changed can affect, as `localci run --affected` does, not only
+  what the last save did. It needs [coverage](#coverage) for that: without it every test runs, and it says so once.
+  Until then `--grep` or a file keeps the loop short.
+- Its runs go ahead of the ones that wait in the suite's queue, and they raise no notification.
+- A new file counts once git knows it (`git add`); until then it says that the file is left out.
+- Ctrl-C ends it and stops the run that is going. It waits for a server that restarts.
+
+## The order of the queue
+
+A suite has one run at a time. A run of only what failed (`--failed`), a run of `localci watch` and a run with `--first`
+go ahead of the runs that wait, never of the one that runs, and no run is passed more than three times. The order is
+within one suite: runs of different suites share the machine as before.
+
 ## The environment of a run
 
 A run gets the server's environment: that of the `localci serve` process (the service's, when it was installed with

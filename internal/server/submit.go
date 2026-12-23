@@ -99,6 +99,13 @@ func (s *Server) submitSuite(ctx context.Context, req SubmitRequest) (SubmitResu
 	}
 	sr := suite.Request{Suite: name, Trigger: "manual", RequestedBy: caller(req),
 		Tests: suite.Filter{Grep: req.Grep, Files: req.Files, FailedOf: req.Failed}}
+	sr.First = req.First
+	if req.Watch {
+		if req.Dir == "" {
+			return SubmitResult{}, bad("watch needs the checkout to follow: run it inside the repository")
+		}
+		sr.Trigger, sr.First = suite.WatchTrigger, true
+	}
 	if req.Affected {
 		sr.Affected = &suite.AffectedRequest{Base: req.Base, Explain: req.Explain}
 	}
@@ -205,7 +212,10 @@ func (s *Server) submitChecks(ctx context.Context, req SubmitRequest) (SubmitRes
 	return res, nil
 }
 
-func (s *Server) retry(w http.ResponseWriter, r *http.Request) {
+func (s *Server) retry(w http.ResponseWriter, r *http.Request) { s.retryFor(w, r, requestedBy) }
+
+// retryFor repeats the run of the request's path for by.
+func (s *Server) retryFor(w http.ResponseWriter, r *http.Request, by string) {
 	run, ok := s.find(w, r)
 	if !ok {
 		return
@@ -222,20 +232,41 @@ func (s *Server) retry(w http.ResponseWriter, r *http.Request) {
 	var res SubmitResult
 	var err error
 	if run.Kind == store.KindCheck {
-		res, err = s.retryCheck(ctx, run)
+		res, err = s.retryCheck(ctx, run, by)
 	} else {
-		res, err = s.retrySuite(ctx, run)
+		res, err = s.retrySuite(ctx, run, by)
 	}
 	s.accepted(w, ctx, res, err)
 }
 
-func (s *Server) retrySuite(ctx context.Context, run store.Run) (SubmitResult, error) {
+// reportSuite reports a suite run that has pull request heads under its own context, affected or not.
+func reportSuite(report func(run, name string, heads []forge.Head, since int64), id string, req suite.Request, since int64) {
+	if !slices.ContainsFunc(req.Heads, func(h suite.Head) bool { return h.PR > 0 }) {
+		return
+	}
+	var hs []forge.Head
+	for _, h := range req.Heads {
+		hs = append(hs, h.Head)
+	}
+	report(id, suite.StatusName(req.Suite, req.Affected != nil), hs, since)
+}
+
+// retrySuite asks for the same as run did: the same heads, the same tests.
+func (s *Server) retrySuite(ctx context.Context, run store.Run, by string) (SubmitResult, error) {
 	if s.d.Suites == nil {
 		return SubmitResult{}, conflict("no suites are configured")
 	}
 	var heads []suite.Head
 	json.Unmarshal(run.Heads, &heads)
-	sr := suite.Request{Suite: run.Suite, Heads: heads, Trigger: "retry", RequestedBy: requestedBy, Fork: run.Fork}
+	sr := suite.Request{Suite: run.Suite, Heads: heads, Trigger: "retry", RequestedBy: by, Fork: run.Fork}
+	if asked, ok := s.d.Suites.Asked(ctx, run); ok {
+		sr.Tests = asked.Tests
+	}
+	if sr.Tests.FailedOf != "" {
+		if err := s.checkFailedOf(ctx, sr.Tests.FailedOf, run.Suite); err != nil {
+			return SubmitResult{}, err
+		}
+	}
 	if run.Affected {
 		// The retry asks for the same diff.
 		sr.Affected = &suite.AffectedRequest{Base: s.affectedBase(ctx, run.ID)}
@@ -246,15 +277,10 @@ func (s *Server) retrySuite(ctx context.Context, run store.Run) (SubmitResult, e
 	if err != nil {
 		return SubmitResult{}, bad("%v", err)
 	}
-	// A run with pull request heads reports under its own context, affected or not: a queued run the retry
-	// supersedes leaves its status to the run that supersedes it, so a retry that stayed silent would leave
-	// `localci/<suite>` pending for ever.
-	if s.d.Report != nil && slices.ContainsFunc(heads, func(h suite.Head) bool { return h.PR > 0 }) {
-		var hs []forge.Head
-		for _, h := range heads {
-			hs = append(hs, h.Head)
-		}
-		s.d.Report(id, suite.StatusName(run.Suite, run.Affected), hs, since)
+	// A queued run the retry supersedes leaves its status to the run that supersedes it, so a retry that stayed silent
+	// would leave `localci/<suite>` pending for ever.
+	if s.d.Report != nil {
+		reportSuite(s.d.Report, id, sr, since)
 	}
 	next, err := s.d.Store.Run(ctx, id)
 	if err != nil {
@@ -274,7 +300,7 @@ func (s *Server) affectedBase(ctx context.Context, run string) string {
 	return d.Base
 }
 
-func (s *Server) retryCheck(ctx context.Context, run store.Run) (SubmitResult, error) {
+func (s *Server) retryCheck(ctx context.Context, run store.Run, by string) (SubmitResult, error) {
 	if s.d.Checks == nil {
 		return SubmitResult{}, conflict("checks are not available on this server")
 	}
@@ -293,7 +319,7 @@ func (s *Server) retryCheck(ctx context.Context, run store.Run) (SubmitResult, e
 	// check of the pull request first, so a name that carries a matrix suffix is found.
 	want := forge.Context(run.Suite)
 	sub, err := s.d.Checks.Submit(ctx, checks.Request{Repo: h.Repo, PR: h.PR, Base: h.Branch, Head: h.SHA,
-		HeadBranch: headBranch, Trigger: "manual", RequestedBy: requestedBy, Force: true, Only: want})
+		HeadBranch: headBranch, Trigger: "manual", RequestedBy: by, Force: true, Only: want})
 	var pe *checks.PullRefError
 	if errors.As(err, &pe) {
 		if pe.MergeRef() {

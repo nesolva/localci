@@ -1,7 +1,7 @@
 # 0004. The dashboard can install the next release, and that is the only thing its port can do
 
 - Date: 2026-12-23
-- Status: accepted
+- Status: accepted; [0005](0005-stop-and-repeat-from-the-dashboard.md) adds two more buttons and what happens to the queue
 - Applies to: localci (`serve`, the dashboard, `localci update`)
 
 ## Context
@@ -16,7 +16,7 @@ only on its pages. What it installs is fixed in the binary: the latest release, 
 the maintainer signed (the cosign key is compiled in; the check is ECDSA over the file, with the standard library).
 
 The binary is replaced by a rename once the new one has started and named its version. The server restarts when no run is
-queued or active, by replacing its own process (`exec`), so launchd, systemd and a terminal see the same process and
+active, by replacing its own process (`exec`), so launchd, systemd and a terminal see the same process and
 need no cooperation. Homebrew's files are Homebrew's: there the update is `brew upgrade`.
 
 ## Options considered
@@ -24,12 +24,12 @@ need no cooperation. Homebrew's files are Homebrew's: there the update is `brew 
   belongs to another user.
 - Send the button through the socket's token: the token would have to reach the browser, which is what the socket
   exists to avoid.
-- Restart at once and requeue the runs: loses the work of whoever is waiting.
+- Restart at once and requeue the runs that are going: loses the work of whoever is waiting.
 - Update without asking: a tool that runs your code should not change by itself.
 
 ## Consequences
-A machine that is never idle installs the release and keeps running the old one until it is; the banner says so. Changing
-the signing key needs a release signed with the old one.
+Pull request checks are not held back, so a machine that always has one going keeps running the old release until it does
+not; the banner says so. Changing the signing key needs a release signed with the old one.
 
 ## Enforcement
 - `internal/server/update_test.go` (who may press the button), `internal/update/update_test.go` (what may be installed;

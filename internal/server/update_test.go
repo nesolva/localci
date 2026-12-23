@@ -21,7 +21,7 @@ func press(t *testing.T, url, origin, key string) (int, string) {
 		req.Header.Set("Origin", origin)
 	}
 	if key != "" {
-		req.Header.Set(updateHeader, key)
+		req.Header.Set(pageKeyHeader, key)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

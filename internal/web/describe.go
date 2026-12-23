@@ -81,8 +81,7 @@ func clockOf(run store.Run, e estimate.Estimate, now int64) clock {
 	return c
 }
 
-// slow says a time stands out from the usual one: by half, and by enough seconds for a person to care.
-func slow(ms, usual int64) bool { return usual > 0 && ms > usual*3/2 && ms-usual > 3000 }
+func slow(ms, usual int64) bool { return estimate.Slow(ms, usual) }
 
 func leftText(ms int64) string {
 	if ms < 1500 { // app.js says the same once its countdown gets here

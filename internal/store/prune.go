@@ -28,7 +28,7 @@ func (s *Store) Prune(ctx context.Context, keep int) error {
 			return err
 		}
 		for _, id := range ids {
-			for _, t := range []string{"events", "steps", "tests", "shards", "artifacts", "findings", "runs"} {
+			for _, t := range []string{"events", "steps", "tests", "shards", "artifacts", "findings", "requests", "runs"} {
 				col := "run"
 				if t == "runs" {
 					col = "id"

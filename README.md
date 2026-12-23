@@ -24,7 +24,8 @@ npm i -D @nesolva/localci-playwright
 ```
 
 When a new version is out, the dashboard says so and offers **Update and restart**; `localci update` does the same from a
-terminal. It waits for the runs that are going, and it installs only a [release signed by the maintainer](docs/security.md#updates).
+terminal. It waits for the runs that are going, keeps the ones in the queue for after the restart, and installs only a
+[release signed by the maintainer](docs/security.md#updates).
 
 Run `localci doctor` to see what your machine is missing. Docker, `act` and `mise` are optional.
 
@@ -84,7 +85,12 @@ skill cover the rest.
 - **Reports for agents.** One line per item, stable exit codes, `--json` for everything. An [agent skill](docs/agents.md)
   teaches the loop: run, wait, show, triage, fix, run only what failed.
 - **Who runs what, and how long still.** The dashboard and `localci status` show each run's author or agent, its branch and
-  filter, the test every shard is on, and the time left from earlier runs. A run in the queue says when it starts.
+  filter, the test every shard is on, and the time left from earlier runs. A run in the queue says when it starts and
+  what it waits for: another run, the CPU, the memory. From the dashboard you can also stop a run and repeat it.
+- **Tests on every save.** `localci watch` stays open while you code and runs the affected tests each time you save. See
+  [how to use it](docs/suites.md#watch).
+- **History.** Find a run by person, branch or state, compare two runs (`localci compare`: what broke, what was fixed, what got
+  slower) and follow each suite week by week (`localci trends`: its time, its flaky runs, and since which commit it is slower).
 - **Affected tests.** `localci run --affected` runs the tests your diff can reach, by per-test coverage, and everything
   when it cannot tell safely.
 - **Flows and checkpoints.** Write sign-in or tenant setup once as a [flow](docs/flows.md); localci restores its

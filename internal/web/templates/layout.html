@@ -9,11 +9,13 @@
 <script src="{{asset "app.js"}}" defer></script>
 {{block "scripts" .}}{{end}}
 </head>
-<body>
+<body data-key="{{pagekey}}">
 <header class="top">
   <a class="brand" href="/">localci</a>
   <nav aria-label="Pages">
     <a href="/"{{if eq .Nav "overview"}} aria-current="page"{{end}}>Overview</a>
+    <a href="/runs"{{if eq .Nav "runs"}} aria-current="page"{{end}}>Runs</a>
+    <a href="/trends"{{if eq .Nav "trends"}} aria-current="page"{{end}}>Trends</a>
     <a href="/findings"{{if eq .Nav "findings"}} aria-current="page"{{end}}>Findings</a>
     <a href="/settings"{{if eq .Nav "settings"}} aria-current="page"{{end}}>Settings</a>
   </nav>

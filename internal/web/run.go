@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nesolva/localci/internal/compare"
 	"github.com/nesolva/localci/internal/estimate"
 	"github.com/nesolva/localci/internal/store"
 )
@@ -40,6 +41,9 @@ type runView struct {
 	Usual    string // how long runs like this one take, once it has ended
 	Slow     bool
 	Slowest  []slowTest
+	Waits    string
+	Again    bool       // the run can be repeated from here
+	Before   *store.Run // what "Compare" compares it with
 }
 
 type logLink struct {
@@ -162,6 +166,17 @@ func (s *server) runPage(w http.ResponseWriter, r *http.Request, tab string) {
 		v.DAG = buildDAG(data, sel, byID, v.Active)
 		flowsOf = v.DAG.stepFlows
 	}
+	v.Again = !v.Active && s.key != "" && run.Trigger != "explore"
+	if !v.Active && len(tests) > 0 {
+		before, ok, err := compare.Previous(ctx, s.st, run)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if ok {
+			v.Before = &before
+		}
+	}
 	if err := s.timing(ctx, &v, run, shards, tests); err != nil {
 		s.fail(w, r, err)
 		return
@@ -201,6 +216,9 @@ func (s *server) timing(ctx context.Context, v *runView, run store.Run, shards [
 			return err
 		}
 		v.Clock = clockOf(run, left[run.ID], now)
+		if s.waits != nil {
+			v.Waits = s.waits(active)[run.ID]
+		}
 		v.Progress = progressOf(shards, work[run.ID], now)
 		for _, b := range v.Progress.Shards {
 			v.Now = append(v.Now, b.Now...)

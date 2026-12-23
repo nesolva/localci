@@ -85,6 +85,10 @@ p { margin: 0 0 8px; overflow-wrap: anywhere; }
 .now-test .num { font-size: 12px; white-space: nowrap; }
 .more { color: var(--ink-2); font-size: 12px; justify-self: start; }
 .more:hover { color: var(--ink); }
+.rows + .more { display: inline-block; margin-top: 12px; }
+.live-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.waits { color: var(--warn); }
+.row .waits { display: block; }
 .idle { padding: 36px 0 4px; }
 
 /* Rows: one pattern for every list. Quiet when nothing needs attention. */
@@ -187,7 +191,44 @@ button, .btn { font: inherit; font-size: 12px; padding: 5px 12px; border-radius:
 .cap .big { font-size: 30px; font-weight: 600; letter-spacing: -.02em; line-height: 1; }
 .cap small { font-size: 16px; color: var(--ink-3); font-weight: 500; }
 
+/* Runs: the whole history, narrowed. */
+.filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 12px; }
+.filters input, .filters select { font: inherit; font-size: 13px; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); min-width: 0; }
+.filters input { flex: 1 1 220px; } .filters select { flex: 0 1 146px; }
+.filters :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.filters .is-set { border-color: var(--accent); }
+.pager { display: flex; justify-content: space-between; margin-top: 12px; }
+
+/* Compare: one list per kind of change. */
+.versus { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 4px; }
+.versus > a { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 4px; align-content: start; min-width: 0; }
+.versus > a:hover { border-color: var(--ink-3); }
+.versus b { font-weight: 600; }
+
+/* Trends: two small column charts per suite, the same weeks under each other. */
+.trend { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; display: grid; gap: 14px; margin-top: 12px; }
+.trend h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.trend figure { margin: 0; display: grid; gap: 8px; }
+.trend figcaption { font-size: 12px; color: var(--ink-2); }
+.charts { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+.plot { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; }
+.plot .scale { display: flex; flex-direction: column; justify-content: space-between; height: 120px; font-size: 11px; color: var(--ink-3); text-align: right; transform: translateY(-1px); line-height: 1; }
+.plot .cols { position: relative; display: flex; height: 120px; border-bottom: 1px solid var(--line); background: linear-gradient(var(--line), var(--line)) 0 0 / 100% 1px no-repeat, linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat; }
+.plot .col { flex: 1; display: flex; align-items: flex-end; justify-content: center; padding: 0 1px; }
+.plot .col i { display: block; width: 100%; max-width: 24px; border-radius: 4px 4px 0 0; background: var(--accent); min-height: 2px; }
+.plot .col:hover i, .plot .col:focus-visible i { filter: brightness(1.12); }
+.plot .col:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+.plot .weeks { grid-column: 2; display: flex; font-size: 11px; color: var(--ink-3); padding-top: 4px; }
+.plot .weeks span { flex: 1; text-align: center; white-space: nowrap; }
+.slowdown { margin: 0; } .slowdown a { text-decoration: underline; text-underline-offset: 3px; }
+.trend details summary { cursor: pointer; font-size: 12px; color: var(--ink-2); }
+.trend table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.trend th { font-weight: 500; color: var(--ink-2); text-align: right; } .trend td { text-align: right; }
+.trend th, .trend td { padding: 6px 8px; border-bottom: 1px solid var(--line); } .trend th:first-child, .trend td:first-child { text-align: left; padding-left: 0; }
+
 @media (max-width: 640px) {
+  .top { flex-wrap: wrap; } .top nav { order: 3; flex-basis: 100%; margin: 0 -10px; overflow-x: auto; } .top .live { margin-left: auto; }
+  .charts, .versus { grid-template-columns: 1fr; } .filters select { flex: 1 1 40%; }
   .top { padding: 12px 16px; gap: 12px; } .page { padding: 4px 16px 48px; }
   .live-run { padding: 18px 16px; border-radius: 12px; }
   .live-head { align-items: flex-start; } .live-time { justify-items: start; }
@@ -199,6 +240,8 @@ button, .btn { font: inherit; font-size: 12px; padding: 5px 12px; border-radius:
   .row .num, .row .ago { min-width: 0; } .row .ago, .row > .bad-text { white-space: nowrap; }
   .row.d1, .row.d2 { padding-left: 24px; }
   .row .grow { flex-basis: 50%; }
+  .recent .row, .queue .row { flex-wrap: wrap; row-gap: 4px; } .recent .grow, .queue .grow { flex: 1 0 calc(100% - 40px); }
+  .recent .grow + *, .queue .grow + * { margin-left: 18px; } .queue .grow + * { margin-left: 28px; } .recent .ago, .queue .row > button { margin-left: auto; }
   .key { width: 120px; }
   .diff { grid-template-columns: 1fr; }
   .capacity { grid-template-columns: 1fr; }

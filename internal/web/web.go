@@ -40,6 +40,7 @@ type server struct {
 	version string
 	key     string
 	update  func() update.Status
+	waits   func([]store.Run) map[string]string
 }
 
 // Option customises the dashboard.
@@ -53,22 +54,25 @@ func WithConfig(load func() (*config.Effective, error)) Option {
 // WithMachine tells the Settings page what the host offers, to show capacity next to current use.
 func WithMachine(m capacity.Machine) Option { return func(s *server) { s.machine = m } }
 
-// WithUpdate shows which version runs and offers a newer one. key is what the button sends back: only a page this server
+// WithUpdate shows which version runs and offers a newer one.
+func WithUpdate(version string, status func() update.Status) Option {
+	return func(s *server) { s.version, s.update = version, status }
+}
+
+// WithActions gives runs their buttons: stop one, repeat one. key is what a button sends back; only a page this server
 // rendered holds it.
-func WithUpdate(version, key string, status func() update.Status) Option {
-	return func(s *server) { s.version, s.key, s.update = version, key, status }
+func WithActions(key string) Option { return func(s *server) { s.key = key } }
+
+// WithWaits says what each active run waits for, by id. It is given all of them, in the order they get their turn.
+func WithWaits(waits func(active []store.Run) map[string]string) Option {
+	return func(s *server) { s.waits = waits }
 }
 
-type updateView struct {
-	update.Status
-	Key string
-}
-
-func (s *server) updateView() updateView {
+func (s *server) updateStatus() update.Status {
 	if s.update == nil {
-		return updateView{}
+		return update.Status{}
 	}
-	return updateView{Status: s.update(), Key: s.key}
+	return s.update()
 }
 
 // Handler serves the dashboard. Mount it at the root of a listener.
@@ -82,15 +86,19 @@ func Handler(st *store.Store, bus *event.Bus, opts ...Option) http.Handler {
 	own := template.FuncMap{
 		"asset":   func(name string) string { return assets[name] },
 		"version": func() string { return s.version },
-		"update":  s.updateView,
+		"update":  s.updateStatus,
+		"pagekey": func() string { return s.key },
 	}
-	for _, name := range []string{"overview", "run", "dag", "test", "log", "settings", "findings", "notfound"} {
+	for _, name := range []string{"overview", "run", "dag", "test", "log", "settings", "findings", "history", "compare", "trends", "notfound"} {
 		s.pages[name] = template.Must(template.New(name).Funcs(funcs).Funcs(own).ParseFS(tmplFS, "templates/layout.html", "templates/parts.html", "templates/timeline.html", "templates/"+name+".html"))
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", cached(assets, http.StripPrefix("/static/", http.FileServerFS(static))))
 	mux.Handle("GET /live", event.SSE(st, bus))
 	mux.HandleFunc("GET /{$}", s.overview)
+	mux.HandleFunc("GET /runs", s.history)
+	mux.HandleFunc("GET /compare", s.compare)
+	mux.HandleFunc("GET /trends", s.trends)
 	mux.HandleFunc("GET /runs/{id}", s.run)
 	mux.HandleFunc("GET /runs/{id}/dag", s.runDAG)
 	mux.HandleFunc("GET /runs/{id}/tests/{test}", s.test)
@@ -172,7 +180,7 @@ func (s *server) seq(ctx context.Context) int64 {
 // Page is what the layout needs from every page.
 type Page struct {
 	Title string
-	Nav   string // overview | findings | settings
+	Nav   string // overview | runs | trends | findings | settings
 	Run   string // set when the page follows one run; otherwise it follows everything
 	Seq   int64
 	Live  bool

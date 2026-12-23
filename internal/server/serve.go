@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -184,9 +185,17 @@ func Start(ctx context.Context, o Options) error {
 	if o.Restart != nil {
 		deps.Update = update.New(update.Options{Version: o.Version, Exe: o.Exe, DataDir: o.DataDir, Restart: o.Restart,
 			Logf: o.Log.Printf,
+			// Suite runs that wait stay in line for the next process (see suite.Runner.Restore); checks are not held.
+			Hold: func() { runner.Hold(true) },
 			Active: func(ctx context.Context) (int, error) {
 				runs, err := st.ActiveRuns(ctx)
-				return len(runs), err
+				n := runner.Busy()
+				for _, r := range runs {
+					if r.Kind == store.KindCheck {
+						n++
+					}
+				}
+				return n, err
 			},
 			Changed: func() { elog.Append(context.WithoutCancel(ctx), store.Event{Kind: "update.state"}) }})
 		if cfg.Update.Check {
@@ -202,7 +211,21 @@ func Start(ctx context.Context, o Options) error {
 	if d != nil {
 		deps.Report = func(run, name string, heads []forge.Head, since int64) { go d.report(ctx, run, name, heads, since) }
 	}
+	since, _ := st.LastSeq(ctx)
+	back, err := runner.Restore(ctx)
+	if err != nil {
+		return fmt.Errorf("runs that waited for the restart: %w", err)
+	}
+	for _, r := range back {
+		o.Log.Printf("run %s of suite %s is back in line", r.ID, r.Suite)
+		if deps.Report != nil {
+			reportSuite(deps.Report, r.ID, r.Request, since)
+		}
+	}
 	srv := New(deps)
+	if o.Notifier != nil && slices.Contains(cfg.Notify.On, "slow") {
+		go notify.WatchSlow(ctx, st, o.Notifier, url, o.Log.Printf)
+	}
 	if o.Notifier != nil {
 		go notify.Watch(ctx, st, bus, cfg.Notify.On, o.Notifier, url, o.Log.Printf)
 	}
@@ -250,17 +273,21 @@ func withErrors(o forge.Options, lg *log.Logger) forge.Options {
 // restartReason is why a run a previous process left unfinished ends, on the run and on its pull request.
 const restartReason = "localci restarted"
 
-// cancelLeftovers marks runs a previous process never finished as cancelled, so nothing shows as running that is
-// not: it appends the run.state event (followers and the dashboard learn from events) and, for a run on a pull
-// request, posts a final status so the pull request does not stay pending. fg may be nil. Pull requests are run
-// again by their next push or label.
+// cancelLeftovers marks runs a previous process never finished as cancelled, so nothing shows as running that is not. The
+// ones parked for this process go on and are left alone. It appends the run.state event (followers and the dashboard
+// learn from events) and, for a run on a pull request, posts a final status so the pull request does not stay pending.
+// fg may be nil. Pull requests are run again by their next push or label.
 func cancelLeftovers(ctx context.Context, st *store.Store, elog *event.Log, fg forge.Forge, lg *log.Logger) error {
 	runs, err := st.Runs(ctx, 0)
 	if err != nil {
 		return err
 	}
+	parked, err := st.Parked(ctx)
+	if err != nil {
+		return err
+	}
 	for _, r := range runs {
-		if store.Terminal(r.State) {
+		if store.Terminal(r.State) || slices.ContainsFunc(parked, func(p store.Run) bool { return p.ID == r.ID }) {
 			continue
 		}
 		if state, reason, ok := loggedEnd(ctx, st, r.ID); ok {

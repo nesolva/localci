@@ -37,6 +37,8 @@ type Options struct {
 	Version string // what runs
 	Exe     string // the executable that runs
 	DataDir string // the replaced binary is kept here, as localci.previous; "" keeps none
+	// Hold keeps runs from starting, so that a machine that is always busy gets to restart too. Nil holds nothing.
+	Hold func()
 	// Active counts the runs a restart would cut short.
 	Active func(context.Context) (int, error)
 	// Restart replaces this process by the executable at path. It returns at once.
@@ -138,7 +140,8 @@ func (u *Updater) Check(ctx context.Context) error {
 // ErrNone is returned by Apply when there is no newer release.
 var ErrNone = errors.New("this is the latest version")
 
-// Apply starts the update and returns: it installs the latest release, waits until no run is active and restarts.
+// Apply starts the update and returns: it installs the latest release, lets the runs that are going end, starts no other
+// and restarts.
 // Asking again while one is on its way changes nothing.
 func (u *Updater) Apply(ctx context.Context) error {
 	if u == nil {
@@ -181,6 +184,9 @@ func (u *Updater) run(ctx context.Context, version string) {
 		return
 	}
 	u.o.Logf("installed %s", version)
+	if u.o.Hold != nil {
+		u.o.Hold()
+	}
 	for {
 		n, err := u.o.Active(ctx)
 		if err == nil && n == 0 {

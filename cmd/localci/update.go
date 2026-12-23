@@ -13,7 +13,7 @@ import (
 )
 
 func init() {
-	register("update", "install the latest release and restart the server once no run is active; --check only looks", false,
+	register("update", "install the latest release and restart the server once the runs that are going end; --check only looks", false,
 		agent("update", "[--check]", func(fs *flag.FlagSet) {
 			fs.Bool("check", false, "say whether there is a newer release, change nothing")
 		}, cmdUpdate))

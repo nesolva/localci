@@ -12,7 +12,7 @@ import (
 // ErrNotFound is returned when a run does not exist.
 var ErrNotFound = errors.New("store: not found")
 
-const runCols = `id, suite, kind, heads, "trigger", requested_by, state, reason, created, started, finished, fork, affected, infra, outcome, filter`
+const runCols = `id, suite, kind, heads, "trigger", requested_by, state, reason, created, started, finished, fork, affected, infra, outcome, filter, rank`
 
 type scanner interface{ Scan(...any) error }
 
@@ -38,7 +38,7 @@ func scanRun(sc scanner) (Run, error) {
 	var r Run
 	var heads sql.NullString
 	err := sc.Scan(&r.ID, &r.Suite, &r.Kind, &heads, &r.Trigger, &r.RequestedBy, &r.State, &r.Reason,
-		&r.Created, &r.Started, &r.Finished, &r.Fork, &r.Affected, &r.Infra, &r.Outcome, &r.Filter)
+		&r.Created, &r.Started, &r.Finished, &r.Fork, &r.Affected, &r.Infra, &r.Outcome, &r.Filter, &r.Rank)
 	if heads.Valid {
 		r.Heads = []byte(heads.String)
 	}
@@ -50,14 +50,17 @@ func (s *Store) PutRun(ctx context.Context, r Run) error {
 	if r.Created == 0 {
 		r.Created = nowMS()
 	}
+	if r.Rank == 0 {
+		r.Rank = float64(r.Created)
+	}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO runs(`+runCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		_, err := tx.ExecContext(ctx, `INSERT INTO runs(`+runCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET suite=excluded.suite, kind=excluded.kind, heads=excluded.heads,
 			"trigger"=excluded."trigger", requested_by=excluded.requested_by, state=excluded.state,
 			reason=excluded.reason, created=excluded.created, started=excluded.started, finished=excluded.finished,
 			fork=excluded.fork, affected=excluded.affected, infra=excluded.infra, outcome=excluded.outcome, filter=excluded.filter`,
 			r.ID, r.Suite, r.Kind, nullJSON(r.Heads), r.Trigger, r.RequestedBy, r.State, r.Reason,
-			r.Created, r.Started, r.Finished, r.Fork, r.Affected, r.Infra, r.Outcome, r.Filter)
+			r.Created, r.Started, r.Finished, r.Fork, r.Affected, r.Infra, r.Outcome, r.Filter, r.Rank)
 		return err
 	})
 	if err != nil {
@@ -123,10 +126,10 @@ func (s *Store) Runs(ctx context.Context, since int64) ([]Run, error) {
 	return queryAll(ctx, s.r, q+` ORDER BY created DESC, rowid DESC`, args, scanRun)
 }
 
-// ActiveRuns returns the runs that are queued, preparing or running, oldest first. It costs the same however long the
-// history is.
+// ActiveRuns returns the runs that are queued, preparing or running, in the order they get their turn. It costs the same
+// however long the history is.
 func (s *Store) ActiveRuns(ctx context.Context) ([]Run, error) {
-	return queryAll(ctx, s.r, `SELECT `+runCols+` FROM runs WHERE state IN (?,?,?) ORDER BY created, rowid`,
+	return queryAll(ctx, s.r, `SELECT `+runCols+` FROM runs WHERE state IN (?,?,?) ORDER BY rank, created, rowid`,
 		[]any{StateQueued, StatePreparing, StateRunning}, scanRun)
 }
 
@@ -138,13 +141,6 @@ func (s *Store) RecentRuns(ctx context.Context, limit int, finished bool) ([]Run
 		args = append(args, StateQueued, StatePreparing, StateRunning)
 	}
 	return queryAll(ctx, s.r, q+` ORDER BY created DESC, rowid DESC LIMIT ?`, append(args, limit), scanRun)
-}
-
-// CountRuns is how many runs the store holds.
-func (s *Store) CountRuns(ctx context.Context) (int, error) {
-	var n int
-	err := s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs`).Scan(&n)
-	return n, err
 }
 
 // UsualDuration is the median time (ms) the last 10 passed runs like r took: the same suite or check with the same

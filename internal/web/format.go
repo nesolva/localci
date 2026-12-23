@@ -21,7 +21,8 @@ var funcs = template.FuncMap{
 			T   nowTest
 		}{run, t}
 	},
-	"seg": pathSeg,
+	"seg":  pathSeg,
+	"even": func(i int) bool { return i%2 == 0 },
 }
 
 // pathSeg escapes an opaque id (a test's, say) as one path segment: a "/", "#" or "?" in it stays inside the

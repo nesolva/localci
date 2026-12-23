@@ -22,7 +22,7 @@ explore                 {"agent":{"env":["AWS_REGION"],"minutes":10},"base_url":
 explore.agent.command   claude -p --output-format stream-json --verbose --allowedTools "Bash,Read,Write" --max-turns 60                                                   (default)
 explore.agent.minutes   10                                                                                                                                                (file)
 explore.agent.env       AWS_REGION                                                                                                                                        (file)
-notify.on               failed, passed                                                                                                                                    (default)
+notify.on               failed, passed, slow                                                                                                                              (default)
 server.port             7357                                                                                                                                              (default)
 server.listen           local                                                                                                                                             (default)
 server.worker_port      7358                                                                                                                                              (default)

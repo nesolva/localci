@@ -74,6 +74,9 @@ The loop is **run, wait, show, triage, fix, run --failed**.
 | `localci eta 42` | time left; for a queued run also when it starts |
 | `localci show 42` while it runs | the test each shard is on now, how long it has taken and usually takes |
 | `localci cancel 42` | stop a run that waits or runs |
+| `localci compare 42` | what broke, was fixed or got slower since the run before it; `localci compare 40 42` names both |
+| `localci trends` | each suite week by week, and since which run and commits it is slower |
+| `localci runs --by ana --state failed` | runs by person or state; also `--branch`, `--suite` |
 | `localci runs --since 30m` | runs from the last 30 minutes; ends with `cursor <n>`, pass it back as `--since <n>` to see only what is new |
 | `localci show 42 --since <n>` | only failures that appeared after cursor `n` |
 | `localci triage 42 --test pays` | the class of one test (its id or part of its title) |
@@ -91,7 +94,9 @@ answer).
 - Run `localci triage <id>` before you change code for a failure; its class tells you whether the app, the test or
   neither needs a change. A patch it proposes is a suggestion: never apply one you have not read.
 - A line says who asked for a run (`by ana (claude-code)`). Others may share this machine: cancel only a run you started,
-  and when yours is queued behind another, wait; `localci eta <id>` says how long.
+  and when yours is queued behind another, wait; `localci eta <id>` says how long. `--failed` runs go ahead by themselves;
+  use `localci run --first` only when the user asks.
+- `localci watch` never ends by itself: it is for people. Use `localci run --affected --wait`.
 - Never run `localci update` unless the user asks: it restarts the server everyone here uses.
 - If a command says localci is not running, tell the user to start it with `localci serve` (or `localci service install`).
   Do not start it yourself in the background without being asked.

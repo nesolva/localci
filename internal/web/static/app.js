@@ -76,13 +76,33 @@
     var go = e.target.closest("[data-update-go]");
     if (!go || go.disabled) return;
     go.disabled = true;
-    fetch("/update", { method: "POST", headers: { "X-Localci-Update": box.dataset.key } }).then(function (res) {
+    fetch("/update", { method: "POST", headers: { "X-Localci-Key": document.body.dataset.key } }).then(function (res) {
       if (res.ok) return refresh();
       return res.json().then(function (b) { throw new Error(b.error); });
     }).catch(function (err) {
       go.disabled = false;
       box.querySelector("p").textContent = (err && err.message) || "The update could not be started.";
     });
+  });
+
+  // The buttons of a run: data-post is where they go, data-ask what to confirm first. Repeating a run opens the new one.
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest ? e.target.closest("[data-post]") : null;
+    if (!b || b.disabled || (b.dataset.ask && !window.confirm(b.dataset.ask))) return;
+    b.disabled = true;
+    fetch(b.dataset.post, { method: "POST", headers: { "X-Localci-Key": document.body.dataset.key } }).then(function (res) {
+      return res.json().then(function (out) {
+        if (!res.ok) throw new Error(out.error);
+        if (out.runs && out.runs.length) location.href = "/runs/" + encodeURIComponent(out.runs[0].id); else soon();
+      });
+    }).catch(function (err) {
+      b.disabled = false;
+      window.alert((err && err.message) || "localci did not answer.");
+    });
+  });
+  // A filter applies as soon as a value is picked; typed text waits for Enter.
+  document.addEventListener("change", function (e) {
+    if (e.target.matches && e.target.matches("[data-filter] select")) e.target.form.requestSubmit();
   });
 
   // morph makes the children of a the children of b, touching only what differs. Children with a data-k are the same
@@ -159,6 +179,9 @@
       if (stale) soon();
     }
   }
+
+  // What a run waits for (load, memory) changes without an event, so a page that says it looks again now and then.
+  setInterval(function () { if (live.querySelector("[data-waits]")) soon(); }, 5000);
 
   // The stream names every event by its kind, so it is read as plain text: each "data:" line is an event.
   function handle(data) {

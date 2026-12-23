@@ -58,6 +58,15 @@ the screenshot and trace.
 | `localci status`, `queue`, `runs`, `logs`, `eta`, `wait` | what is running, for whom, how long still, and how runs ended |
 | `localci show <id>` while it runs | the test every shard is on, and how long it usually takes |
 | `localci cancel <id>` | stops a run that waits or runs |
+| `localci compare [<older>] <id>` | what broke, was fixed, got slower or faster since the older run (default: the one before it that ran the same tests) |
+| `localci trends` | each suite week by week, and the run and commits since which it is slower |
+| `localci runs --by ana --state failed` | runs of one person; also `--branch` and `--suite` |
+
+`localci watch` is for people: it stays open and [runs the affected tests on every save](suites.md#watch). An agent runs
+`localci run --affected --wait` when it is ready to know.
+
+A run of only what failed goes ahead of the runs of its suite that wait; `localci run --first` asks the same for any other.
+[The order of the queue](suites.md#the-order-of-the-queue) says how far that goes.
 
 Every list but `map`'s stops at 10 lines and says how to see more. Add `--json` for one JSON object per line with fixed field
 names, and `--since <cursor>` to see only what is new.

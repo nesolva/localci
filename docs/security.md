@@ -19,7 +19,7 @@ configuration anywhere. It makes these network calls:
 | `localci serve` (runner, watcher, API) | you | this machine only |
 | Your stack, tests and workflow steps | you, in a workspace under localci's data directory | ports on 127.0.0.1 |
 | Workflow steps that use third-party actions | you, in a container started by `act` | the container's network |
-| Dashboard | you | `127.0.0.1:<server.port>`, read-only but for the [update button](#updates) |
+| Dashboard | you | `127.0.0.1:<server.port>`, read-only but for [its buttons](#the-buttons-of-the-dashboard) |
 | Worker listener (off by default) | you | the network, only with `server.listen: lan` |
 | [Exploratory agent](explore.md) | you, as the agent command you configured | its own shard of the suite |
 
@@ -56,9 +56,15 @@ key is compiled into the binary. The new binary must start and name its version 
 kept as `localci.previous` in the data directory. A Homebrew install is upgraded by `brew`. When your user may not write
 where localci is installed, the dashboard shows the command to run instead of a button, and never asks for a password.
 
-The button is the only write the TCP port takes. It needs a key that is on the dashboard's own pages and new with every
-start, and a request from the dashboard's own origin, so another web page cannot press it. Another user of the same
-machine can open the dashboard, and so could press it: all they get to do is to bring you the latest release.
+## The buttons of the dashboard
+
+The TCP port takes three writes: update, stop a run, and repeat a run. None says what to run: an update is always the
+latest signed release, and a repeat is of a run this machine already ran: the same repositories and tests, and for a pull
+request the same commit, with the limits of a fork when it came from one. Starting anything else needs the socket.
+
+Each needs a key that is on the dashboard's own pages and new with every start, and a request from the dashboard's own
+origin, so another web page cannot press them. Another user of the same machine can open the dashboard, and so could press
+them: they can bring you the latest release, stop your runs and repeat them.
 
 ## Shards and reports
 

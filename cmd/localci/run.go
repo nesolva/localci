@@ -17,7 +17,7 @@ import (
 
 func init() {
 	register("run", "run a suite (or the checks) on this checkout's working tree", true,
-		agent("run", "[--suite s | --checks] [--grep re] [--failed <id>] [--affected [--base b] [--explain]] [--wait] [files…]\n\nThe run gets the server's environment (`localci serve`, or the service when installed), not the one of the shell that ran this command. Pass values to the tests through the suite's `env:`.", func(fs *flag.FlagSet) {
+		agent("run", "[--suite s | --checks] [--grep re] [--failed <id>] [--affected [--base b] [--explain]] [--first] [--wait] [files…]\n\nThe run gets the server's environment (`localci serve`, or the service when installed), not the one of the shell that ran this command. Pass values to the tests through the suite's `env:`.", func(fs *flag.FlagSet) {
 			fs.String("suite", "", "suite to run (default: the only one configured)")
 			fs.Bool("checks", false, "run the pull request checks of this checkout instead of a suite")
 			fs.String("grep", "", "only tests whose file and title match this regular expression")
@@ -26,6 +26,7 @@ func init() {
 			fs.String("base", "", "with --affected: the branch the diff starts from (default: the default branch)")
 			fs.Bool("explain", false, "with --affected: choose the tests, run none, and say why each one (or why all)")
 			fs.String("by", "", "who the run is for, shown in the lists and the dashboard (default: $LOCALCI_BY, else this user and agent)")
+			fs.Bool("first", false, "go ahead of the runs of this suite that wait (--failed always does)")
 			fs.Bool("wait", false, "wait for the run and print how it ended")
 			fs.Duration("timeout", defaultWait, "with --wait: give up after this long (exit 4)")
 			fs.Bool("force", false, "with --checks: run even when this tree already passed")
@@ -46,6 +47,7 @@ func cmdRun(e *env, files []string) int {
 		Dir: cwd, Files: repoRelative(cwd, files),
 		By:       cmp.Or(get("by").String(), requester(os.Getenv, username())),
 		Affected: get("affected").String() == "true", Base: get("base").String(), Explain: get("explain").String() == "true",
+		First: get("first").String() == "true",
 	}
 	if (req.Base != "" || req.Explain) && !req.Affected {
 		fmt.Fprintln(e.err, "localci: --base and --explain go with --affected")
@@ -55,8 +57,8 @@ func cmdRun(e *env, files []string) int {
 		fmt.Fprintln(e.err, "localci: --affected chooses suite tests; --checks runs the pull request checks")
 		return exitUsage
 	}
-	if req.Checks && (req.Suite != "" || req.Grep != "" || req.Failed != "" || len(files) > 0) {
-		fmt.Fprintln(e.err, "localci: --checks runs the pull request checks; --suite, --grep, --failed and files are for suites")
+	if req.Checks && (req.Suite != "" || req.Grep != "" || req.Failed != "" || req.First || len(files) > 0) {
+		fmt.Fprintln(e.err, "localci: --checks runs the pull request checks; --suite, --grep, --failed, --first and files are for suites")
 		return exitUsage
 	}
 	var res server.SubmitResult

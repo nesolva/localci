@@ -75,7 +75,8 @@
       "source": "default",
       "value": [
         "failed",
-        "passed"
+        "passed",
+        "slow"
       ]
     }
   },

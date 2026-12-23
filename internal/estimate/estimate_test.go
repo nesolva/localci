@@ -114,3 +114,26 @@ func TestARunPastItsTimeIsStillKnown(t *testing.T) {
 		t.Errorf("left = %d, want 1", got.Left)
 	}
 }
+
+// A test that needed another attempt in half of the last runs adds half of what repeating it takes, and one that failed
+// already adds all of it; the first repeat waits for a stack of its own.
+func TestLeftCountsTheTestsThatWillBeRepeated(t *testing.T) {
+	b := newBench(t)
+	for id, flaky := range map[string]bool{"p1": true, "p2": false} {
+		b.run(store.Run{ID: id, Suite: "web", State: store.StatePassed, Created: 1})
+		b.test(id, 1, "f", "passed", 1, 1000, 0)
+		if flaky {
+			b.must(b.st.PutTest(context.Background(), store.Test{Run: id, Shard: 0, ID: "f", Status: "passed", Retry: 1, MS: 1000}))
+		}
+	}
+	b.run(store.Run{ID: "r", Suite: "web", State: store.StateRunning, Created: 10, Started: now - 7000})
+	b.test("r", 1, "a", "passed", now-3000, 3000, 3000) // the stack took 4 s
+	b.test("r", 1, "f", store.TestQueued, 0, 0, 1000)
+	if got := b.all()["r"].Left; got != 1000+1000+2000 {
+		t.Errorf("left = %d, want the test, half of its two repeats and half a stack: 4000", got)
+	}
+	b.test("r", 1, "f", "failed", now-1000, 1000, 0)
+	if got := b.all()["r"].Left; got != 2000+4000 {
+		t.Errorf("left = %d, want two repeats and a stack: 6000", got)
+	}
+}

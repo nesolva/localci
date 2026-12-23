@@ -25,7 +25,8 @@
       {{end}}
       </ul>
       {{end}}
-      <a class="more" href="/runs/{{.ID}}">Open timeline →</a>
+      {{template "waits" .Waits}}
+      <div class="live-foot"><a class="more" href="/runs/{{.ID}}">Open timeline →</a>{{template "stop" .ID}}</div>
     </article>
   {{end}}
   </div>
@@ -38,27 +39,20 @@
 
 {{if .Queue}}
   <h2 class="sub">Queue</h2>
-  <ul class="rows">
+  <ul class="rows queue">
   {{range .Queue}}
     <li class="row quiet" data-k="q{{.ID}}"><span class="pos">{{.Pos}}</span>
-      <a class="grow" href="/runs/{{.ID}}"{{if .Dir}} title="{{.Dir}}"{{end}}><b>{{.Suite}} <span class="id">#{{short .ID}}</span></b> {{template "label" .}}</a>
-      <span class="when">{{if .Starts}}<span>starts in <time data-in="{{.Starts}}">{{.StartIn}}</time></span>{{else}}<span>waiting <time data-since="{{.Since}}">{{.Elapsed}}</time></span>{{end}}{{if .Usual}}<span class="muted small">usually takes {{.Usual}}</span>{{end}}</span></li>
+      <a class="grow" href="/runs/{{.ID}}"{{if .Dir}} title="{{.Dir}}"{{end}}><b>{{.Suite}} <span class="id">#{{short .ID}}</span></b> {{template "label" .}}{{template "waits" .Waits}}</a>
+      <span class="when">{{if .Starts}}<span>starts in <time data-in="{{.Starts}}">{{.StartIn}}</time></span>{{else}}<span>waiting <time data-since="{{.Since}}">{{.Elapsed}}</time></span>{{end}}{{if .Usual}}<span class="muted small">usually takes {{.Usual}}</span>{{end}}</span>
+      {{template "stop" .ID}}</li>
   {{end}}
   </ul>
 {{end}}
 
 {{if .Recent}}
   <h2 class="sub">Recent</h2>
-  <ul class="rows recent">
-  {{range .Recent}}
-    <li class="row {{if .Bad}}is-failed{{else}}quiet{{end}}" data-k="r{{.ID}}">
-      <i class="dot s-{{.State}}" aria-hidden="true"></i>
-      <a class="grow" href="/runs/{{.ID}}"{{if .Dir}} title="{{.Dir}}"{{end}}><b>{{.Suite}} <span class="id">#{{short .ID}}</span></b> {{template "label" .}}{{if .Reason}}<span class="msg">{{.Reason}}</span>{{end}}</a>
-      {{if .Outcome}}<span class="{{if .Bad}}bad-text{{else}}muted{{end}}">{{.Outcome}}</span>{{end}}
-      <span class="when"><span class="num">{{.Duration}}</span>{{if .Usual}}<span class="warn-text small">usually {{.Usual}}</span>{{end}}</span>
-      <span class="muted ago">{{ago .Finished}}</span></li>
-  {{end}}
-  </ul>
+  {{template "recent" .Recent}}
+  <a class="more" href="/runs">All runs →</a>
 {{end}}
 </section>
 {{end}}

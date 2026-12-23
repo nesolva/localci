@@ -1,6 +1,10 @@
 package server
 
-import "github.com/nesolva/localci/internal/report"
+import (
+	"github.com/nesolva/localci/internal/compare"
+	"github.com/nesolva/localci/internal/report"
+	"github.com/nesolva/localci/internal/trends"
+)
 
 // The JSON the local API speaks. The agent CLI decodes the same types, so a field added here reaches both.
 
@@ -55,8 +59,8 @@ type Run struct {
 	Waiting *Waiting `json:"waiting,omitempty"`
 }
 
-// Waiting says what keeps a queued run from starting. Why is one of queued, load, memory, swap, pressure, probe or
-// alone; Detail is a line a person can read, with the figures.
+// Waiting says what keeps a queued run from starting. Why is one of suite (another run
+// of its suite), update (the server is about to restart), queued, load, memory, swap, pressure, probe or alone; Detail is a line a person can read, with the figures.
 type Waiting struct {
 	Why    string `json:"why"`
 	Detail string `json:"detail,omitempty"`
@@ -168,6 +172,30 @@ type SubmitRequest struct {
 	Affected bool   `json:"affected,omitempty"`
 	Base     string `json:"base,omitempty"`
 	Explain  bool   `json:"explain,omitempty"`
+	// First puts the run ahead of the ones of its suite that wait. A run of only what failed always goes ahead.
+	First bool `json:"first,omitempty"`
+	// Watch is a run of `localci watch`: it replaces the last one of the same checkout and filter, and notifies nobody.
+	Watch bool `json:"watch,omitempty"`
+}
+
+// Comparison answers GET /api/compare: what changed from one run to a later one.
+type Comparison struct {
+	From    Run            `json:"from"`
+	To      Run            `json:"to"`
+	Broke   []compare.Test `json:"broke,omitempty"`
+	Fixed   []compare.Test `json:"fixed,omitempty"`
+	Failing []compare.Test `json:"failing,omitempty"`
+	Slower  []compare.Test `json:"slower,omitempty"`
+	Faster  []compare.Test `json:"faster,omitempty"`
+	Added   []compare.Test `json:"added,omitempty"` // only in To
+	Gone    []compare.Test `json:"gone,omitempty"`  // only in From
+	Same    int            `json:"same"`
+}
+
+// Trends answers GET /api/trends.
+type Trends struct {
+	Weeks  int            `json:"weeks"`
+	Suites []trends.Suite `json:"suites"`
 }
 
 // Skipped is a check that was left out, and why.

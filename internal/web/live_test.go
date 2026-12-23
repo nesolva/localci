@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -101,7 +102,7 @@ func TestStaticFilesAreCachedByContent(t *testing.T) {
 func TestUpdateBanner(t *testing.T) {
 	f := newFixture(t)
 	var st update.Status
-	srv := serve(t, f, WithUpdate("0.2.2", "k3y", func() update.Status { return st }))
+	srv := serve(t, f, WithActions("k3y"), WithUpdate("0.2.2", func() update.Status { return st }))
 	button, later := "data-update-go", "data-update-later"
 	for _, c := range []struct {
 		name        string
@@ -141,5 +142,95 @@ func TestBarsEscapeWhatTheyDraw(t *testing.T) {
 		`<i class="step k-step" style="left:0.000%;width:0.000%" data-tip="&lt;b&gt;&#39;" data-flows="&#34;f"></i></a>`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// The Runs page keeps its filters from page to page, and says what is chosen.
+func TestRunsPageFindsAndPages(t *testing.T) {
+	f := newFixture(t)
+	for i := range 60 {
+		by := "ana & co"
+		if i%2 == 1 {
+			by = "bo"
+		}
+		must(t, f.st.PutRun(ctx, store.Run{ID: fmt.Sprint(i + 1), Suite: "web", Kind: store.KindSuite, State: store.StatePassed, RequestedBy: by,
+			Created: int64(i + 1), Started: 1, Finished: 2, Heads: []byte(`[{"repo":"acme/web","branch":"<b>main"}]`)}))
+	}
+	srv := serve(t, f)
+	_, page, _ := get(t, srv, "/runs")
+	mustContain(t, page, "1–50 of 60", `href="/runs?page=2"`, "<option>bo</option>", "&lt;b&gt;main")
+	if strings.Contains(page, "<b>main") {
+		t.Error("a branch name is markup")
+	}
+	_, page, _ = get(t, srv, "/runs?page=2&by=ana+%26+co")
+	mustContain(t, page, "No run matches.") // 30 of them fit on the first page
+	_, page, _ = get(t, srv, "/runs?by=ana+%26+co")
+	mustContain(t, page, "1–30 of 30", "<option selected>ana &amp; co</option>", ">Clear<")
+	_, page, _ = get(t, srv, "/runs?page=2")
+	mustContain(t, page, "51–60 of 60", `href="/runs?page=1"`)
+}
+
+func TestComparePage(t *testing.T) {
+	f := newFixture(t)
+	for i, status := range []string{"passed", "failed"} {
+		id := fmt.Sprint(i + 1)
+		must(t, f.st.PutRun(ctx, store.Run{ID: id, Suite: "web", Kind: store.KindSuite, State: status, Created: int64(i + 1), Started: 1, Finished: 2}))
+		must(t, f.st.PutTest(ctx, store.Test{Run: id, Shard: 1, ID: "a", Title: "pays", File: "pay.spec.ts", Status: status}))
+	}
+	must(t, f.st.PutRun(ctx, store.Run{ID: "3", Suite: "api", Kind: store.KindSuite, State: store.StatePassed, Created: 3}))
+	srv := serve(t, f)
+	_, page, _ := get(t, srv, "/runs/2")
+	mustContain(t, page, `href="/compare?from=1&amp;to=2"`)
+	_, page, _ = get(t, srv, "/compare?to=2")
+	mustContain(t, page, "1 broke", `href="/runs/2/tests/a"`)
+	_, page, _ = get(t, srv, "/compare?to=1")
+	mustContain(t, page, "Nothing to compare")
+	_, page, _ = get(t, srv, "/compare?from=1&to=3")
+	mustContain(t, page, "compare two runs of the same suite")
+	if code, _, _ := get(t, srv, "/compare?to=9"); code != 404 {
+		t.Errorf("a run that does not exist: %d", code)
+	}
+}
+
+func TestTrendsPage(t *testing.T) {
+	f := newFixture(t)
+	srv := serve(t, f)
+	_, page, _ := get(t, srv, "/trends")
+	mustContain(t, page, "Trends show up once a whole suite has run")
+	now := time.Now()
+	for i := range 8 {
+		ms, sha, at := int64(60_000), "aaaaaaaaaa", now.Add(time.Duration(i-9)*time.Hour).UnixMilli()
+		if i >= 4 {
+			ms, sha = 90_000, "bbbbbbbbbb"
+		}
+		must(t, f.st.PutRun(ctx, store.Run{ID: fmt.Sprint(i + 1), Suite: "web", Kind: store.KindSuite, State: store.StatePassed, Created: at,
+			Started: at, Finished: at + ms, Heads: []byte(`[{"repo":"acme/web","sha":"` + sha + `"}]`)}))
+	}
+	_, page, _ = get(t, srv, "/trends")
+	mustContain(t, page, "Slower since", `href="/compare?from=4&amp;to=5"`, "acme/web aaaaaaa..bbbbbbb", "runs passed", "Show as a table")
+}
+
+// A page has the buttons only where they do something: a server that takes them, and a run they fit.
+func TestTheButtonsOfARun(t *testing.T) {
+	f := newFixture(t)
+	must(t, f.st.PutRun(ctx, store.Run{ID: "1", Suite: "web", Kind: store.KindSuite, State: store.StateFailed, Created: 1, Finished: 2}))
+	must(t, f.st.PutRun(ctx, store.Run{ID: "2", Suite: "web", Kind: store.KindSuite, State: store.StateFailed, Trigger: "explore", Created: 2, Finished: 3}))
+	must(t, f.st.PutRun(ctx, store.Run{ID: "3", Suite: "web", Kind: store.KindSuite, State: store.StateQueued, Created: 3}))
+	waits := func(active []store.Run) map[string]string { return map[string]string{active[0].ID: "load 9 is over 6"} }
+	with, without := serve(t, f, WithActions("k3y"), WithWaits(waits)), serve(t, f)
+	for path, want := range map[string]string{"/": "/runs/3/cancel", "/runs/3": "/runs/3/cancel", "/runs/1": "/runs/1/retry", "/runs/2": ""} {
+		_, page, _ := get(t, with, path)
+		if want != "" {
+			mustContain(t, page, `data-post="`+want+`"`, `data-key="k3y"`)
+		} else if strings.Contains(page, "data-post") {
+			t.Errorf("%s has a button", path)
+		}
+		if _, page, _ = get(t, without, path); strings.Contains(page, "data-post") {
+			t.Errorf("%s has a button nobody answers", path)
+		}
+	}
+	for _, path := range []string{"/", "/runs/3"} {
+		_, page, _ := get(t, with, path)
+		mustContain(t, page, "waiting: load 9 is over 6")
 	}
 }

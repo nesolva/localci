@@ -1,0 +1,20 @@
+{{define "body"}}
+<section class="page">
+  <h1 class="title">Runs</h1>
+  <form class="filters" action="/runs" method="get" role="search" data-filter>
+    <input type="search" name="q" value="{{.Q.Text}}" placeholder="Number, commit, filter, repository…" aria-label="Search runs"{{if .Q.Text}} class="is-set"{{end}}>
+    <select name="state" aria-label="State"{{if .Q.State}} class="is-set"{{end}}><option value="">Any state</option>{{range .States}}<option{{if eq . $.Q.State}} selected{{end}}>{{.}}</option>{{end}}</select>
+    <select name="by" aria-label="Who asked"{{if .Q.By}} class="is-set"{{end}}><option value="">Anyone</option>{{range .Facets.By}}<option{{if eq . $.Q.By}} selected{{end}}>{{.}}</option>{{end}}</select>
+    <select name="branch" aria-label="Branch"{{if .Q.Branch}} class="is-set"{{end}}><option value="">Any branch</option>{{range .Facets.Branches}}<option{{if eq . $.Q.Branch}} selected{{end}}>{{.}}</option>{{end}}</select>
+    <select name="suite" aria-label="Suite"{{if .Q.Suite}} class="is-set"{{end}}><option value="">Any suite</option>{{range .Facets.Suites}}<option{{if eq . $.Q.Suite}} selected{{end}}>{{.}}</option>{{end}}</select>
+    <button type="submit">Search</button>
+    {{if .Narrowed}}<a class="tab-link" href="/runs">Clear</a>{{end}}
+  </form>
+  {{if .Rows}}
+  {{template "recent" .Rows}}
+  <div class="pager muted small"><span>{{.From}}–{{.To}} of {{.Total}}</span><span>{{if .Newer}}<a class="link" href="{{.Newer}}">Newer</a>{{end}} {{if .Older}}<a class="link" href="{{.Older}}">Older</a>{{end}}</span></div>
+  {{else}}
+  <div class="idle"><p class="muted">{{if .Narrowed}}No run matches.{{else}}No runs yet.{{end}}</p></div>
+  {{end}}
+</section>
+{{end}}

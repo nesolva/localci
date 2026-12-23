@@ -9,11 +9,11 @@
 
 {{define "now"}}<a class="now-test" href="/runs/{{.Run}}/tests/{{seg .T.ID}}" title="{{.T.File}}"><span class="now-title">{{.T.Title}}</span><span class="muted num">{{if .T.Since}}<time data-since="{{.T.Since}}">{{.T.Elapsed}}</time>{{end}}{{if .T.Usual}} <span class="{{if .T.Slow}}warn-text{{else}}faint{{end}}">/ {{.T.Usual}}</span>{{end}}</span></a>{{end}}
 
-{{define "update"}}<aside class="update" data-update data-latest="{{.Latest}}" data-phase="{{.Phase}}" data-key="{{.Key}}" aria-live="polite" hidden>
+{{define "update"}}<aside class="update" data-update data-latest="{{.Latest}}" data-phase="{{.Phase}}" aria-live="polite" hidden>
 {{if .Latest}}<div class="update-in">
   <p class="grow">
   {{- if eq .Phase "installing"}}<b>Installing localci {{.Latest}}…</b> <span class="muted">Runs go on meanwhile.</span>
-  {{- else if eq .Phase "waiting"}}<b>localci {{.Latest}} is installed.</b> <span class="muted">It restarts by itself when {{if eq .Runs 1}}the run that is going ends{{else}}the {{.Runs}} runs that are going end{{end}}.</span>
+  {{- else if eq .Phase "waiting"}}<b>localci {{.Latest}} is installed.</b> <span class="muted">It restarts by itself when {{if eq .Runs 1}}the run that is going ends{{else}}the {{.Runs}} runs that are going end{{end}}. Suites that wait start after that.</span>
   {{- else if eq .Phase "restarting"}}<b>Restarting as localci {{.Latest}}…</b> <span class="muted">This page comes back by itself.</span>
   {{- else if eq .Phase "failed"}}<b>localci {{.Latest}} could not be installed.</b> <span class="bad-text">{{.Error}}</span>
   {{- else}}<b>localci {{.Latest}} is available.</b> <span class="muted">You have {{.Current}}.</span>{{end}}
@@ -25,3 +25,18 @@
   {{end}}
 </div>{{end}}
 </aside>{{end}}
+
+{{define "stop"}}{{if pagekey}}<button type="button" class="plain" data-post="/runs/{{.}}/cancel" data-ask="Stop run #{{.}}?">Stop</button>{{end}}{{end}}
+
+{{define "waits"}}{{if .}}<span class="waits small" data-waits>waiting: {{.}}</span>{{end}}{{end}}
+
+{{define "recent"}}<ul class="rows recent">
+  {{range .}}
+    <li class="row {{if .Bad}}is-failed{{else}}quiet{{end}}" data-k="r{{.ID}}">
+      <i class="dot s-{{.State}}" aria-hidden="true"></i>
+      <a class="grow" href="/runs/{{.ID}}"{{if .Dir}} title="{{.Dir}}"{{end}}><b>{{.Suite}} <span class="id">#{{short .ID}}</span></b> {{template "label" .}}{{if .Reason}}<span class="msg">{{.Reason}}</span>{{end}}</a>
+      {{if .Outcome}}<span class="{{if .Bad}}bad-text{{else}}muted{{end}}">{{.Outcome}}</span>{{end}}
+      <span class="when"><span class="num">{{.Duration}}</span>{{if .Usual}}<span class="warn-text small">usually {{.Usual}}</span>{{end}}</span>
+      <span class="muted ago">{{if .Finished}}{{ago .Finished}}{{end}}</span></li>
+  {{end}}
+  </ul>{{end}}

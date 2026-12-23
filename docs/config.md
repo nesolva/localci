@@ -39,7 +39,7 @@ fidelity:
   toolchains: auto    # mise if installed, else containers
   docker_cache: true
 notify:
-  on: [failed, passed]
+  on: [failed, passed, slow]
 server:
   port: 7357
 ```
@@ -68,7 +68,7 @@ server:
 | `fidelity.docker_cache` | `true` | `LOCALCI_FIDELITY_DOCKER_CACHE` | `--fidelity-docker-cache` | Give the `docker run` lines of a check a cache volume that survives from one run to the next. |
 | `suites` | `{}` | n/a | n/a | E2E suites, each a mapping under its name (lowercase letters, digits and `-`): `repos`, `trigger`, `prepare`, `database`, `stack`, `test`, `shards` (a number or `auto`), `isolation`, `timeout`. See docs/suites.md. |
 | `explore` | `(off)` | n/a | n/a | The nightly exploratory agent: `schedule` (cron, five fields), `suite` (the suite whose stack it explores), `base_url` (where the app listens), `goals` (what it tries, in your words), `agent.command`, `agent.minutes` and `agent.env`. Off when the section is absent; when present it needs all of `schedule`, `suite`, `base_url` and at least one goal. See docs/explore.md. |
-| `notify.on` | `failed, passed` | `LOCALCI_NOTIFY_ON` | `--notify-on` | Which outcomes of a run you started by hand (`localci run`, a retry) raise a desktop notification: any of `failed`, `passed`. Cancelled runs never do. Env and flag take a comma-separated list. |
+| `notify.on` | `failed, passed, slow` | `LOCALCI_NOTIFY_ON` | `--notify-on` | Which outcomes of a run you started by hand (`localci run`, a retry) raise a desktop notification: any of `failed`, `passed`, and `slow` for one that is still going well past its usual time. Cancelled runs never do. Env and flag take a comma-separated list. |
 | `server.port` | `7357` | `LOCALCI_SERVER_PORT` | `--server-port` | Port of the dashboard (127.0.0.1 only). The CLI uses the API socket in the data directory, not this port. |
 | `server.listen` | `local` | `LOCALCI_SERVER_LISTEN` | `--server-listen` | Where the worker listener binds: `local` is 127.0.0.1 only, `lan` is every network interface so another machine can join as a worker. The dashboard and the API socket never leave this machine. |
 | `server.worker_port` | `7358` | `LOCALCI_SERVER_WORKER_PORT` | `--server-worker-port` | Port of the worker listener (TLS, worker credentials only). |

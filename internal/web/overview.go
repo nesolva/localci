@@ -23,12 +23,14 @@ type runCard struct {
 	clock
 	progress
 	Preparing bool
+	Waits     string // what holds it back before its shards start
 }
 
 type queueRow struct {
 	runLabel
 	clock
-	Pos int
+	Pos   int
+	Waits string
 }
 
 type recentRow struct {
@@ -71,17 +73,22 @@ func (s *server) fillOverview(ctx context.Context, v *overviewView) error {
 	if err != nil {
 		return err
 	}
-	for _, run := range active { // oldest first, which is also the order the queue is served in
+	var waits map[string]string
+	if s.waits != nil && len(active) > 0 {
+		waits = s.waits(active)
+	}
+	for _, run := range active { // the order the queue is served in
 		c := clockOf(run, left[run.ID], now)
 		if run.State == store.StateQueued {
-			v.Queue = append(v.Queue, queueRow{runLabel: label(run), clock: c, Pos: len(v.Queue) + 1})
+			v.Queue = append(v.Queue, queueRow{runLabel: label(run), clock: c, Pos: len(v.Queue) + 1, Waits: waits[run.ID]})
 			continue
 		}
 		shards, err := s.st.Shards(ctx, run.ID)
 		if err != nil {
 			return err
 		}
-		v.Running = append(v.Running, runCard{runLabel: label(run), clock: c, progress: progressOf(shards, work[run.ID], now), Preparing: run.State == store.StatePreparing})
+		v.Running = append(v.Running, runCard{runLabel: label(run), clock: c, progress: progressOf(shards, work[run.ID], now), Preparing: run.State == store.StatePreparing,
+			Waits: waits[run.ID]})
 	}
 	// Longest-running first: that is the one a person is waiting on.
 	slices.SortStableFunc(v.Running, func(a, b runCard) int { return cmp.Compare(a.Since, b.Since) })
@@ -90,8 +97,15 @@ func (s *server) fillOverview(ctx context.Context, v *overviewView) error {
 	if err != nil {
 		return err
 	}
+	v.Recent, err = s.rows(ctx, recent)
+	return err
+}
+
+// rows is how finished runs show in a list. An active one among them says only its state.
+func (s *server) rows(ctx context.Context, runs []store.Run) ([]recentRow, error) {
+	var out []recentRow
 	usual := map[string]int64{}
-	for _, run := range recent {
+	for _, run := range runs {
 		row := recentRow{runLabel: label(run), State: run.State, Finished: run.Finished}
 		if run.Finished > 0 && run.Started > 0 {
 			row.Duration = fmtMS(run.Finished - run.Started)
@@ -100,7 +114,7 @@ func (s *server) fillOverview(ctx context.Context, v *overviewView) error {
 		if run.State == store.StateFailed {
 			c, err := s.st.TestCounts(ctx, run.ID)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			failed = c.Failed
 		}
@@ -111,17 +125,19 @@ func (s *server) fillOverview(ctx context.Context, v *overviewView) error {
 		if run.State == store.StatePassed && run.Started > 0 {
 			like := run.Suite + "\x00" + run.Kind + "\x00" + run.Filter
 			if _, ok := usual[like]; !ok {
-				if usual[like], err = s.st.UsualDuration(ctx, run); err != nil {
-					return err
+				u, err := s.st.UsualDuration(ctx, run)
+				if err != nil {
+					return nil, err
 				}
+				usual[like] = u
 			}
 			if slow(run.Finished-run.Started, usual[like]) {
 				row.Usual = fmtSpan(usual[like])
 			}
 		}
-		v.Recent = append(v.Recent, row)
+		out = append(out, row)
 	}
-	return nil
+	return out, nil
 }
 
 // sortShards orders the shards by number, the serial group last: it runs after them.

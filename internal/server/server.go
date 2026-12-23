@@ -100,7 +100,7 @@ type Server struct {
 	sock      http.Handler // the Unix socket: everything, writes with the token
 	workerSrv http.Handler // the worker TLS listener: worker credentials and run hooks
 	hub       *WorkerHub
-	updateKey string // what the dashboard's update button sends; new with every server
+	pageKey   string // what the dashboard's buttons send; new with every server
 }
 
 // New builds the server. Nothing is listening yet: see Listen.
@@ -114,7 +114,7 @@ func New(d Deps) *Server {
 	if d.OthersWait == 0 {
 		d.OthersWait = defaultOthersWait
 	}
-	s := &Server{d: d, hub: d.Workers, updateKey: rand.Text()}
+	s := &Server{d: d, hub: d.Workers, pageKey: rand.Text()}
 	s.workerSrv = s.buildWorkerServer()
 	mux := http.NewServeMux()
 	s.routes(mux)
@@ -128,7 +128,8 @@ func New(d Deps) *Server {
 	if d.Config != nil {
 		opts = append(opts, web.WithConfig(d.Config))
 	}
-	opts = append(opts, web.WithMachine(d.Machine), web.WithUpdate(d.Version, s.updateKey, d.Update.Status))
+	opts = append(opts, web.WithMachine(d.Machine), web.WithUpdate(d.Version, d.Update.Status),
+		web.WithActions(s.pageKey), web.WithWaits(s.waits))
 	mux.Handle("/", web.Handler(d.Store, d.Bus, opts...))
 	if d.Suites != nil {
 		mux.Handle("POST /runs/{run}/hooks/", d.Suites.Handler())
@@ -192,8 +193,8 @@ func (s *Server) guard(next http.Handler, tcp bool) http.Handler {
 					fail(w, http.StatusForbidden, "hook calls need the token of their run (Authorization: Bearer $LOCALCI_HOOK_TOKEN)")
 					return
 				}
-			} else if tcp && r.Method == http.MethodPost && r.URL.Path == updatePath {
-				// Checked by its handler: see updateFromDashboard.
+			} else if tcp && r.Method == http.MethodPost && isDashboardWrite(r.URL.Path) {
+				// Checked by its handler: see fromPage.
 			} else if tcp {
 				fail(w, http.StatusForbidden, "writes go through the local socket: use the localci CLI")
 				return

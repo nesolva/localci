@@ -103,7 +103,7 @@ type Field struct {
 	noEnv   bool              // no env var or flag (structured values)
 }
 
-var allNotify = []string{"failed", "passed"}
+var allNotify = []string{"failed", "passed", "slow"}
 
 // Fields lists every key in documentation order.
 var Fields = []Field{
@@ -170,8 +170,8 @@ var Fields = []Field{
 	{Key: "explore", Kind: kSection, Default: "(off)", noEnv: true,
 		Doc: "The nightly exploratory agent: `schedule` (cron, five fields), `suite` (the suite whose stack it explores), `base_url` (where the app listens), `goals` (what it tries, in your words), `agent.command`, `agent.minutes` and `agent.env`. Off when the section is absent; when present it needs all of `schedule`, `suite`, `base_url` and at least one goal. See docs/explore.md.",
 		ref: func(c *Config) any { return &c.Explore }},
-	{Key: "notify.on", Kind: kList, Default: "failed, passed", Enum: allNotify,
-		Doc: "Which outcomes of a run you started by hand (`localci run`, a retry) raise a desktop notification: any of `failed`, `passed`. Cancelled runs never do. Env and flag take a comma-separated list.",
+	{Key: "notify.on", Kind: kList, Default: "failed, passed, slow", Enum: allNotify,
+		Doc: "Which outcomes of a run you started by hand (`localci run`, a retry) raise a desktop notification: any of `failed`, `passed`, and `slow` for one that is still going well past its usual time. Cancelled runs never do. Env and flag take a comma-separated list.",
 		ref: func(c *Config) any { return &c.Notify.On }},
 	{Key: "server.port", Kind: kInt, Default: "7357", Min: 1, Max: 65535,
 		Doc: "Port of the dashboard (127.0.0.1 only). The CLI uses the API socket in the data directory, not this port.",

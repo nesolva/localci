@@ -25,7 +25,7 @@ func TestRetryOfAnAffectedRunReportsItsOwnStatusAndKeepsTheBase(t *testing.T) {
 		t.Fatalf("first run = %+v, %v", first, err)
 	}
 
-	res, err := rg.srv.retrySuite(rg.ctx, first)
+	res, err := rg.srv.retrySuite(rg.ctx, first, requestedBy)
 	if err != nil || len(res.Runs) != 1 {
 		t.Fatalf("retry = %+v, %v", res, err)
 	}
