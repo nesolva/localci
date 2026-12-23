@@ -120,6 +120,12 @@
       }
     }
   },
+  "update": {
+    "check": {
+      "source": "default",
+      "value": true
+    }
+  },
   "version": {
     "source": "default",
     "value": 1

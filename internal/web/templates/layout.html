@@ -1,12 +1,12 @@
 {{define "layout"}}<!doctype html>
-<html lang="en">
+<html lang="en" data-version="{{version}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>{{.Title}} · localci</title>
-<link rel="stylesheet" href="/static/app.css">
-<script src="/static/app.js" defer></script>
+<link rel="stylesheet" href="{{asset "app.css"}}">
+<script src="{{asset "app.js"}}" defer></script>
 {{block "scripts" .}}{{end}}
 </head>
 <body>
@@ -19,6 +19,7 @@
   </nav>
   <span class="live" id="live" data-state="connecting" title="Updates arrive as they happen"><i></i><span>Live</span></span>
 </header>
+{{template "update" update}}
 <main data-live data-seq="{{.Seq}}" data-run="{{.Run}}" data-follow="{{.Live}}">
 {{template "body" .}}
 </main>

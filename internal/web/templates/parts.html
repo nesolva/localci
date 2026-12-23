@@ -1,0 +1,27 @@
+{{define "label"}}<span class="label-line muted">{{.Who}}{{if .What}}<span class="what">{{.What}}</span>{{end}}{{if .Filter}}<code class="filter">{{.Filter}}</code>{{end}}</span>{{end}}
+
+{{define "left"}}{{if .Left}}<time data-eta="{{.ETA}}">{{.Left}}</time>{{else}}no estimate yet{{end}}{{if .Usual}} · usually {{.Usual}}{{end}}{{if .Slow}} <span class="tag is-warn">slower than usual</span>{{end}}{{end}}
+
+{{define "progress"}}{{if .Total}}<div class="overall">
+  <span class="meter" role="progressbar" aria-valuenow="{{.Done}}" aria-valuemax="{{.Total}}" aria-label="All tests"><i class="done" style="width:{{pct .Pct}}"></i>{{if .Failed}}<i class="bad" style="width:{{pct .FailPct}}"></i>{{end}}</span>
+  <span class="count">{{.Done}} of {{.Total}} tests{{if .Failed}} · <span class="bad-text">{{.Failed}} failed</span>{{end}}</span>
+</div>{{end}}{{end}}
+
+{{define "now"}}<a class="now-test" href="/runs/{{.Run}}/tests/{{seg .T.ID}}" title="{{.T.File}}"><span class="now-title">{{.T.Title}}</span><span class="muted num">{{if .T.Since}}<time data-since="{{.T.Since}}">{{.T.Elapsed}}</time>{{end}}{{if .T.Usual}} <span class="{{if .T.Slow}}warn-text{{else}}faint{{end}}">/ {{.T.Usual}}</span>{{end}}</span></a>{{end}}
+
+{{define "update"}}<aside class="update" data-update data-latest="{{.Latest}}" data-phase="{{.Phase}}" data-key="{{.Key}}" aria-live="polite" hidden>
+{{if .Latest}}<div class="update-in">
+  <p class="grow">
+  {{- if eq .Phase "installing"}}<b>Installing localci {{.Latest}}…</b> <span class="muted">Runs go on meanwhile.</span>
+  {{- else if eq .Phase "waiting"}}<b>localci {{.Latest}} is installed.</b> <span class="muted">It restarts by itself when {{if eq .Runs 1}}the run that is going ends{{else}}the {{.Runs}} runs that are going end{{end}}.</span>
+  {{- else if eq .Phase "restarting"}}<b>Restarting as localci {{.Latest}}…</b> <span class="muted">This page comes back by itself.</span>
+  {{- else if eq .Phase "failed"}}<b>localci {{.Latest}} could not be installed.</b> <span class="bad-text">{{.Error}}</span>
+  {{- else}}<b>localci {{.Latest}} is available.</b> <span class="muted">You have {{.Current}}.</span>{{end}}
+  {{- if and .Notes (or (eq .Phase "available") (eq .Phase "failed"))}} <a class="link" href="{{.Notes}}" target="_blank" rel="noopener noreferrer">What's new</a>{{end}}</p>
+  {{if or (eq .Phase "available") (eq .Phase "failed")}}
+    {{if .Command}}<span class="cmd"><code>{{.Command}}</code><button type="button" data-copy="{{.Command}}">Copy</button></span>
+    {{else}}<button type="button" class="primary" data-update-go>{{if eq .Phase "failed"}}Try again{{else}}Update and restart{{end}}</button>{{end}}
+    <button type="button" class="plain" data-update-later>Later</button>
+  {{end}}
+</div>{{end}}
+</aside>{{end}}

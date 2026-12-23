@@ -13,7 +13,7 @@ import (
 )
 
 func init() {
-	register("show", "what failed in a run: step, expected vs actual, aria, console, network, files", true,
+	register("show", "what failed in a run (and what a running one is doing now): step, expected vs actual, aria, console, network, files", true,
 		agent("show", "<id> [--all] [--full] [--since seq]", func(fs *flag.FlagSet) {
 			fs.Bool("all", false, "every failure and shard, not only the first failure and ten shards")
 			fs.Bool("full", false, "do not shorten a failure to 25 lines")
@@ -64,6 +64,9 @@ func cmdShow(e *env, args []string) int {
 		for _, f := range shown {
 			e.emit("failure", f)
 		}
+		for _, t := range detail.Now {
+			e.emit("now", t)
+		}
 		for _, sh := range detail.ShardList {
 			e.emit("shard", sh)
 		}
@@ -88,6 +91,13 @@ func cmdShow(e *env, args []string) int {
 		}
 	} else if !store.Terminal(fl.Run.State) {
 		fmt.Fprintln(e.out, runLine(fl.Run))
+	}
+	for _, t := range capped(e, detail.Now) {
+		line := fmt.Sprintf("now: %s · %s · %s", shardName(t.Label, t.Shard), trim(t.Title, 100), printable(t.File))
+		if t.Started > 0 {
+			line += " · " + fmtDur(max(time.Since(time.UnixMilli(t.Started)), 0))
+		}
+		fmt.Fprintln(e.out, line+usualText(t.UsualMS))
 	}
 	for _, f := range shown {
 		for _, l := range failureText(f, full) {

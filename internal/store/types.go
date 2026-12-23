@@ -56,6 +56,8 @@ type Run struct {
 	// Outcome says why a failed run failed when more than its tests decides what the caller should do about it:
 	// OutcomeTimeout or OutcomeNoTests, "" otherwise. It is what the CLI's exit code comes from, never the reason.
 	Outcome string `json:"outcome,omitempty"`
+	// Filter is what narrowed the run to some tests, as a person would type it (`--grep "pays"`, files); "" for all.
+	Filter string `json:"filter,omitempty"`
 }
 
 // The outcome codes of a run. They are part of the API: add new ones, never rename one.
@@ -89,7 +91,16 @@ type Test struct {
 	Failure  json.RawMessage `json:"failure,omitempty"`
 	Class    string          `json:"class,omitempty"`
 	Evidence json.RawMessage `json:"evidence,omitempty"`
+	// Started is when the attempt began; 0 for a test that is still queued.
+	Started int64 `json:"started,omitempty"`
 }
+
+// The status of a test that has not ended. A queued test is planned on its shard and has not begun; when the run ends
+// its row goes (see PlanTests), so a finished run holds only what ran.
+const (
+	TestQueued  = "queued"
+	TestRunning = "running"
+)
 
 // Step is one step of a test. OK is nil while the step is still running.
 type Step struct {

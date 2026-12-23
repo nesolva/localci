@@ -202,7 +202,7 @@ func (r *Runner) Submit(req Request) (string, error) {
 	ctx := context.Background()
 	if err := r.d.Store.PutRun(ctx, store.Run{ID: id, Suite: s.Name, Kind: store.KindSuite, Heads: heads,
 		Trigger: req.Trigger, RequestedBy: req.RequestedBy, State: store.StateQueued, Fork: req.Fork,
-		Affected: req.Affected != nil}); err != nil {
+		Affected: req.Affected != nil, Filter: trim(req.Tests.String(), 300)}); err != nil {
 		return "", err
 	}
 	jctx, cancel := context.WithCancelCause(r.base)

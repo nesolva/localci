@@ -23,6 +23,9 @@ In your Playwright project:
 npm i -D @nesolva/localci-playwright
 ```
 
+When a new version is out, the dashboard says so and offers **Update and restart**; `localci update` does the same from a
+terminal. It waits for the runs that are going, and it installs only a [release signed by the maintainer](docs/security.md#updates).
+
 Run `localci doctor` to see what your machine is missing. Docker, `act` and `mise` are optional.
 
 ## Quickstart: the sample
@@ -80,6 +83,8 @@ skill cover the rest.
   not by you declaring it, and move to a serial group. See [isolation levels](docs/isolation.md).
 - **Reports for agents.** One line per item, stable exit codes, `--json` for everything. An [agent skill](docs/agents.md)
   teaches the loop: run, wait, show, triage, fix, run only what failed.
+- **Who runs what, and how long still.** The dashboard and `localci status` show each run's author or agent, its branch and
+  filter, the test every shard is on, and the time left from earlier runs. A run in the queue says when it starts.
 - **Affected tests.** `localci run --affected` runs the tests your diff can reach, by per-test coverage, and everything
   when it cannot tell safely.
 - **Flows and checkpoints.** Write sign-in or tenant setup once as a [flow](docs/flows.md); localci restores its
@@ -119,7 +124,8 @@ and [troubleshooting](docs/troubleshooting.md). To contribute see [CONTRIBUTING.
 
 ## What it does with your code
 
-Everything runs on your machine, as your user. localci talks to GitHub with your credentials and to nobody else. See the
+Everything runs on your machine, as your user. localci talks to GitHub, with your credentials for your
+repositories and without them to look for a new version, and to nobody else. See the
 [security model](docs/security.md), and [SECURITY.md](SECURITY.md) to report a problem.
 
 ## License

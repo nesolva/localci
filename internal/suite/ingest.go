@@ -153,7 +153,7 @@ func (i *ingest) handle(ev report.Event) {
 		}
 		i.cur[b.Test] = &begun{attempt: n, file: b.File, title: b.Title, line: b.Line, ts: ev.TS}
 		st.PutTest(bg, store.Test{Run: ex.id, Shard: i.laneFor(b.Test), ID: b.Test, File: b.File, Title: b.Title,
-			Line: b.Line, Status: "running", Retry: n})
+			Line: b.Line, Status: store.TestRunning, Retry: n, Started: time.Now().UnixMilli()})
 	case *report.StepBegin:
 		test, step = b.Test, b.Step
 		if rec, _ := ex.memoState(); rec != nil {

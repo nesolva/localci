@@ -27,8 +27,13 @@ type Run struct {
 	Infra string `json:"infra,omitempty"`
 	// Outcome says why a failed run failed when the exit code depends on it: `timeout` (the suite's timeout stopped
 	// it, `wait` exits 4) or `no_tests_matched` (an explicit filter selected no test, exit 2).
-	Outcome  string `json:"outcome,omitempty"`
-	Trigger  string `json:"trigger,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
+	Trigger string `json:"trigger,omitempty"`
+	// RequestedBy is who asked for the run: the author of a push or pull request, or for `localci run` the user and the
+	// agent it was typed by, such as `ana (claude-code)`.
+	RequestedBy string `json:"requested_by,omitempty"`
+	// Filter is what narrowed the run to some tests, as typed (`--grep "pays"`); absent when it asked for all.
+	Filter   string `json:"filter,omitempty"`
 	Heads    []Head `json:"heads,omitempty"`
 	Created  int64  `json:"created"`
 	Started  int64  `json:"started,omitempty"`
@@ -40,8 +45,12 @@ type Run struct {
 	Shards int `json:"shards,omitempty"`
 	// Affected: the run chose only the tests its diff can affect; it posts localci/<suite> (affected).
 	Affected bool `json:"affected,omitempty"`
-	// ETAMS is the time still needed, from earlier runs' medians; 0 when unknown.
-	ETAMS int64 `json:"eta_ms,omitempty"`
+	// ETAMS is the time until the run ends, from earlier runs' medians; 0 when unknown. For a queued run it includes
+	// StartsInMS, the wait for the runs of its suite ahead of it, which can be known when the rest is not.
+	ETAMS      int64 `json:"eta_ms,omitempty"`
+	StartsInMS int64 `json:"starts_in_ms,omitempty"`
+	// UsualMS is how long runs like this one take (the median of the last ones that passed); only on an active run.
+	UsualMS int64 `json:"usual_ms,omitempty"`
 	// Waiting is what a queued run waits for; absent once it runs.
 	Waiting *Waiting `json:"waiting,omitempty"`
 }
@@ -83,6 +92,20 @@ type ShardInfo struct {
 type RunDetail struct {
 	Run
 	ShardList []ShardInfo `json:"shard_list,omitempty"`
+	// Now is the tests running at this moment, by shard.
+	Now []RunningTest `json:"now,omitempty"`
+}
+
+// RunningTest is a test that has begun and not ended. UsualMS is its median time, 0 when it was never measured.
+type RunningTest struct {
+	Shard   int    `json:"shard"`
+	Label   string `json:"label"` // the shard's ShardInfo.Label
+	Test    string `json:"test"`
+	Title   string `json:"title"`
+	File    string `json:"file"`
+	Line    int    `json:"line,omitempty"`
+	Started int64  `json:"started,omitempty"`
+	UsualMS int64  `json:"usual_ms,omitempty"`
 }
 
 // RunList answers GET /api/runs. Cursor is the newest event number at the time of the call: pass it back as
@@ -136,7 +159,9 @@ type SubmitRequest struct {
 	Failed string   `json:"failed,omitempty"` // a run id: only the tests that failed in it
 	Files  []string `json:"files,omitempty"`
 	// Dir is the checkout the command ran in; its working tree is what gets tested.
-	Dir   string `json:"dir,omitempty"`
+	Dir string `json:"dir,omitempty"`
+	// By says who asks, for the dashboard and the lists; "cli" when empty. It is a label and grants nothing.
+	By    string `json:"by,omitempty"`
 	Force bool   `json:"force,omitempty"` // checks: run even when the same tree already passed
 	// Affected runs only the tests the diff can affect; Base is the branch it starts from (default branch when
 	// empty) and Explain stops after the choice, running no test.

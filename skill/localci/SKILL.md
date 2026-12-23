@@ -71,7 +71,9 @@ The loop is **run, wait, show, triage, fix, run --failed**.
 | `localci status` | one screen: what runs, what waits, how the last runs ended |
 | `localci queue`, `localci runs` | active runs, recent runs (10 lines; `--all` for more) |
 | `localci logs 42` | the failing lines of the log and the path of the whole file (a check's output, or a shard's) |
-| `localci eta 42` | time left |
+| `localci eta 42` | time left; for a queued run also when it starts |
+| `localci show 42` while it runs | the test each shard is on now, how long it has taken and usually takes |
+| `localci cancel 42` | stop a run that waits or runs |
 | `localci runs --since 30m` | runs from the last 30 minutes; ends with `cursor <n>`, pass it back as `--since <n>` to see only what is new |
 | `localci show 42 --since <n>` | only failures that appeared after cursor `n` |
 | `localci triage 42 --test pays` | the class of one test (its id or part of its title) |
@@ -88,6 +90,9 @@ answer).
   parallel). Rerun it alone before changing the app, and say so if it passes. `localci triage` gives the evidence.
 - Run `localci triage <id>` before you change code for a failure; its class tells you whether the app, the test or
   neither needs a change. A patch it proposes is a suggestion: never apply one you have not read.
+- A line says who asked for a run (`by ana (claude-code)`). Others may share this machine: cancel only a run you started,
+  and when yours is queued behind another, wait; `localci eta <id>` says how long.
+- Never run `localci update` unless the user asks: it restarts the server everyone here uses.
 - If a command says localci is not running, tell the user to start it with `localci serve` (or `localci service install`).
   Do not start it yourself in the background without being asked.
 - Never edit a test just to make it pass. A test that fails because the product changed on purpose gets updated

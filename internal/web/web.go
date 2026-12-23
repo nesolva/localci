@@ -6,8 +6,10 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"embed"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log"
@@ -19,6 +21,7 @@ import (
 	"github.com/nesolva/localci/internal/config"
 	"github.com/nesolva/localci/internal/event"
 	"github.com/nesolva/localci/internal/store"
+	"github.com/nesolva/localci/internal/update"
 )
 
 //go:embed templates/*.html
@@ -34,6 +37,9 @@ type server struct {
 	config  func() (*config.Effective, error)
 	machine capacity.Machine
 	now     func() time.Time
+	version string
+	key     string
+	update  func() update.Status
 }
 
 // Option customises the dashboard.
@@ -47,18 +53,42 @@ func WithConfig(load func() (*config.Effective, error)) Option {
 // WithMachine tells the Settings page what the host offers, to show capacity next to current use.
 func WithMachine(m capacity.Machine) Option { return func(s *server) { s.machine = m } }
 
+// WithUpdate shows which version runs and offers a newer one. key is what the button sends back: only a page this server
+// rendered holds it.
+func WithUpdate(version, key string, status func() update.Status) Option {
+	return func(s *server) { s.version, s.key, s.update = version, key, status }
+}
+
+type updateView struct {
+	update.Status
+	Key string
+}
+
+func (s *server) updateView() updateView {
+	if s.update == nil {
+		return updateView{}
+	}
+	return updateView{Status: s.update(), Key: s.key}
+}
+
 // Handler serves the dashboard. Mount it at the root of a listener.
 func Handler(st *store.Store, bus *event.Bus, opts ...Option) http.Handler {
 	s := &server{st: st, bus: bus, now: time.Now, pages: map[string]*template.Template{}}
 	for _, o := range opts {
 		o(s)
 	}
-	for _, name := range []string{"overview", "run", "dag", "test", "log", "settings", "findings", "notfound"} {
-		s.pages[name] = template.Must(template.New(name).Funcs(funcs).ParseFS(tmplFS, "templates/layout.html", "templates/timeline.html", "templates/"+name+".html"))
-	}
 	static, _ := fs.Sub(staticFS, "static")
+	assets := assetURLs(static)
+	own := template.FuncMap{
+		"asset":   func(name string) string { return assets[name] },
+		"version": func() string { return s.version },
+		"update":  s.updateView,
+	}
+	for _, name := range []string{"overview", "run", "dag", "test", "log", "settings", "findings", "notfound"} {
+		s.pages[name] = template.Must(template.New(name).Funcs(funcs).Funcs(own).ParseFS(tmplFS, "templates/layout.html", "templates/parts.html", "templates/timeline.html", "templates/"+name+".html"))
+	}
 	mux := http.NewServeMux()
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.Handle("GET /static/", cached(assets, http.StripPrefix("/static/", http.FileServerFS(static))))
 	mux.Handle("GET /live", event.SSE(st, bus))
 	mux.HandleFunc("GET /{$}", s.overview)
 	mux.HandleFunc("GET /runs/{id}", s.run)
@@ -71,6 +101,29 @@ func Handler(st *store.Store, bus *event.Bus, opts ...Option) http.Handler {
 	mux.HandleFunc("GET /settings", s.settings)
 	mux.HandleFunc("/", s.notFound)
 	return secure(mux)
+}
+
+// assetURLs is where the pages find each static file: its address changes with its content, so a browser may keep it for
+// ever and still gets the new one after an update.
+func assetURLs(static fs.FS) map[string]string {
+	out := map[string]string{}
+	names, _ := fs.Glob(static, "*")
+	for _, name := range names {
+		b, _ := fs.ReadFile(static, name)
+		out[name] = fmt.Sprintf("/static/%s?v=%x", name, sha256.Sum256(b))[:len("/static/?v=")+len(name)+12]
+	}
+	return out
+}
+
+func cached(assets map[string]string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() == assets[strings.TrimPrefix(r.URL.Path, "/static/")] {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // secure sets the headers every page carries: everything comes from this origin, nothing is sniffed or framed.

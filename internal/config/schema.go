@@ -66,6 +66,9 @@ type Config struct {
 	Workers struct {
 		Forks bool // let pull requests from forks run on a worker
 	}
+	Update struct {
+		Check bool // look for a newer release
+	}
 }
 
 type kind int
@@ -182,6 +185,9 @@ var Fields = []Field{
 	{Key: "workers.forks", Kind: kBool, Default: "false",
 		Doc: "Let runs of pull requests from forks use workers. Off by default: a fork's code would run on another machine.",
 		ref: func(c *Config) any { return &c.Workers.Forks }},
+	{Key: "update.check", Kind: kBool, Default: "true",
+		Doc: "Ask GitHub for a newer release of localci when `serve` starts and every six hours, and offer it on the dashboard. The question carries nothing about this machine. Nothing is installed until you press the button or run `localci update`.",
+		ref: func(c *Config) any { return &c.Update.Check }},
 }
 
 // EnvNames lists the environment variables that override a configuration key.

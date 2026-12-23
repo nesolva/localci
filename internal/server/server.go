@@ -6,6 +6,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
 	"github.com/nesolva/localci/internal/suite"
+	"github.com/nesolva/localci/internal/update"
 	"github.com/nesolva/localci/internal/web"
 )
 
@@ -65,6 +67,9 @@ type Deps struct {
 	Workers *WorkerHub
 	// GitRepos are the repositories whose mirrors workers may fetch from (those of the configured suites).
 	GitRepos []string
+	// Version is what this server is; Update installs a newer one, nil for a build that is not a release.
+	Version string
+	Update  *update.Updater
 }
 
 // defaultOthersWait is far longer than any read of the shared account takes, and far shorter than a client waits.
@@ -95,6 +100,7 @@ type Server struct {
 	sock      http.Handler // the Unix socket: everything, writes with the token
 	workerSrv http.Handler // the worker TLS listener: worker credentials and run hooks
 	hub       *WorkerHub
+	updateKey string // what the dashboard's update button sends; new with every server
 }
 
 // New builds the server. Nothing is listening yet: see Listen.
@@ -108,7 +114,7 @@ func New(d Deps) *Server {
 	if d.OthersWait == 0 {
 		d.OthersWait = defaultOthersWait
 	}
-	s := &Server{d: d, hub: d.Workers}
+	s := &Server{d: d, hub: d.Workers, updateKey: rand.Text()}
 	s.workerSrv = s.buildWorkerServer()
 	mux := http.NewServeMux()
 	s.routes(mux)
@@ -122,7 +128,7 @@ func New(d Deps) *Server {
 	if d.Config != nil {
 		opts = append(opts, web.WithConfig(d.Config))
 	}
-	opts = append(opts, web.WithMachine(d.Machine))
+	opts = append(opts, web.WithMachine(d.Machine), web.WithUpdate(d.Version, s.updateKey, d.Update.Status))
 	mux.Handle("/", web.Handler(d.Store, d.Bus, opts...))
 	if d.Suites != nil {
 		mux.Handle("POST /runs/{run}/hooks/", d.Suites.Handler())
@@ -186,6 +192,8 @@ func (s *Server) guard(next http.Handler, tcp bool) http.Handler {
 					fail(w, http.StatusForbidden, "hook calls need the token of their run (Authorization: Bearer $LOCALCI_HOOK_TOKEN)")
 					return
 				}
+			} else if tcp && r.Method == http.MethodPost && r.URL.Path == updatePath {
+				// Checked by its handler: see updateFromDashboard.
 			} else if tcp {
 				fail(w, http.StatusForbidden, "writes go through the local socket: use the localci CLI")
 				return

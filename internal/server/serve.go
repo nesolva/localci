@@ -28,6 +28,7 @@ import (
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
 	"github.com/nesolva/localci/internal/suite"
+	"github.com/nesolva/localci/internal/update"
 )
 
 // Options start a whole localci: the server, the runners and the pull request watcher.
@@ -55,6 +56,11 @@ type Options struct {
 	// Shared is the account through which every localci on this machine shares its capacity (see sched.WithShared);
 	// nil shares nothing.
 	Shared *state.Account
+	// Version is the localci that runs, Exe its executable, and Restart what replaces this process by a newer one
+	// (it ends ctx). A nil Restart, or a version that is not a release, offers no updates.
+	Version string
+	Exe     string
+	Restart func(path string)
 }
 
 // Start serves until ctx is done: runs suites and checks, watches the configured repositories, and answers the API
@@ -174,6 +180,19 @@ func Start(ctx context.Context, o Options) error {
 	deps := Deps{Explore: ex, ExploreCtx: ctx, Store: st, Bus: bus, Suites: runner, Checks: cr, Sched: sc, Config: o.Reload,
 		Machine: o.Machine, DataDir: o.DataDir, Token: token, Socket: sockPath,
 		WorkerCert: wcert, WorkerFingerprint: wfp, WorkerListen: cfg.Server.Listen, Workers: hub}
+	deps.Version = o.Version
+	if o.Restart != nil {
+		deps.Update = update.New(update.Options{Version: o.Version, Exe: o.Exe, DataDir: o.DataDir, Restart: o.Restart,
+			Logf: o.Log.Printf,
+			Active: func(ctx context.Context) (int, error) {
+				runs, err := st.ActiveRuns(ctx)
+				return len(runs), err
+			},
+			Changed: func() { elog.Append(context.WithoutCancel(ctx), store.Event{Kind: "update.state"}) }})
+		if cfg.Update.Check {
+			go deps.Update.Watch(ctx)
+		}
+	}
 	for _, su := range suites {
 		deps.GitRepos = append(deps.GitRepos, su.Repos...)
 	}

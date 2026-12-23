@@ -15,7 +15,8 @@ const heartbeat = 15 * time.Second
 
 // SSE serves the event log as server-sent events. The cursor is the Last-Event-ID header when the client
 // reconnects, else ?since=<seq>, else 0 (everything). Each message is `id: <seq>`, `event: <kind>` and the event as
-// JSON in `data:`.
+// JSON in `data:`. ?run=<id> leaves out the events of other runs, and ?brief=1 those inside a test (steps, flows,
+// artifacts), which are most of them: a reader that only needs to know that something moved asks for that.
 func SSE(st *store.Store, bus *Bus) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		since, err := cursor(r)
@@ -35,7 +36,9 @@ func SSE(st *store.Store, bus *Bus) http.Handler {
 		}
 
 		ctx := r.Context()
+		run, brief := r.URL.Query().Get("run"), r.URL.Query().Get("brief") == "1"
 		evs := Subscribe(ctx, st, bus, since)
+		unsent := false
 		tick := time.NewTicker(heartbeat)
 		defer tick.Stop()
 		for {
@@ -44,16 +47,20 @@ func SSE(st *store.Store, bus *Bus) http.Handler {
 				if !ok {
 					return
 				}
-				frame, ok := frameOf(e)
-				if !ok {
-					continue
-				}
-				if _, err := w.Write(frame); err != nil {
-					return
+				if (run == "" || e.Run == "" || e.Run == run) && !(brief && insideTest(e.Kind)) {
+					if frame, ok := frameOf(e); ok {
+						if _, err := w.Write(frame); err != nil {
+							return
+						}
+						unsent = true
+					}
 				}
 				// Flush only when the burst is over, so a replay of thousands is not one syscall each.
-				if len(evs) == 0 && rc.Flush() != nil {
-					return
+				if unsent && len(evs) == 0 {
+					if rc.Flush() != nil {
+						return
+					}
+					unsent = false
 				}
 			case <-tick.C:
 				if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil || rc.Flush() != nil {
@@ -64,6 +71,15 @@ func SSE(st *store.Store, bus *Bus) http.Handler {
 			}
 		}
 	})
+}
+
+// insideTest says an event is a detail of a test that is running.
+func insideTest(kind string) bool {
+	switch kind {
+	case "step.begin", "step.end", "flow.begin", "flow.end", "artifact", "coverage", "writes":
+		return true
+	}
+	return false
 }
 
 // frameOf is the SSE message of one event. The kind sits on its own line, so line breaks are stripped from it

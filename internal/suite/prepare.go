@@ -128,7 +128,7 @@ func (ex *execution) prepare() error {
 			if ex.ctx.Err() != nil {
 				return ex.ctx.Err()
 			}
-			return fmt.Errorf("prepare failed (exit %d): %s\n%s", res.ExitCode, p.Run, strings.Join(tail(log, 8), "\n"))
+			return fmt.Errorf("prepare failed (exit %d): %s\n%s", res.ExitCode, p.Run, failureTail(log))
 		}
 		if err := os.WriteFile(mark, []byte(key), 0o644); err != nil {
 			return err

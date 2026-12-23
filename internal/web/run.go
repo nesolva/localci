@@ -2,10 +2,16 @@ package web
 
 import (
 	"cmp"
+	"context"
 	"fmt"
+	"html/template"
 	"net/http"
+	"slices"
 	"sort"
+	"strconv"
+	"strings"
 
+	"github.com/nesolva/localci/internal/estimate"
 	"github.com/nesolva/localci/internal/store"
 )
 
@@ -24,6 +30,16 @@ type runView struct {
 	Tests    int
 	Passed   int
 	Shards   []logLink
+
+	Label    runLabel
+	Reason   string
+	Bad      bool
+	Clock    clock
+	Progress progress
+	Now      []nowTest
+	Usual    string // how long runs like this one take, once it has ended
+	Slow     bool
+	Slowest  []slowTest
 }
 
 type logLink struct {
@@ -80,8 +96,8 @@ func (s *server) runPage(w http.ResponseWriter, r *http.Request, tab string) {
 		s.fail(w, r, err)
 		return
 	}
-	v := runView{Page: Page{Title: run.Suite + " " + shortID(run.ID), Run: run.ID, Live: !store.Terminal(run.State)}, R: run,
-		Active: !store.Terminal(run.State), Tab: tab}
+	v := runView{Page: Page{Title: run.Suite + " #" + shortID(run.ID), Run: run.ID, Live: !store.Terminal(run.State)}, R: run,
+		Active: !store.Terminal(run.State), Tab: tab, Label: label(run), Reason: cmp.Or(run.Infra, run.Reason), Bad: run.State == store.StateFailed}
 	v.Seq = s.seq(ctx)
 	v.Started = cmp.Or(run.Started, run.Created)
 	if run.Finished > 0 && run.Started > 0 {
@@ -146,6 +162,10 @@ func (s *server) runPage(w http.ResponseWriter, r *http.Request, tab string) {
 		v.DAG = buildDAG(data, sel, byID, v.Active)
 		flowsOf = v.DAG.stepFlows
 	}
+	if err := s.timing(ctx, &v, run, shards, tests); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	v.Lanes, v.Ticks = s.layout(lanes, byID, serialIDs, flowsOf, v.Active, run)
 
 	fails, err := s.st.Failures(ctx, run.ID)
@@ -162,6 +182,110 @@ func (s *server) runPage(w http.ResponseWriter, r *http.Request, tab string) {
 		page = "dag"
 	}
 	s.render(w, http.StatusOK, page, v)
+}
+
+// slowestTests is how many tests of a finished run are listed by time.
+const slowestTests = 5
+
+// timing fills what the page says about time: of an active run how far it is and what is left, of a finished one which
+// tests took longest and how that compares.
+func (s *server) timing(ctx context.Context, v *runView, run store.Run, shards []store.Shard, tests []store.Test) error {
+	now := s.nowMS()
+	if v.Active {
+		active, err := s.st.ActiveRuns(ctx)
+		if err != nil {
+			return err
+		}
+		left, work, err := estimate.Of(ctx, s.st, active, now)
+		if err != nil {
+			return err
+		}
+		v.Clock = clockOf(run, left[run.ID], now)
+		v.Progress = progressOf(shards, work[run.ID], now)
+		for _, b := range v.Progress.Shards {
+			v.Now = append(v.Now, b.Now...)
+		}
+		if v.Progress.Total > 0 {
+			v.Title = fmt.Sprintf("%d/%d %s", v.Progress.Done, v.Progress.Total, v.Title)
+		}
+		return nil
+	}
+	if run.State == store.StatePassed {
+		usual, err := s.st.UsualDuration(ctx, run)
+		if err != nil {
+			return err
+		}
+		if usual > 0 && run.Started > 0 {
+			v.Usual, v.Slow = fmtSpan(usual), slow(run.Finished-run.Started, usual)
+		}
+	}
+	if len(tests) < 2 {
+		return nil
+	}
+	slowest := slices.Clone(tests)
+	slices.SortStableFunc(slowest, func(a, b store.Test) int { return cmp.Compare(b.MS, a.MS) })
+	slowest = slowest[:min(slowestTests, len(slowest))]
+	ids := make([]string, len(slowest))
+	for i, t := range slowest {
+		ids[i] = t.ID
+	}
+	medians, err := s.st.MedianDurations(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, t := range slowest {
+		if t.MS <= 0 {
+			break
+		}
+		row := slowTest{ID: t.ID, Title: cmp.Or(t.Title, t.ID), File: t.File, MS: fmtMS(t.MS)}
+		if m := medians[t.ID]; m > 0 {
+			row.Usual, row.Slow = fmtMS(m), slow(t.MS, m)
+		}
+		v.Slowest = append(v.Slowest, row)
+	}
+	return nil
+}
+
+// bars draws the tests of a lane. A run has thousands of steps, and html/template spends more on each than the rest of
+// the page costs, so this writes the markup itself: every value goes through attr or is a number.
+func bars(run string, tests []testBar) template.HTML {
+	var b strings.Builder
+	attr := func(name, v string) {
+		b.WriteByte(' ')
+		b.WriteString(name)
+		b.WriteString(`="`)
+		template.HTMLEscape(&b, []byte(v))
+		b.WriteByte('"')
+	}
+	place := func(left, width float64) {
+		var num [24]byte
+		b.WriteString(` style="left:`)
+		b.Write(strconv.AppendFloat(num[:0], left, 'f', 3, 64))
+		b.WriteString(`%;width:`)
+		b.Write(strconv.AppendFloat(num[:0], width, 'f', 3, 64))
+		b.WriteString(`%"`)
+	}
+	for _, t := range tests {
+		b.WriteString("<a")
+		attr("class", "test "+t.Class)
+		place(t.Left, t.Width)
+		attr("data-tip", t.Tip)
+		attr("href", "/runs/"+pathSeg(run)+"/tests/"+pathSeg(t.ID))
+		attr("aria-label", t.Tip)
+		b.WriteByte('>')
+		for _, st := range t.Steps {
+			b.WriteString("<i")
+			attr("class", "step "+st.Class)
+			place(st.Left, st.Width)
+			attr("data-tip", st.Tip)
+			if st.Flows != "" {
+				attr("data-flows", st.Flows)
+			}
+			b.WriteString("></i>")
+		}
+		b.WriteString("</a>")
+	}
+	return template.HTML(b.String())
 }
 
 // layout places every test on its shard's lane (serial tests on their own lane) as a bar split into its top-level

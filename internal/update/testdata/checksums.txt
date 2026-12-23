@@ -1,0 +1,4 @@
+22221415f73b543514f873322be9ab836cbd18aa41ebec7f8599b7804335dbd1  localci_0.2.2_darwin_amd64.tar.gz
+e37e922717d1c30b3a97e7fe1069f82fc26d9d1583b63fa29f7db4ed3195eb3e  localci_0.2.2_darwin_arm64.tar.gz
+9f811b6d6cc9784910ee4ffc23391141b48b11021e1b59a77b895edb877d294e  localci_0.2.2_linux_amd64.tar.gz
+0c0c4ede3926a034e90c253b4ee3648b239a7815bd7b47e1ed2cae017e84e07a  localci_0.2.2_linux_arm64.tar.gz

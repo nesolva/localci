@@ -1,0 +1,211 @@
+package update
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Phases of an update, in order. Idle is nothing to do, or nothing known.
+const (
+	Idle       = ""
+	Available  = "available"
+	Installing = "installing"
+	Waiting    = "waiting" // installed; the restart waits for the runs that are going
+	Restarting = "restarting"
+	Failed     = "failed"
+)
+
+// Status is where an update stands.
+type Status struct {
+	Current string `json:"current"`
+	Latest  string `json:"latest,omitempty"` // only when it is newer than Current
+	Notes   string `json:"notes,omitempty"`
+	Phase   string `json:"phase,omitempty"`
+	Error   string `json:"error,omitempty"`
+	// Command is what a person has to type because this process may not replace its binary; there is no button then.
+	Command string `json:"command,omitempty"`
+	// Runs is how many runs a waiting restart is for.
+	Runs int `json:"runs,omitempty"`
+}
+
+// Options of an Updater.
+type Options struct {
+	Version string // what runs
+	Exe     string // the executable that runs
+	DataDir string // the replaced binary is kept here, as localci.previous; "" keeps none
+	// Active counts the runs a restart would cut short.
+	Active func(context.Context) (int, error)
+	// Restart replaces this process by the executable at path. It returns at once.
+	Restart func(path string)
+	// Changed is called after every change of the status.
+	Changed func()
+	Logf    func(string, ...any)
+}
+
+// Updater follows the releases for a running server.
+type Updater struct {
+	o Options
+	t target
+
+	mu sync.Mutex
+	s  Status
+}
+
+const (
+	checkEvery = 6 * time.Hour
+	idleEvery  = time.Second
+)
+
+// New returns an updater, or nil for a build that is not a release: there is nothing to compare it with.
+func New(o Options) *Updater {
+	if !Released(o.Version) {
+		return nil
+	}
+	t, err := targetOf(o.Exe)
+	if err != nil {
+		return nil
+	}
+	if o.Logf == nil {
+		o.Logf = func(string, ...any) {}
+	}
+	return &Updater{o: o, t: t, s: Status{Current: o.Version, Command: t.manual}}
+}
+
+// Status is where the update stands. Safe on a nil Updater.
+func (u *Updater) Status() Status {
+	if u == nil {
+		return Status{}
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.s
+}
+
+func (u *Updater) set(change func(*Status)) {
+	u.mu.Lock()
+	before := u.s
+	change(&u.s)
+	changed := u.s != before
+	u.mu.Unlock()
+	if changed && u.o.Changed != nil {
+		u.o.Changed()
+	}
+}
+
+// Watch looks for a release now and every few hours until ctx ends. One that cannot be looked up is tried next time.
+func (u *Updater) Watch(ctx context.Context) {
+	if u == nil {
+		return
+	}
+	t := time.NewTicker(checkEvery)
+	defer t.Stop()
+	for {
+		if err := u.Check(ctx); err != nil && ctx.Err() == nil {
+			u.o.Logf("looking for a new version: %v", err)
+		}
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// Check asks for the latest release once.
+func (u *Updater) Check(ctx context.Context) error {
+	r, err := Latest(ctx)
+	if err != nil {
+		return err
+	}
+	if !Newer(r.Version, u.o.Version) {
+		return nil
+	}
+	u.set(func(s *Status) {
+		if s.Phase == Idle || s.Phase == Available || s.Phase == Failed {
+			if s.Latest != r.Version {
+				s.Phase, s.Error = Available, ""
+			}
+			s.Latest, s.Notes = r.Version, r.Notes
+		}
+	})
+	return nil
+}
+
+// ErrNone is returned by Apply when there is no newer release.
+var ErrNone = errors.New("this is the latest version")
+
+// Apply starts the update and returns: it installs the latest release, waits until no run is active and restarts.
+// Asking again while one is on its way changes nothing.
+func (u *Updater) Apply(ctx context.Context) error {
+	if u == nil {
+		return errors.New("this build is not a release, so it cannot update itself")
+	}
+	if u.t.manual != "" {
+		return errors.New("this user may not replace " + u.t.path + "; run: " + u.t.manual)
+	}
+	if u.Status().Latest == "" {
+		if err := u.Check(ctx); err != nil {
+			return err
+		}
+	}
+	start, version := false, ""
+	u.set(func(s *Status) {
+		if s.Latest != "" && (s.Phase == Available || s.Phase == Failed) {
+			start, version = true, s.Latest
+			s.Phase, s.Error = Installing, ""
+		}
+	})
+	if version == "" && u.Status().Latest == "" {
+		return ErrNone
+	}
+	if start {
+		go u.run(context.WithoutCancel(ctx), version)
+	}
+	return nil
+}
+
+func (u *Updater) run(ctx context.Context, version string) {
+	ictx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	previous := ""
+	if u.o.DataDir != "" {
+		previous = filepath.Join(u.o.DataDir, "localci.previous")
+	}
+	if err := u.t.install(ictx, version, previous); err != nil {
+		u.o.Logf("update to %s: %v", version, err)
+		u.set(func(s *Status) { s.Phase, s.Error = Failed, err.Error() })
+		return
+	}
+	u.o.Logf("installed %s", version)
+	for {
+		n, err := u.o.Active(ctx)
+		if err == nil && n == 0 {
+			break
+		}
+		u.set(func(s *Status) { s.Phase, s.Runs = Waiting, n })
+		time.Sleep(idleEvery)
+	}
+	u.set(func(s *Status) { s.Phase, s.Runs = Restarting, 0 })
+	u.o.Logf("restarting as %s", version)
+	u.o.Restart(u.t.restart)
+}
+
+// Install puts the latest release in place of exe without a server, and returns its version.
+func Install(ctx context.Context, version, exe string) (string, error) {
+	u := New(Options{Version: version, Exe: exe})
+	if u == nil {
+		return "", fmt.Errorf("%s is not a release, so it cannot update itself", version)
+	}
+	r, err := Latest(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !Newer(r.Version, version) {
+		return "", ErrNone
+	}
+	return r.Version, u.t.install(ctx, r.Version, "")
+}

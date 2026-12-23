@@ -174,5 +174,10 @@ CREATE TABLE workers (
 `, `
 -- Migration 9: why a failed run failed, when the CLI's exit code depends on it (see Run.Outcome).
 ALTER TABLE runs ADD COLUMN outcome TEXT NOT NULL DEFAULT '';
+`, `
+-- Migration 10: what a run was asked to run (see Run.Filter), and when each attempt of a test began.
+ALTER TABLE runs ADD COLUMN filter TEXT NOT NULL DEFAULT '';
+ALTER TABLE tests ADD COLUMN started INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX runs_suite ON runs(suite, created);
 `,
 }

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nesolva/localci/internal/server"
 )
@@ -242,6 +243,13 @@ func cmdStatus(e *env, _ []string) int {
 	return exitOK
 }
 
+func usualText(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	return " · usually " + fmtDur(time.Duration(ms)*time.Millisecond)
+}
+
 func cmdETA(e *env, ids []string) int {
 	if len(ids) == 0 {
 		fmt.Fprintln(e.err, "usage: localci eta <id…>")
@@ -257,15 +265,18 @@ func cmdETA(e *env, ids []string) int {
 				Run   string `json:"run"`
 				State string `json:"state"`
 				ETAMS int64  `json:"eta_ms"`
-			}{r.ID, r.State, r.ETAMS})
+				// StartsInMS is the part of it spent waiting; UsualMS what a run like this takes.
+				StartsInMS int64 `json:"starts_in_ms,omitempty"`
+				UsualMS    int64 `json:"usual_ms,omitempty"`
+			}{r.ID, r.State, r.ETAMS, r.StartsInMS, r.UsualMS})
 			continue
 		}
 		switch {
 		case r.State == "queued" || r.State == "preparing" || r.State == "running":
 			if r.ETAMS > 0 {
-				fmt.Fprintf(e.out, "#%s %s · %s left\n", r.ID, r.State, fmtETA(r.ETAMS))
+				fmt.Fprintf(e.out, "#%s %s · %s left%s%s\n", r.ID, r.State, fmtETA(r.ETAMS), startsText(r.Run), usualText(r.UsualMS))
 			} else {
-				fmt.Fprintf(e.out, "#%s %s · no estimate yet\n", r.ID, r.State)
+				fmt.Fprintf(e.out, "#%s %s · no estimate yet%s\n", r.ID, r.State, startsText(r.Run))
 			}
 		default:
 			fmt.Fprintln(e.out, finishedLine(r.Run, false))

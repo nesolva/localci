@@ -1,0 +1,145 @@
+package web
+
+import (
+	"net/http"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nesolva/localci/internal/store"
+	"github.com/nesolva/localci/internal/update"
+)
+
+// The overview answers the questions of someone who waits: which run, whose, of what, what it does now, how long still.
+func TestOverviewSaysWhoseRunWhatItTestsWhatRunsNowAndHowLong(t *testing.T) {
+	f := newFixture(t)
+	now := time.Now().UnixMilli()
+	heads := []byte(`[{"repo":"acme/web","branch":"fix-cart","sha":"a1b2c3d4e5f6","dir":"/work/web","dirty":true}]`)
+	must(t, f.st.PutRun(ctx, store.Run{ID: "1", Suite: "web", Kind: store.KindSuite, State: store.StatePassed, Created: 1, Started: now - 60_000, Finished: now - 40_000}))
+	must(t, f.st.PutRun(ctx, store.Run{ID: "2", Suite: "web", Kind: store.KindSuite, State: store.StateRunning, Heads: heads,
+		Trigger: "manual", RequestedBy: "ana (claude-code)", Created: now - 9000, Started: now - 8000}))
+	must(t, f.st.PlanTests(ctx, []store.Test{{Run: "2", Shard: 1, ID: "a", Title: "pays"}, {Run: "2", Shard: 1, ID: "b", Title: "refunds"}, {Run: "2", Shard: 2, ID: "c", Title: "logs in"}}))
+	must(t, f.st.PutTest(ctx, store.Test{Run: "2", Shard: 1, ID: "a", Title: "pays <now>", File: "pay.spec.ts", Status: store.TestRunning, Started: now - 7000}))
+	must(t, f.st.PutTest(ctx, store.Test{Run: "2", Shard: 2, ID: "c", Title: "logs in", Status: "passed", MS: 4000, Started: now - 7500}))
+	for id, ms := range map[string]int64{"a": 2000, "b": 6000, "c": 4000} {
+		must(t, f.st.RecordDuration(ctx, id, ms))
+	}
+	must(t, f.st.PutRun(ctx, store.Run{ID: "3", Suite: "web", Kind: store.KindSuite, State: store.StateQueued, Heads: heads,
+		Trigger: "manual", RequestedBy: "bo", Filter: `--grep "cart"`, Created: now - 1000}))
+	srv := serve(t, f)
+	_, page, _ := get(t, srv, "/")
+	mustContain(t, page, "#2", "manual · ana (claude-code)", "web fix-cart@a1b2c3d &#43; changes", "1 of 3 tests", "0/2", "1/1",
+		"pays &lt;now&gt;", "/ 2.0 s", "~6 s left", "usually 20 s", "warn-text", // the running test is well past its usual time
+		"#3", "manual · bo", `<code class="filter">--grep &#34;cart&#34;</code>`, "starts in", "~6 s</time>",
+		"<title>1/3 web · localci</title>")
+
+	_, page, _ = get(t, srv, "/runs/2")
+	mustContain(t, page, "#2", "ana (claude-code)", "1 of 3 tests", "pays &lt;now&gt;", "~6 s left", "usually 20 s")
+	if strings.Contains(page, "Slowest tests") {
+		t.Error("ranks the tests of a run that is not over")
+	}
+}
+
+// A red run says what kind of red: only a failed test is a failed test.
+func TestRecentRunsSayHowTheyEnded(t *testing.T) {
+	f := newFixture(t)
+	now := time.Now().UnixMilli()
+	put := func(r store.Run) {
+		r.Suite, r.Kind, r.Created, r.Finished = "web", store.KindSuite, now-90_000, now
+		must(t, f.st.PutRun(ctx, r))
+	}
+	put(store.Run{ID: "1", State: store.StateFailed, Infra: "the app never answered", Started: now - 30_000})
+	put(store.Run{ID: "2", State: store.StateFailed, Outcome: store.OutcomeTimeout, Started: now - 30_000})
+	put(store.Run{ID: "3", State: store.StateFailed, Outcome: store.OutcomeNoTests})
+	put(store.Run{ID: "4", State: store.StatePassed, Started: now - 60_000})
+	for _, id := range []string{"5", "6", "7"} {
+		put(store.Run{ID: id, State: store.StatePassed, Started: now - 20_000})
+	}
+	put(store.Run{ID: "8", State: store.StatePassed}) // nothing ran, so there is no time to compare
+	_, page, _ := get(t, serve(t, f), "/")
+	mustContain(t, page, ">infrastructure<", "the app never answered", ">timed out<", ">no test matched<")
+	if strings.Contains(page, "0 failed") {
+		t.Error("a run with no failed test says 0 failed")
+	}
+	if n := strings.Count(page, "usually 20 s"); n != 1 {
+		t.Errorf("%d runs stand out as slow, want only the one of 60 s", n)
+	}
+}
+
+func TestFinishedRunListsItsSlowestTests(t *testing.T) {
+	f := newFixture(t)
+	run, _ := seedStory(t, f)
+	_, page, _ := get(t, serve(t, f), "/runs/"+run)
+	list := between(page, "Slowest tests", "</ul>")
+	if a, b := strings.Index(list, "places"), strings.Index(list, "Home loads"); a < 0 || b < a {
+		t.Errorf("slowest first: %d, %d in %q", a, b, list)
+	}
+}
+
+// The browser keeps a static file for good, under an address that changes with its content.
+func TestStaticFilesAreCachedByContent(t *testing.T) {
+	f := newFixture(t)
+	srv := serve(t, f)
+	_, page, _ := get(t, srv, "/")
+	for _, name := range []string{"app.css", "app.js"} {
+		url := regexp.MustCompile(`/static/` + regexp.QuoteMeta(name) + `\?v=[0-9a-f]{12}`).FindString(page)
+		if url == "" {
+			t.Fatalf("the page does not link %s by content", name)
+		}
+		if code, _, h := get(t, srv, url); code != 200 || !strings.Contains(h.Get("Cache-Control"), "immutable") {
+			t.Errorf("%s: %d %q", url, code, h.Get("Cache-Control"))
+		}
+		for _, other := range []string{"/static/" + name, "/static/" + name + "?v=000000000000"} {
+			if code, _, h := get(t, srv, other); code != 200 || h.Get("Cache-Control") != "no-cache" {
+				t.Errorf("%s: %d %q", other, code, h.Get("Cache-Control"))
+			}
+		}
+	}
+}
+
+func TestUpdateBanner(t *testing.T) {
+	f := newFixture(t)
+	var st update.Status
+	srv := serve(t, f, WithUpdate("0.2.2", "k3y", func() update.Status { return st }))
+	button, later := "data-update-go", "data-update-later"
+	for _, c := range []struct {
+		name        string
+		st          update.Status
+		want, avoid []string
+	}{
+		{"nothing newer", update.Status{Current: "0.2.2"}, []string{`data-version="0.2.2"`}, []string{button, later, "is available"}},
+		{"available", update.Status{Current: "0.2.2", Latest: "0.3.0", Phase: update.Available, Notes: "https://github.com/x"},
+			[]string{"localci 0.3.0 is available", "Update and restart", "What's new", `data-key="k3y"`, button, later}, nil},
+		{"by hand", update.Status{Latest: "0.3.0", Phase: update.Available, Command: "curl x | sh"}, []string{"curl x | sh", "data-copy", later}, []string{button}},
+		{"installing", update.Status{Latest: "0.3.0", Phase: update.Installing}, []string{"Installing localci 0.3.0"}, []string{button, later}},
+		{"waiting", update.Status{Latest: "0.3.0", Phase: update.Waiting, Runs: 2}, []string{"is installed", "the 2 runs that are going end"}, []string{button, later}},
+		{"failed", update.Status{Latest: "0.3.0", Phase: update.Failed, Error: "no <space> left"}, []string{"no &lt;space&gt; left", "Try again", button}, nil},
+	} {
+		st = c.st
+		code, page, _ := get(t, srv, "/")
+		if code != http.StatusOK {
+			t.Fatalf("%s: %d", c.name, code)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(page, w) {
+				t.Errorf("%s: the page lacks %q", c.name, w)
+			}
+		}
+		for _, w := range c.avoid {
+			if strings.Contains(page, w) {
+				t.Errorf("%s: the page has %q", c.name, w)
+			}
+		}
+	}
+}
+
+// Names come from tests and flows: the hand-written bars escape them like the templates do.
+func TestBarsEscapeWhatTheyDraw(t *testing.T) {
+	got := string(bars(`r"1`, []testBar{{ID: `a/"b`, Left: 1, Width: 2, Class: "pass", Tip: `x"><script>`, Steps: []stepSeg{{Class: "k-step", Tip: `<b>'`, Flows: `"f`}}}}))
+	want := `<a class="test pass" style="left:1.000%;width:2.000%" data-tip="x&#34;&gt;&lt;script&gt;" href="/runs/r%221/tests/a%2F%22b" aria-label="x&#34;&gt;&lt;script&gt;">` +
+		`<i class="step k-step" style="left:0.000%;width:0.000%" data-tip="&lt;b&gt;&#39;" data-flows="&#34;f"></i></a>`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

@@ -73,6 +73,7 @@ server:
 | `server.listen` | `local` | `LOCALCI_SERVER_LISTEN` | `--server-listen` | Where the worker listener binds: `local` is 127.0.0.1 only, `lan` is every network interface so another machine can join as a worker. The dashboard and the API socket never leave this machine. |
 | `server.worker_port` | `7358` | `LOCALCI_SERVER_WORKER_PORT` | `--server-worker-port` | Port of the worker listener (TLS, worker credentials only). |
 | `workers.forks` | `false` | `LOCALCI_WORKERS_FORKS` | `--workers-forks` | Let runs of pull requests from forks use workers. Off by default: a fork's code would run on another machine. |
+| `update.check` | `true` | `LOCALCI_UPDATE_CHECK` | `--update-check` | Ask GitHub for a newer release of localci when `serve` starts and every six hours, and offer it on the dashboard. The question carries nothing about this machine. Nothing is installed until you press the button or run `localci update`. |
 
 `auto` settings are worked out from the machine when localci starts and show the source `auto` in `localci config`. Setting `capacity.cpus` or `capacity.memory` by hand also changes the slots that `auto` picks.
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"os"
@@ -24,6 +25,7 @@ func init() {
 			fs.Bool("affected", false, "only the tests the diff can affect (all of them when that is not safe)")
 			fs.String("base", "", "with --affected: the branch the diff starts from (default: the default branch)")
 			fs.Bool("explain", false, "with --affected: choose the tests, run none, and say why each one (or why all)")
+			fs.String("by", "", "who the run is for, shown in the lists and the dashboard (default: $LOCALCI_BY, else this user and agent)")
 			fs.Bool("wait", false, "wait for the run and print how it ended")
 			fs.Duration("timeout", defaultWait, "with --wait: give up after this long (exit 4)")
 			fs.Bool("force", false, "with --checks: run even when this tree already passed")
@@ -42,6 +44,7 @@ func cmdRun(e *env, files []string) int {
 		Suite: get("suite").String(), Grep: get("grep").String(), Failed: get("failed").String(),
 		Checks: get("checks").String() == "true", Force: get("force").String() == "true",
 		Dir: cwd, Files: repoRelative(cwd, files),
+		By:       cmp.Or(get("by").String(), requester(os.Getenv, username())),
 		Affected: get("affected").String() == "true", Base: get("base").String(), Explain: get("explain").String() == "true",
 	}
 	if (req.Base != "" || req.Explain) && !req.Affected {

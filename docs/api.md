@@ -5,7 +5,7 @@
 | Listener | What it serves |
 |---|---|
 | Unix socket `api.sock` in the data directory (mode 0600) | The whole API. Calls that change anything carry the token from the `token` file in the data directory as `Authorization: Bearer <token>`. |
-| `127.0.0.1:<server.port>` | The dashboard, read-only (`GET`) calls and the test hooks. Any other call is answered `403` with the socket's path, whatever token it carries. |
+| `127.0.0.1:<server.port>` | The dashboard, read-only (`GET`) calls, the test hooks and the dashboard's [update button](security.md#updates). Any other call is answered `403` with the socket's path, whatever token it carries. |
 
 The CLI talks only to the socket. When nothing answers there it says localci is not running and exits 3; it never
 falls back to the TCP port. `--socket <path>` or `$LOCALCI_SOCKET` point it at another socket.
@@ -29,6 +29,22 @@ its own token in `$LOCALCI_HOOK_TOKEN`; see [the report protocol](protocol.md).
 A run that failed carries `outcome` when its tests are not the whole story: `timeout` (the suite's `timeout` stopped it)
 or `no_tests_matched` (files, `grep` or `failed` selected no test). Branch on it, not on `reason`, which is text for
 people. When the run also carries `infra`, it is an infrastructure failure first.
+
+`POST /api/runs` takes `by`, who asks (at most 60 characters; a label, it grants nothing). A run answers with it as
+`requested_by`, and with `filter`, what narrowed it to some tests, as typed. While a run is active it also carries, when
+known, `eta_ms` (until it ends), `starts_in_ms` (the part of it a queued run waits for the runs ahead of it) and
+`usual_ms` (the median time of the last runs like it that passed). `GET /api/runs/<id>` of a running run lists the tests
+running now in `now`: `{shard, label, test, title, file, line, started, usual_ms}`.
+
+`GET /live?since=<seq>` streams the events. `&run=<id>` leaves out other runs, and `&brief=1` what happens inside a test
+(its steps, flows and artifacts).
+
+## Updates
+
+| Call | Answer |
+|---|---|
+| `GET /api/update` | `{current, latest, notes, phase, error, command, runs}`. `latest` is there only when it is newer. `phase` is `available`, `installing`, `waiting` (installed, `runs` active runs keep it from restarting), `restarting` or `failed` with an `error`. `command` is what to type when this process may not replace its own binary. |
+| `POST /api/update` | `202` and the same: installs the latest release, waits until no run is active and restarts in place. `409` when there is nothing newer or it cannot update itself. |
 
 ## Test map
 

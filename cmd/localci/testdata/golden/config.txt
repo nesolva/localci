@@ -27,3 +27,4 @@ server.port             7357                                                    
 server.listen           local                                                                                                                                             (default)
 server.worker_port      7358                                                                                                                                              (default)
 workers.forks           false                                                                                                                                             (default)
+update.check            true                                                                                                                                              (default)

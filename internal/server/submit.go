@@ -15,11 +15,21 @@ import (
 	"github.com/nesolva/localci/internal/checks"
 	"github.com/nesolva/localci/internal/config"
 	"github.com/nesolva/localci/internal/forge"
+	"github.com/nesolva/localci/internal/report"
 	"github.com/nesolva/localci/internal/store"
 	"github.com/nesolva/localci/internal/suite"
 )
 
 const requestedBy = "cli"
+
+// caller is who a submit says it comes from, as one short printable line.
+func caller(req SubmitRequest) string {
+	by := strings.Join(strings.Fields(report.Printable(req.By)), " ")
+	if by == "" {
+		return requestedBy
+	}
+	return report.Clip(by, 60)
+}
 
 func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 	var req SubmitRequest
@@ -87,7 +97,7 @@ func (s *Server) submitSuite(ctx context.Context, req SubmitRequest) (SubmitResu
 	if !ok {
 		return SubmitResult{}, bad("unknown suite %q (configured: %s)", name, strings.Join(s.d.Suites.Names(), ", "))
 	}
-	sr := suite.Request{Suite: name, Trigger: "manual", RequestedBy: requestedBy,
+	sr := suite.Request{Suite: name, Trigger: "manual", RequestedBy: caller(req),
 		Tests: suite.Filter{Grep: req.Grep, Files: req.Files, FailedOf: req.Failed}}
 	if req.Affected {
 		sr.Affected = &suite.AffectedRequest{Base: req.Base, Explain: req.Explain}
@@ -177,7 +187,7 @@ func (s *Server) submitChecks(ctx context.Context, req SubmitRequest) (SubmitRes
 		headBranch = ""
 	}
 	sub, err := s.d.Checks.Submit(ctx, checks.Request{Repo: co.repo, Snapshot: snap.SHA, HeadBranch: headBranch,
-		Trigger: "manual", RequestedBy: requestedBy, Force: req.Force})
+		Trigger: "manual", RequestedBy: caller(req), Force: req.Force})
 	if err != nil {
 		return SubmitResult{}, err
 	}
