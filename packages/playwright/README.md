@@ -31,3 +31,6 @@ import { test, expect } from "@nesolva/localci-playwright";
 
 Requires Node 20+ and `@playwright/test` 1.49 or later. The protocol is described in
 [`docs/protocol.md`](../../docs/protocol.md). MIT.
+
+Free for personal and other noncommercial use; companies and commercial use need a paid license: see
+[LICENSE](LICENSE) and [COMMERCIAL.md](https://github.com/nesolva/localci/blob/main/COMMERCIAL.md).
