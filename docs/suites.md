@@ -122,6 +122,9 @@ branch replaces what was stored for a test; any other run only adds to it. A tes
 the suite's repositories teaches nothing, and a run on the default branch drops what was stored for it. `--affected`
 always runs a test that has no coverage.
 
+A script written inside the HTML of a page belongs to no file localci can name, so a test that opens such a page is one
+without coverage and always runs. Scripts loaded from files of the repository, or bundled with a source map, are placed.
+
 Tests run on [workers](workers.md): coverage the runner reports is counted when it names files relative to a
 repository (an absolute path in the worker's checkout cannot be placed). Backends are collected on the server's
 machine only, so in a suite with `coverage` backends a test run on a worker is not measured, and a run on the default

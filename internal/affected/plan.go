@@ -87,16 +87,30 @@ func (p *Planner) Plan(ctx context.Context, in suite.PlanInput) (suite.Plan, err
 	if err != nil {
 		return suite.Plan{}, err
 	}
-	sel := Select(Input{Changed: changed, Tests: tests(in.Tests), TestRepo: s.Test.Repo, Map: filesOf(entries),
+	sel := Select(Input{Changed: changed, Tests: tests(ctx, in.Tests, in.Repos[s.Test.Repo]), TestRepo: s.Test.Repo, Map: filesOf(entries),
 		AgeCommits: age(ctx, entries, in.Repos, bases), AlwaysAll: alwaysAll(s, cfg)})
 	detail, _ := json.Marshal(sel)
 	return suite.Plan{All: sel.All, IDs: sel.IDs(), Detail: detail}, nil
 }
 
-func tests(l []suite.TestRef) []Test {
+// tests places every listed test in the test repository: the framework lists files relative to its own test directory. A
+// file that could be in several places keeps the name it was listed with, which no change matches, so a change to it runs
+// every test.
+func tests(ctx context.Context, l []suite.TestRef, repo suite.RepoState) []Test {
+	names := make([]string, len(l))
+	for i, t := range l {
+		names[i] = t.File
+	}
+	var paths map[string][]string
+	if tracked, err := suite.GitOut(ctx, repo.Mirror.Dir, "ls-tree", "-r", "--name-only", "-z", repo.Head); err == nil {
+		paths = suite.SpecPaths(nulList(tracked), names)
+	}
 	out := make([]Test, len(l))
 	for i, t := range l {
 		out[i] = Test{ID: t.ID, File: t.File, Title: t.Title}
+		if p := paths[t.File]; len(p) == 1 {
+			out[i].File = p[0]
+		}
 	}
 	return out
 }
