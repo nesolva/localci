@@ -55,28 +55,44 @@ type asked struct {
 	Fork        bool             `json:"fork,omitempty"`
 	Affected    *AffectedRequest `json:"affected,omitempty"`
 	First       bool             `json:"first,omitempty"`
+	// Passed is how often a parked run was passed already.
+	Passed int `json:"passed,omitempty"`
 }
 
-func (r *Runner) keepRequest(ctx context.Context, id string, req Request) error {
+// kept is req as the store keeps it, nil when it keeps nothing.
+func kept(req Request, passed int) (json.RawMessage, error) {
 	if req.Explore != nil {
-		return nil
+		return nil, nil
 	}
-	b, err := json.Marshal(asked{req.Heads, req.Tests, req.Trigger, req.RequestedBy, req.Fork, req.Affected, req.First})
+	return json.Marshal(asked{req.Heads, req.Tests, req.Trigger, req.RequestedBy, req.Fork, req.Affected, req.First, passed})
+}
+
+// park leaves a run that waits to the next server.
+func (r *Runner) park(ctx context.Context, j *job) error {
+	b, err := kept(j.req, j.passed)
 	if err != nil {
 		return err
 	}
-	return r.d.Store.PutRequest(ctx, id, b)
+	if err := r.d.Store.PutRequest(ctx, j.id, b); err != nil {
+		return err
+	}
+	return r.d.Store.Park(ctx, j.id)
+}
+
+func (r *Runner) asked(ctx context.Context, run store.Run) (Request, int, bool) {
+	b, err := r.d.Store.Request(ctx, run.ID)
+	var a asked
+	if err != nil || b == nil || json.Unmarshal(b, &a) != nil {
+		return Request{}, 0, false
+	}
+	return Request{Suite: run.Suite, Heads: a.Heads, Tests: a.Tests, Trigger: a.Trigger, RequestedBy: a.RequestedBy,
+		Fork: a.Fork, Affected: a.Affected, First: a.First}, a.Passed, true
 }
 
 // Asked is what a stored run was asked for; false when that was not kept.
 func (r *Runner) Asked(ctx context.Context, run store.Run) (Request, bool) {
-	b, err := r.d.Store.Request(ctx, run.ID)
-	var a asked
-	if err != nil || b == nil || json.Unmarshal(b, &a) != nil {
-		return Request{}, false
-	}
-	return Request{Suite: run.Suite, Heads: a.Heads, Tests: a.Tests, Trigger: a.Trigger, RequestedBy: a.RequestedBy,
-		Fork: a.Fork, Affected: a.Affected, First: a.First}, true
+	req, _, ok := r.asked(ctx, run)
+	return req, ok
 }
 
 // Restored is a run that waited when the last server ended.
@@ -86,25 +102,30 @@ type Restored struct {
 }
 
 // Restore puts the runs the last server parked back in line, in their order and under their ids, and returns them. A run
-// whose suite is gone from the configuration is cancelled. Call it once, before anything else is submitted.
-func (r *Runner) Restore(ctx context.Context) ([]Restored, error) {
+// whose suite is gone from the configuration is cancelled, and is among the dropped. Call it once, before anything else is
+// submitted.
+func (r *Runner) Restore(ctx context.Context) (back []Restored, dropped []store.Run, err error) {
 	runs, err := r.d.Store.Parked(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := r.d.Store.Unpark(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []Restored
 	for _, run := range runs {
-		req, ok := r.Asked(ctx, run)
+		req, passed, ok := r.asked(ctx, run)
 		s := r.suites[run.Suite]
 		if !ok || s == nil {
-			r.finishRun(run.ID, store.StateCancelled, "suite "+run.Suite+" is no longer configured", "")
+			run.Reason = "suite " + run.Suite + " is no longer configured"
+			if s != nil {
+				run.Reason = "what it was asked to run could not be read"
+			}
+			r.finishRun(run.ID, store.StateCancelled, run.Reason, "")
+			dropped = append(dropped, run)
 			continue
 		}
-		r.enqueue(s, run.ID, req, run.Rank, false) // the line is in order already
-		out = append(out, Restored{run.ID, req})
+		r.enqueue(s, &job{id: run.ID, req: req, rank: run.Rank, first: req.goesFirst(), passed: passed}, (*suiteQueue).append)
+		back = append(back, Restored{run.ID, req})
 	}
-	return out, nil
+	return back, dropped, nil
 }

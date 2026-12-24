@@ -735,7 +735,8 @@ var (
 )
 
 // failureTail is what a failed command said, for a reason of a few lines: from the first error in the end of its log,
-// without stack frames, which would push the error itself out. With no error in sight it is the last lines.
+// without stack frames, which would push the error itself out, and its last lines, for the first one may have been
+// harmless. With no error in sight it is the last lines.
 func failureTail(path string) string {
 	var lines []string
 	for _, l := range tail(path, 60) {
@@ -743,12 +744,14 @@ func failureTail(path string) string {
 			lines = append(lines, l)
 		}
 	}
-	const most = 8
-	from := max(len(lines)-most, 0)
-	if i := slices.IndexFunc(lines, errorLine.MatchString); i >= 0 {
-		from = i
+	const most, last = 8, 3
+	end := max(len(lines)-most, 0)
+	if i := slices.IndexFunc(lines, errorLine.MatchString); i >= 0 && i < end {
+		lines = slices.Concat(lines[i:i+most-last], []string{"…"}, lines[len(lines)-last:])
+	} else {
+		lines = lines[max(i, end):]
 	}
-	return strings.Join(lines[from:min(from+most, len(lines))], "\n")
+	return strings.Join(lines, "\n")
 }
 
 func tail(path string, n int) []string {

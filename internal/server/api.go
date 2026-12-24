@@ -291,7 +291,9 @@ func (s *Server) log(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if path == "" && want == 0 { // it broke before any shard: the step that broke has the last log
+	follow := r.URL.Query().Get("follow") == "1"
+	// It broke before any shard: the step that broke has the last log. Who follows a run that goes on wants its shards.
+	if path == "" && want == 0 && (!follow || store.Terminal(run.State)) {
 		path = s.lastStageLog(run.ID)
 	}
 	if path == "" {
@@ -316,7 +318,7 @@ func (s *Server) log(w http.ResponseWriter, r *http.Request) {
 	for _, l := range lines {
 		io.WriteString(w, l+"\n")
 	}
-	if r.URL.Query().Get("follow") != "1" {
+	if !follow {
 		return
 	}
 	rc := http.NewResponseController(w)

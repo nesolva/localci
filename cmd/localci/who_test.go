@@ -75,6 +75,7 @@ func TestLinesSayWhoWhatAndWhen(t *testing.T) {
 		{[]string{"cancel", "42"}, 0, []string{"#42 cancelled"}},
 		{[]string{"cancel", "43"}, 0, []string{"stopping"}},
 		{[]string{"cancel", "nope"}, 2, []string{"no run nope"}},
+		{[]string{"cancel", "nope", "43"}, 2, []string{"no run nope", "stopping"}},
 		{[]string{"cancel"}, 2, []string{"usage"}},
 	} {
 		out, errb, code := cli(t, url, c.args...)

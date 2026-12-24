@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"sort"
@@ -46,7 +47,10 @@ func scanRun(sc scanner) (Run, error) {
 }
 
 // PutRun inserts or replaces a run (Created defaults to now), then applies the retention policy.
-func (s *Store) PutRun(ctx context.Context, r Run) error {
+func (s *Store) PutRun(ctx context.Context, r Run) error { return s.PutAsked(ctx, r, nil) }
+
+// PutAsked is PutRun that also keeps what the run was asked for (see PutRequest): both, or neither.
+func (s *Store) PutAsked(ctx context.Context, r Run, request json.RawMessage) error {
 	if r.Created == 0 {
 		r.Created = nowMS()
 	}
@@ -61,7 +65,10 @@ func (s *Store) PutRun(ctx context.Context, r Run) error {
 			fork=excluded.fork, affected=excluded.affected, infra=excluded.infra, outcome=excluded.outcome, filter=excluded.filter`,
 			r.ID, r.Suite, r.Kind, nullJSON(r.Heads), r.Trigger, r.RequestedBy, r.State, r.Reason,
 			r.Created, r.Started, r.Finished, r.Fork, r.Affected, r.Infra, r.Outcome, r.Filter, r.Rank)
-		return err
+		if err != nil || request == nil {
+			return err
+		}
+		return putRequest(ctx, tx, r.ID, request)
 	})
 	if err != nil {
 		return err
@@ -79,20 +86,22 @@ func (s *Store) SetRunState(ctx context.Context, id, state, reason string) error
 // sees the final state sees the code too.
 func (s *Store) SetRunOutcome(ctx context.Context, id, state, reason, outcome string) error {
 	now := nowMS()
-	res, err := s.w.ExecContext(ctx, `UPDATE runs SET state=?, reason=?, outcome=?,
-		started = CASE WHEN ?=? AND started=0 THEN ? ELSE started END,
-		finished = CASE WHEN ? AND finished=0 THEN ? ELSE finished END WHERE id=?`,
-		state, reason, outcome, state, StateRunning, now, Terminal(state), now, id)
-	if err != nil {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE runs SET state=?, reason=?, outcome=?,
+			started = CASE WHEN ?=? AND started=0 THEN ? ELSE started END,
+			finished = CASE WHEN ? AND finished=0 THEN ? ELSE finished END WHERE id=?`,
+			state, reason, outcome, state, StateRunning, now, Terminal(state), now, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		if Terminal(state) { // what was planned and never began did not run
+			_, err = tx.ExecContext(ctx, `DELETE FROM tests WHERE run=? AND status=?`, id, TestQueued)
+		}
 		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	if Terminal(state) { // what was planned and never began did not run
-		_, err = s.w.ExecContext(ctx, `DELETE FROM tests WHERE run=? AND status=?`, id, TestQueued)
-	}
-	return err
+	})
 }
 
 // SetRunInfra records why a run is an infrastructure failure. The first reason stays: it reports whether it was

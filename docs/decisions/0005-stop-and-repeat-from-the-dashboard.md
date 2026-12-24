@@ -14,7 +14,7 @@ The port takes two more writes, `POST /runs/<id>/cancel` and `POST /runs/<id>/re
 same code as `POST /api/runs/<id>/retry`. Starting a run of something new stays on the socket.
 
 Once a new release is installed, suites start nothing more. The ones that are going end, the ones that wait are marked as
-parked with their request, and the new process puts them back in line with the same id and place. A run that is not
+parked with their request, and the new process puts them back in line with the same id and place, and with how often each was passed. A run that is not
 parked when a server starts is a leftover, and is cancelled as before. When nothing but checks keeps the restart waiting for
 ten minutes, the suites go on for ten more before the next try. A server that is told to stop meanwhile stops.
 

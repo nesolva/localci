@@ -17,10 +17,12 @@ func cmdCancel(e *env, ids []string) int {
 		fmt.Fprintln(e.err, "usage: localci cancel <id…>")
 		return exitUsage
 	}
-	for _, id := range ids {
+	code := exitOK
+	for _, id := range ids { // one that cannot be stopped leaves the others to be
 		var r server.Run
 		if err := e.c.post("/api/runs/"+url.PathEscape(id)+"/cancel", struct{}{}, &r); err != nil {
-			return e.fail(err)
+			code = max(code, e.fail(err))
+			continue
 		}
 		switch {
 		case e.json:
@@ -31,5 +33,5 @@ func cmdCancel(e *env, ids []string) int {
 			fmt.Fprintf(e.out, "#%s stopping %s · localci wait %s\n", r.ID, r.Suite, r.ID)
 		}
 	}
-	return exitOK
+	return code
 }

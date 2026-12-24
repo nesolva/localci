@@ -76,6 +76,13 @@ func TestAHeldLineSurvivesTheServer(t *testing.T) {
 	}
 	a := submit(Request{RequestedBy: "ana", Trigger: "manual"})
 	b := submit(Request{Tests: Filter{Grep: "pass1"}, First: true})
+	gone := submit(Request{Trigger: "manual"})
+	if err := f.st.PutRequest(ctx, gone, []byte("not json")); err != nil {
+		t.Fatal(err)
+	}
+	f.st.Park(ctx, gone) // a request nobody can read
+	r.Cancel(gone)
+	f.st.SetRunState(ctx, gone, store.StateQueued, "")
 	if r.Busy() != 0 {
 		t.Fatal("a held runner started a run")
 	}
@@ -94,12 +101,19 @@ func TestAHeldLineSurvivesTheServer(t *testing.T) {
 	}
 	defer next.Close()
 	next.Hold(true)
-	back, err := next.Restore(ctx)
+	back, dropped, err := next.Restore(ctx)
+	if len(dropped) != 1 || dropped[0].ID != gone || dropped[0].Reason == "" {
+		t.Errorf("dropped = %+v, want %s", dropped, gone)
+	}
 	if err != nil || len(back) != 2 || back[0].ID != b || back[1].ID != a {
 		t.Fatalf("restored = %+v, %v; want %s then %s", back, err, b, a)
 	}
 	if back[0].Tests.Grep != "pass1" || back[1].RequestedBy != "ana" {
 		t.Errorf("the requests changed: %+v", back)
+	}
+	q := next.queues["e2e"]
+	if !q.waiting[0].first || q.waiting[1].passed != 1 {
+		t.Errorf("the line forgot who goes first (%v) and who was passed (%d)", q.waiting[0].first, q.waiting[1].passed)
 	}
 	if left, _ := f.st.Parked(ctx); len(left) != 0 {
 		t.Errorf("still parked: %v", left)
@@ -124,5 +138,19 @@ func TestWatchRunsReplaceEachOther(t *testing.T) {
 	}
 	if supersedeKey(Request{Trigger: "manual", Heads: []Head{{Dir: "/a"}}}) != "" {
 		t.Error("a run asked for by hand is replaced")
+	}
+}
+
+// A filter too long to keep whole still tells two sets of tests apart.
+func TestStoredFilterOfManyFiles(t *testing.T) {
+	files := func(last string) Filter {
+		return Filter{Files: append(slices.Repeat([]string{"tests/a-spec-with-a-long-name.spec.ts"}, 12), last)}
+	}
+	a, b := storedFilter(files("x")), storedFilter(files("y"))
+	if a == b || a != storedFilter(files("x")) || len(a) > 330 {
+		t.Errorf("%q and %q", a, b)
+	}
+	if got := storedFilter(Filter{Files: []string{"a"}}); got != "a" {
+		t.Errorf("a short one = %q", got)
 	}
 }

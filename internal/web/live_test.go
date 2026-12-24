@@ -57,7 +57,8 @@ func TestRecentRunsSayHowTheyEnded(t *testing.T) {
 	for _, id := range []string{"5", "6", "7"} {
 		put(store.Run{ID: id, State: store.StatePassed, Started: now - 20_000})
 	}
-	put(store.Run{ID: "8", State: store.StatePassed}) // nothing ran, so there is no time to compare
+	put(store.Run{ID: "9", State: store.StatePassed, Affected: true, Started: now - 80_000}) // has no usual time, nor says so for the rest
+	put(store.Run{ID: "8", State: store.StatePassed})                                        // nothing ran, so there is no time to compare
 	_, page, _ := get(t, serve(t, f), "/")
 	mustContain(t, page, ">infrastructure<", "the app never answered", ">timed out<", ">no test matched<")
 	if strings.Contains(page, "0 failed") {

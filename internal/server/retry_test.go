@@ -5,6 +5,7 @@ import (
 
 	"github.com/nesolva/localci/internal/forge"
 	"github.com/nesolva/localci/internal/store"
+	"github.com/nesolva/localci/internal/suite"
 )
 
 // A retry of an affected run supersedes the run it retries (same heads), and the superseded run leaves its status
@@ -45,5 +46,20 @@ func TestRetryOfAnAffectedRunReportsItsOwnStatusAndKeepsTheBase(t *testing.T) {
 		if own(p) && forge.Context(p.st.Suite) != "localci/e2e (affected)" {
 			t.Fatalf("the retry posted as %q", forge.Context(p.st.Suite))
 		}
+	}
+
+	// One that only explained the choice is repeated as that.
+	id, err := rg.runner.Submit(suite.Request{Suite: "e2e", Affected: &suite.AffectedRequest{Base: "main", Explain: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	explained, _ := rg.runner.Wait(rg.ctx, id)
+	again, err := rg.srv.retrySuite(rg.ctx, explained, requestedBy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _ := rg.runner.Wait(rg.ctx, again.Runs[0].ID)
+	if asked, ok := rg.runner.Asked(rg.ctx, second); !ok || asked.Affected == nil || !asked.Affected.Explain {
+		t.Fatalf("the repeat of an explanation asks for %+v", asked.Affected)
 	}
 }

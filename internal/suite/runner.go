@@ -2,6 +2,7 @@ package suite
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -219,23 +220,39 @@ func (r *Runner) Submit(req Request) (string, error) {
 	heads, _ := json.Marshal(req.Heads)
 	ctx := context.Background()
 	created := time.Now().UnixMilli()
-	if err := r.d.Store.PutRun(ctx, store.Run{ID: id, Created: created, Suite: s.Name, Kind: store.KindSuite, Heads: heads,
-		Trigger: req.Trigger, RequestedBy: req.RequestedBy, State: store.StateQueued, Fork: req.Fork,
-		Affected: req.Affected != nil, Filter: trim(req.Tests.String(), 300)}); err != nil {
+	request, err := kept(req, 0)
+	if err != nil {
 		return "", err
 	}
-	if err := r.keepRequest(ctx, id, req); err != nil {
+	if err := r.d.Store.PutAsked(ctx, store.Run{ID: id, Created: created, Suite: s.Name, Kind: store.KindSuite, Heads: heads,
+		Trigger: req.Trigger, RequestedBy: req.RequestedBy, State: store.StateQueued, Fork: req.Fork,
+		Affected: req.Affected != nil, Filter: storedFilter(req.Tests)}, request); err != nil {
 		return "", err
 	}
 	r.appendEvent(store.Event{Run: id, Kind: "run.state", Data: stateData(store.StateQueued, "")})
-	r.enqueue(s, id, req, float64(created), req.First || req.Tests.FailedOf != "")
+	r.enqueue(s, &job{id: id, req: req, rank: float64(created), first: req.goesFirst()}, (*suiteQueue).add)
 	return id, nil
 }
 
-// enqueue puts a stored run in its suite's line and starts the line when it stands still.
-func (r *Runner) enqueue(s *Suite, id string, req Request, rank float64, first bool) {
-	jctx, cancel := context.WithCancelCause(r.base)
-	j := &job{id: id, suite: s, req: req, ctx: jctx, cancel: cancel, done: make(chan struct{}), rank: rank, first: first}
+// goesFirst says that the run goes ahead of the ones that wait.
+func (req Request) goesFirst() bool { return req.First || req.Tests.FailedOf != "" }
+
+// storedFilter is a filter as the store keeps it. Runs with the same one are taken to have run the same tests, so a long
+// one that is cut still tells itself from the others.
+func storedFilter(f Filter) string {
+	s := f.String()
+	if len(s) <= 300 {
+		return s
+	}
+	sum := sha256.Sum256([]byte(s))
+	return fmt.Sprintf("%s (%x)", strings.ToValidUTF8(trim(s, 300), ""), sum[:4])
+}
+
+// enqueue puts a stored run in its suite's line with put and starts the line when it stands still.
+func (r *Runner) enqueue(s *Suite, j *job, put func(*suiteQueue, *job)) {
+	j.suite, j.done = s, make(chan struct{})
+	j.ctx, j.cancel = context.WithCancelCause(r.base)
+	id, req, rank := j.id, j.req, j.rank
 
 	r.mu.Lock()
 	q := r.queues[s.Name]
@@ -255,7 +272,7 @@ func (r *Runner) enqueue(s *Suite, id string, req Request, rank float64, first b
 			}
 		}
 	}
-	q.add(j)
+	put(q, j)
 	r.jobs[id] = j
 	start := !q.working && !r.held
 	q.working = q.working || start
@@ -306,6 +323,9 @@ func (q *suiteQueue) add(j *job) {
 	}
 	q.waiting = slices.Insert(q.waiting, at, j)
 }
+
+// append puts j at the end, where the store says it was.
+func (q *suiteQueue) append(j *job) { q.waiting = append(q.waiting, j) }
 
 // remove takes j off the line before its turn, if it is there. It passed nobody then.
 func (q *suiteQueue) remove(j *job) bool {
@@ -423,7 +443,7 @@ func (r *Runner) Close() {
 	}
 	r.mu.Unlock()
 	for _, j := range parked {
-		if r.d.Store.Park(context.Background(), j.id) != nil {
+		if r.park(context.Background(), j) != nil {
 			r.finishRun(j.id, store.StateCancelled, string(causeShutdown), "")
 		}
 		j.cancel(causeShutdown)

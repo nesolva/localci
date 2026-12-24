@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 
 	"github.com/nesolva/localci/internal/estimate"
 	"github.com/nesolva/localci/internal/store"
@@ -123,7 +124,7 @@ func (s *server) rows(ctx context.Context, runs []store.Run) ([]recentRow, error
 			row.Reason = firstLine(cmp.Or(run.Infra, run.Reason))
 		}
 		if run.State == store.StatePassed && run.Started > 0 {
-			like := run.Suite + "\x00" + run.Kind + "\x00" + run.Filter
+			like := run.Suite + "\x00" + run.Kind + "\x00" + run.Filter + "\x00" + strconv.FormatBool(run.Affected || run.Trigger == "explore")
 			if _, ok := usual[like]; !ok {
 				u, err := s.st.UsualDuration(ctx, run)
 				if err != nil {

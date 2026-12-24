@@ -157,9 +157,9 @@ func (a also) Scan(dst ...any) error { return a.scanner.Scan(append(dst, a.last)
 // is none.
 func (s *Store) RunBefore(ctx context.Context, r Run) (Run, bool, error) {
 	runs, err := queryAll(ctx, s.r, `SELECT `+runCols+` FROM runs WHERE suite=? AND kind=? AND filter=? AND affected=0 AND infra=''
-		AND state IN (?,?) AND (created<? OR (created=? AND rowid<(SELECT rowid FROM runs WHERE id=?)))
+		AND outcome<>? AND state IN (?,?) AND (created<? OR (created=? AND rowid<(SELECT rowid FROM runs WHERE id=?)))
 		AND EXISTS (SELECT 1 FROM tests WHERE run=runs.id) ORDER BY created DESC, rowid DESC LIMIT 1`,
-		[]any{r.Suite, r.Kind, r.Filter, StatePassed, StateFailed, r.Created, r.Created, r.ID}, scanRun)
+		[]any{r.Suite, r.Kind, r.Filter, OutcomeTimeout, StatePassed, StateFailed, r.Created, r.Created, r.ID}, scanRun)
 	if err != nil || len(runs) == 0 {
 		return Run{}, false, err
 	}

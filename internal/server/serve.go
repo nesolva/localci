@@ -212,9 +212,13 @@ func Start(ctx context.Context, o Options) error {
 		deps.Report = func(run, name string, heads []forge.Head, since int64) { go d.report(ctx, run, name, heads, since) }
 	}
 	since, _ := st.LastSeq(ctx)
-	back, err := runner.Restore(ctx)
+	back, dropped, err := runner.Restore(ctx)
 	if err != nil {
 		return fmt.Errorf("runs that waited for the restart: %w", err)
+	}
+	for _, r := range dropped {
+		o.Log.Printf("run %s: %s", r.ID, r.Reason)
+		postEnded(ctx, fg, r, r.Reason, o.Log)
 	}
 	for _, r := range back {
 		o.Log.Printf("run %s of suite %s is back in line", r.ID, r.Suite)
@@ -304,21 +308,22 @@ func cancelLeftovers(ctx context.Context, st *store.Store, elog *event.Log, fg f
 		if _, err := elog.Append(ctx, store.Event{Run: r.ID, Kind: "run.state", Data: data}); err != nil {
 			return err
 		}
-		if fg == nil {
-			continue
-		}
-		var heads []forge.Head
-		if json.Unmarshal(r.Heads, &heads) != nil {
-			continue
-		}
-		sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := forge.SetStatuses(sctx, fg, heads, forge.Status{Suite: suite.StatusName(r.Suite, r.Affected), State: forge.StateError, Description: restartReason})
-		cancel()
-		if err != nil {
-			lg.Printf("status of run %s: %v", r.ID, err)
-		}
+		postEnded(ctx, fg, r, restartReason, lg)
 	}
 	return nil
+}
+
+// postEnded says on the heads of a run a past server left that it will not end, so that its status does not stay pending.
+func postEnded(ctx context.Context, fg forge.Forge, r store.Run, reason string, lg *log.Logger) {
+	var heads []forge.Head
+	if fg == nil || json.Unmarshal(r.Heads, &heads) != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := forge.SetStatuses(ctx, fg, heads, forge.Status{Suite: suite.StatusName(r.Suite, r.Affected), State: forge.StateError, Description: reason}); err != nil {
+		lg.Printf("status of run %s: %v", r.ID, err)
+	}
 }
 
 // loggedEnd returns the terminal state a run's event log records, if any.

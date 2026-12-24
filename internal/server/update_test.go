@@ -118,6 +118,11 @@ func TestLogOfARunThatBrokeBeforeItsShards(t *testing.T) {
 	if b, _ := io.ReadAll(resp.Body); resp.StatusCode != 200 || string(b) != "Error: no config\n" {
 		t.Errorf("%d %q", resp.StatusCode, b)
 	}
+	// Who follows a run that goes on waits for its shards, not for the end of a step's log.
+	r.st.PutRun(context.Background(), store.Run{ID: "1", Suite: "e2e", Kind: store.KindSuite, State: store.StatePreparing})
+	if resp := do(t, "GET", r.tcp.URL+"/api/runs/1/log?follow=1", "", ""); resp.StatusCode != 404 {
+		t.Errorf("following one that prepares: %d", resp.StatusCode)
+	}
 }
 
 func TestCallerIsALabel(t *testing.T) {

@@ -22,6 +22,14 @@ func TestFailureTailStartsAtTheErrorAndLeavesOutTheStack(t *testing.T) {
 	if got, want := failureTail(log), strings.Join(lines[1:4], "\n"); got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
+	long := []string{"optional dependency fsevents not found, skipping"}
+	for range 40 {
+		long = append(long, "added a package")
+	}
+	os.WriteFile(log, []byte(strings.Join(append(long, "Error: Cannot connect to registry"), "\n")), 0o644)
+	if got := failureTail(log); !strings.HasSuffix(got, "Error: Cannot connect to registry") || strings.Count(got, "\n") != 8 {
+		t.Errorf("a harmless line hides the error: %q", got)
+	}
 	os.WriteFile(log, []byte("one\ntwo\n"), 0o644)
 	if got := failureTail(log); got != "one\ntwo" {
 		t.Errorf("with no error in it: %q", got)

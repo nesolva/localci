@@ -260,14 +260,14 @@ func (s *Server) retrySuite(ctx context.Context, run store.Run, by string) (Subm
 	json.Unmarshal(run.Heads, &heads)
 	sr := suite.Request{Suite: run.Suite, Heads: heads, Trigger: "retry", RequestedBy: by, Fork: run.Fork}
 	if asked, ok := s.d.Suites.Asked(ctx, run); ok {
-		sr.Tests = asked.Tests
+		sr.Tests, sr.Affected = asked.Tests, asked.Affected
 	}
 	if sr.Tests.FailedOf != "" {
 		if err := s.checkFailedOf(ctx, sr.Tests.FailedOf, run.Suite); err != nil {
 			return SubmitResult{}, err
 		}
 	}
-	if run.Affected {
+	if run.Affected && sr.Affected == nil {
 		// The retry asks for the same diff.
 		sr.Affected = &suite.AffectedRequest{Base: s.affectedBase(ctx, run.ID)}
 	}

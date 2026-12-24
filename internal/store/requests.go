@@ -9,7 +9,15 @@ import (
 
 // PutRequest keeps what a suite run was asked for, as the runner wrote it.
 func (s *Store) PutRequest(ctx context.Context, run string, request json.RawMessage) error {
-	_, err := s.w.ExecContext(ctx, `INSERT INTO requests(run,request) VALUES(?,?)
+	return putRequest(ctx, s.w, run, request)
+}
+
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func putRequest(ctx context.Context, w execer, run string, request json.RawMessage) error {
+	_, err := w.ExecContext(ctx, `INSERT INTO requests(run,request) VALUES(?,?)
 		ON CONFLICT(run) DO UPDATE SET request=excluded.request`, run, string(request))
 	return err
 }

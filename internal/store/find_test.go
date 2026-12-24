@@ -64,3 +64,52 @@ func TestFindRuns(t *testing.T) {
 		t.Errorf("facets = %+v, %v", f, err)
 	}
 }
+
+// A run its timeout cut short did not run the same tests: it is nothing to compare with.
+func TestRunBeforeSkipsARunThatWasCutShort(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "state.db"))
+	ctx := t.Context()
+	for i, r := range []Run{{ID: "1", State: StatePassed}, {ID: "2", State: StateFailed, Outcome: OutcomeTimeout}, {ID: "3", State: StatePassed}} {
+		r.Suite, r.Kind, r.Created = "web", KindSuite, int64(i+1)
+		if err := s.PutRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PutTest(ctx, Test{Run: r.ID, Shard: 1, ID: "a", Status: "passed"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last, _ := s.Run(ctx, "3")
+	if r, ok, err := s.RunBefore(ctx, last); err != nil || !ok || r.ID != "1" {
+		t.Errorf("before 3 = %q, %v, %v; want 1", r.ID, ok, err)
+	}
+}
+
+// A run and what it was asked for are saved together or not at all, and so are its end and the tests it leaves out.
+func TestARunIsNeverHalfSaved(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "state.db"))
+	ctx := t.Context()
+	if err := s.PutRun(ctx, Run{ID: "1", State: StateRunning}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PlanTests(ctx, []Test{{Run: "1", Shard: 1, ID: "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`CREATE TRIGGER t1 BEFORE INSERT ON requests BEGIN SELECT RAISE(ABORT, 'full'); END`,
+		`CREATE TRIGGER t2 BEFORE DELETE ON tests BEGIN SELECT RAISE(ABORT, 'full'); END`} {
+		if _, err := s.w.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.PutAsked(ctx, Run{ID: "2", State: StateQueued}, []byte(`{}`)); err == nil {
+		t.Error("no error")
+	}
+	if _, err := s.Run(ctx, "2"); err != ErrNotFound {
+		t.Errorf("run 2 is there without its request: %v", err)
+	}
+	if err := s.SetRunState(ctx, "1", StatePassed, ""); err == nil {
+		t.Error("no error")
+	}
+	if r, _ := s.Run(ctx, "1"); r.State != StateRunning {
+		t.Errorf("run 1 is %s", r.State)
+	}
+}
