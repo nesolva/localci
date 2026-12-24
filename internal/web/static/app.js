@@ -142,13 +142,19 @@
   var pending = null, busy = false, stale = false, gap = 250;
 
   // Events come in bursts of hundreds. The first one of a burst refreshes the page soon and the rest share a refresh every
-  // gap, which grows with what a refresh costs: a page with thousands of steps never spends its time re-reading itself.
+  // gap, which grows with what a refresh costs: a page with thousands of steps never spends its time re-reading itself. In a
+  // tab nobody looks at only the title is seen, so there it is enough now and then.
   function soon() {
     stale = true;
-    if (pending || busy || document.hidden) return;
-    pending = setTimeout(function () { pending = null; refresh(); }, gap);
+    if (pending || busy) return;
+    pending = setTimeout(function () { pending = null; refresh(); }, document.hidden ? Math.max(gap, 10000) : gap);
   }
-  document.addEventListener("visibilitychange", function () { if (!document.hidden && stale) soon(); });
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden || !stale) return;
+    clearTimeout(pending);
+    pending = null;
+    soon();
+  });
 
   async function refresh() {
     if (busy) { stale = true; return; }
@@ -181,7 +187,7 @@
   }
 
   // What a run waits for (load, memory) changes without an event, so a page that says it looks again now and then.
-  setInterval(function () { if (live.querySelector("[data-waits]")) soon(); }, 5000);
+  setInterval(function () { if (!document.hidden && live.querySelector("[data-waits]")) soon(); }, 5000);
 
   // The stream names every event by its kind, so it is read as plain text: each "data:" line is an event.
   function handle(data) {

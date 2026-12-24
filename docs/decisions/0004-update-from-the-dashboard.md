@@ -13,7 +13,8 @@ requests to 127.0.0.1.
 `serve` asks GitHub for the latest release every six hours and the dashboard shows a banner with one button. The port
 takes one write, `POST /update`, without parameters. It must come from the dashboard's own origin and carry a key that is
 only on its pages. What it installs is fixed in the binary: the latest release, newer than what runs, whose checksums
-the maintainer signed (the cosign key is compiled in; the check is ECDSA over the file, with the standard library).
+the maintainer signed (the cosign key is compiled in; the check is ECDSA over the file, with the standard library). It
+is looked up again when the button is pressed.
 
 The binary is replaced by a rename once the new one has started and named its version. The server restarts when no run is
 active, by replacing its own process (`exec`), so launchd, systemd and a terminal see the same process and
@@ -29,7 +30,8 @@ need no cooperation. Homebrew's files are Homebrew's: there the update is `brew 
 
 ## Consequences
 Pull request checks are not held back, so a machine that always has one going keeps running the old release until it does
-not; the banner says so. Changing the signing key needs a release signed with the old one.
+not; the banner says so. Suites are held only so long for that: see [0005](0005-stop-and-repeat-from-the-dashboard.md).
+Changing the signing key needs a release signed with the old one.
 
 ## Enforcement
 - `internal/server/update_test.go` (who may press the button), `internal/update/update_test.go` (what may be installed;

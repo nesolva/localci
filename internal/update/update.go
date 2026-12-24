@@ -37,10 +37,12 @@ type Options struct {
 	Version string // what runs
 	Exe     string // the executable that runs
 	DataDir string // the replaced binary is kept here, as localci.previous; "" keeps none
-	// Hold keeps runs from starting, so that a machine that is always busy gets to restart too. Nil holds nothing.
-	Hold func()
-	// Active counts the runs a restart would cut short.
-	Active func(context.Context) (int, error)
+	// Hold keeps runs from starting while on, so that a machine that is always busy gets to restart too. Nil holds nothing.
+	Hold func(on bool)
+	// Active counts the runs a restart would cut short: the ones Hold keeps from being followed by others, and the rest.
+	Active func(context.Context) (holdable, others int, err error)
+	// Done ends when the server is told to stop: a restart that still waits is off then. Nil never does.
+	Done <-chan struct{}
 	// Restart replaces this process by the executable at path. It returns at once.
 	Restart func(path string)
 	// Changed is called after every change of the status.
@@ -61,6 +63,10 @@ const (
 	checkEvery = 6 * time.Hour
 	idleEvery  = time.Second
 )
+
+// Runs that Hold does not stop can go on for ever on a busy machine. After holdFor of waiting for nothing else, the
+// held ones go ahead for restFor before the next try. Variables for the tests.
+var holdFor, restFor = 10 * time.Minute, 10 * time.Minute
 
 // New returns an updater, or nil for a build that is not a release: there is nothing to compare it with.
 func New(o Options) *Updater {
@@ -117,17 +123,21 @@ func (u *Updater) Watch(ctx context.Context) {
 	}
 }
 
-// Check asks for the latest release once.
+// settled says that no update is on its way.
+func (s Status) settled() bool { return s.Phase == Idle || s.Phase == Available || s.Phase == Failed }
+
+// Check asks for the latest release once. What an earlier look found and is no longer the latest is forgotten.
 func (u *Updater) Check(ctx context.Context) error {
 	r, err := Latest(ctx)
 	if err != nil {
 		return err
 	}
-	if !Newer(r.Version, u.o.Version) {
-		return nil
-	}
 	u.set(func(s *Status) {
-		if s.Phase == Idle || s.Phase == Available || s.Phase == Failed {
+		switch {
+		case !s.settled():
+		case !Newer(r.Version, u.o.Version):
+			s.Phase, s.Error, s.Latest, s.Notes = Idle, "", "", ""
+		default:
 			if s.Latest != r.Version {
 				s.Phase, s.Error = Available, ""
 			}
@@ -150,7 +160,8 @@ func (u *Updater) Apply(ctx context.Context) error {
 	if u.t.manual != "" {
 		return errors.New("this user may not replace " + u.t.path + "; run: " + u.t.manual)
 	}
-	if u.Status().Latest == "" {
+	// What the last look found may be hours old: what is installed is the latest release now.
+	if u.Status().settled() {
 		if err := u.Check(ctx); err != nil {
 			return err
 		}
@@ -184,20 +195,54 @@ func (u *Updater) run(ctx context.Context, version string) {
 		return
 	}
 	u.o.Logf("installed %s", version)
-	if u.o.Hold != nil {
-		u.o.Hold()
-	}
-	for {
-		n, err := u.o.Active(ctx)
-		if err == nil && n == 0 {
-			break
-		}
-		u.set(func(s *Status) { s.Phase, s.Runs = Waiting, n })
-		time.Sleep(idleEvery)
+	if !u.idle(ctx) {
+		return
 	}
 	u.set(func(s *Status) { s.Phase, s.Runs = Restarting, 0 })
 	u.o.Logf("restarting as %s", version)
 	u.o.Restart(u.t.restart)
+}
+
+// idle waits until no run is active, with new ones held, and says whether it came to that before the server was told to
+// stop.
+func (u *Updater) idle(ctx context.Context) bool {
+	held := false
+	var since time.Time // when only runs that cannot be held began to keep the others back, or when those were let go
+	hold := func(on bool) {
+		held, since = on, time.Now()
+		if u.o.Hold != nil {
+			u.o.Hold(on)
+		}
+	}
+	hold(true)
+	for {
+		holdable, others, err := u.o.Active(ctx)
+		select {
+		case <-u.o.Done:
+			return false
+		default:
+		}
+		switch n := holdable + others; {
+		case err != nil:
+		case n == 0 && held:
+			return true
+		case n == 0:
+			hold(true) // and count again: one may have started just now
+			continue
+		case held && holdable > 0:
+			since = time.Now()
+		case held && time.Since(since) >= holdFor:
+			hold(false)
+		case !held && time.Since(since) >= restFor:
+			hold(true)
+		}
+		u.set(func(s *Status) { s.Phase, s.Runs = Waiting, holdable+others })
+		select {
+		case <-u.o.Done:
+			return false
+		case <-time.After(idleEvery):
+		}
+	}
 }
 
 // Install puts the latest release in place of exe without a server, and returns its version.

@@ -71,9 +71,14 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	exe, _ := os.Executable()
 	var next atomic.Pointer[string] // the executable to go on as, once an update asks for it
 	err = server.Start(ctx, server.Options{
-		Version:  versionString(),
-		Exe:      exe,
-		Restart:  func(path string) { next.Store(&path); stop() },
+		Version: versionString(),
+		Exe:     exe,
+		Restart: func(path string) {
+			if ctx.Err() == nil { // told to stop meanwhile, it stops
+				next.Store(&path)
+				stop()
+			}
+		},
 		Config:   eff,
 		DataDir:  *dataDir,
 		Machine:  machine,

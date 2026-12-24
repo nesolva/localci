@@ -148,7 +148,7 @@ func repeats(r store.Run, w Work, serial bool) int64 {
 			// A test that passes alone is run once more, to be sure.
 			ms += share * 2 * own
 			none *= 1 - share
-		case t.Retry == 0 && (t.Status == "failed" || t.Status == "timedout"):
+		case t.Retry == 0 && (t.Status == "failed" || t.Status == "timedOut"):
 			if share > 0 && own > 0 {
 				ms += 2 * own
 			} else {

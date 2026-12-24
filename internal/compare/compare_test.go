@@ -33,7 +33,7 @@ func TestWhatChangedBetweenTwoRuns(t *testing.T) {
 	broken := run("3", "web", "", store.StateFailed, 30) // no test ran
 	last := run("4", "web", "", store.StateFailed, 40)
 	other := run("5", "api", "", store.StatePassed, 50)
-	for id, s := range map[string][2]string{"breaks": {"passed", "failed"}, "heals": {"timedout", "passed"}, "stays red": {"failed", "failed"},
+	for id, s := range map[string][2]string{"breaks": {"passed", "failed"}, "heals": {"timedOut", "passed"}, "hangs": {"passed", "timedOut"}, "stays red": {"failed", "failed"},
 		"new": {"", "passed"}, "gone": {"passed", ""}, "same": {"passed", "passed"}} {
 		if s[0] != "" {
 			test("1", id, s[0], 900)
@@ -65,7 +65,7 @@ func TestWhatChangedBetweenTwoRuns(t *testing.T) {
 		name string
 		got  []Test
 		want []string
-	}{{"broke", res.Broke, []string{"breaks"}}, {"fixed", res.Fixed, []string{"heals"}}, {"failing", res.Failing, []string{"stays red"}},
+	}{{"broke", res.Broke, []string{"breaks", "hangs"}}, {"fixed", res.Fixed, []string{"heals"}}, {"failing", res.Failing, []string{"stays red"}},
 		{"slower", res.Slower, []string{"slowest", "slower"}}, {"faster", res.Faster, []string{"faster"}},
 		{"added", res.Added, []string{"new"}}, {"gone", res.Gone, []string{"gone"}}} {
 		var ids []string

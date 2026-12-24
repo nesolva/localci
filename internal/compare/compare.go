@@ -105,7 +105,7 @@ func Previous(ctx context.Context, st *store.Store, r store.Run) (store.Run, boo
 }
 
 func failed(status string) bool {
-	return status == "failed" || status == "timedout" || status == "interrupted"
+	return status == "failed" || status == "timedOut" || status == "interrupted"
 }
 
 // much says b is a lot longer than a: by a third, and by a second, for a test is measured once in each run.

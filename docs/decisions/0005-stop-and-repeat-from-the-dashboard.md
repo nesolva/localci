@@ -15,10 +15,12 @@ same code as `POST /api/runs/<id>/retry`. Starting a run of something new stays 
 
 Once a new release is installed, suites start nothing more. The ones that are going end, the ones that wait are marked as
 parked with their request, and the new process puts them back in line with the same id and place. A run that is not
-parked when a server starts is a leftover, and is cancelled as before.
+parked when a server starts is a leftover, and is cancelled as before. When nothing but checks keeps the restart waiting for
+ten minutes, the suites go on for ten more before the next try. A server that is told to stop meanwhile stops.
 
 A run of what failed, of `localci watch` or with `--first` goes ahead of the ones that wait. Each waiting run can be passed three
-times, so a stream of short runs cannot hold a full one back for ever.
+times, so a stream of short runs cannot hold a full one back for ever. A run that is stopped or replaced before its turn
+does not count.
 
 ## Options considered
 - Let the dashboard start any run: a form on that port would be a way to run code; two buttons without input are not.

@@ -186,16 +186,16 @@ func Start(ctx context.Context, o Options) error {
 		deps.Update = update.New(update.Options{Version: o.Version, Exe: o.Exe, DataDir: o.DataDir, Restart: o.Restart,
 			Logf: o.Log.Printf,
 			// Suite runs that wait stay in line for the next process (see suite.Runner.Restore); checks are not held.
-			Hold: func() { runner.Hold(true) },
-			Active: func(ctx context.Context) (int, error) {
+			Hold: runner.Hold,
+			Done: ctx.Done(),
+			Active: func(ctx context.Context) (suites, checks int, err error) {
 				runs, err := st.ActiveRuns(ctx)
-				n := runner.Busy()
 				for _, r := range runs {
 					if r.Kind == store.KindCheck {
-						n++
+						checks++
 					}
 				}
-				return n, err
+				return runner.Busy(), checks, err
 			},
 			Changed: func() { elog.Append(context.WithoutCancel(ctx), store.Event{Kind: "update.state"}) }})
 		if cfg.Update.Check {

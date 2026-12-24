@@ -132,8 +132,10 @@ func TestLeftCountsTheTestsThatWillBeRepeated(t *testing.T) {
 	if got := b.all()["r"].Left; got != 1000+1000+2000 {
 		t.Errorf("left = %d, want the test, half of its two repeats and half a stack: 4000", got)
 	}
-	b.test("r", 1, "f", "failed", now-1000, 1000, 0)
-	if got := b.all()["r"].Left; got != 2000+4000 {
-		t.Errorf("left = %d, want two repeats and a stack: 6000", got)
+	for _, status := range []string{"failed", "timedOut"} {
+		b.test("r", 1, "f", status, now-1000, 1000, 0)
+		if got := b.all()["r"].Left; got != 2000+4000 {
+			t.Errorf("%s: left = %d, want two repeats and a stack: 6000", status, got)
+		}
 	}
 }

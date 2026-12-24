@@ -126,7 +126,8 @@ type job struct {
 	done   chan struct{}
 	rank   float64 // its place in the line, as the store has it
 	first  bool
-	passed int // how many runs were put ahead of it
+	passed int    // how many runs were put ahead of it
+	over   []*job // the ones it was put ahead of
 }
 
 // stopCause is why a run was told to stop; it becomes the run's reason.
@@ -248,15 +249,11 @@ func (r *Runner) enqueue(s *Suite, id string, req Request, rank float64, first b
 		if q.running != nil && supersedeKey(q.running.req) == key {
 			running = q.running
 		}
-		kept := q.waiting[:0]
-		for _, w := range q.waiting {
-			if supersedeKey(w.req) == key {
+		for _, w := range slices.Clone(q.waiting) {
+			if supersedeKey(w.req) == key && q.remove(w) {
 				dequeued = append(dequeued, w)
-			} else {
-				kept = append(kept, w)
 			}
 		}
-		q.waiting = kept
 	}
 	q.add(j)
 	r.jobs[id] = j
@@ -302,11 +299,26 @@ func (q *suiteQueue) add(j *job) {
 	} else {
 		next := q.waiting[at].rank
 		j.rank = (max(before, next-1) + next) / 2
-		for _, w := range q.waiting[at:] {
+		j.over = slices.Clone(q.waiting[at:])
+		for _, w := range j.over {
 			w.passed++
 		}
 	}
 	q.waiting = slices.Insert(q.waiting, at, j)
+}
+
+// remove takes j off the line before its turn, if it is there. It passed nobody then.
+func (q *suiteQueue) remove(j *job) bool {
+	at := slices.Index(q.waiting, j)
+	if at < 0 {
+		return false
+	}
+	q.waiting = slices.Delete(q.waiting, at, at+1)
+	for _, w := range j.over {
+		w.passed--
+	}
+	j.over = nil
+	return true
 }
 
 // Cancel stops a queued or running run. It reports whether the run was still active.
@@ -326,12 +338,9 @@ func (r *Runner) Cancel(id string) bool {
 func (r *Runner) stopJob(j *job, cause stopCause) {
 	r.mu.Lock()
 	q := r.queues[j.suite.Name]
-	idx := slices.Index(q.waiting, j)
-	if idx >= 0 {
-		q.waiting = slices.Delete(q.waiting, idx, idx+1)
-	}
+	waited := q.remove(j)
 	r.mu.Unlock()
-	if idx >= 0 {
+	if waited {
 		r.endQueued(j, cause)
 		return
 	}
@@ -361,7 +370,7 @@ func (r *Runner) work(suite string) {
 			return
 		}
 		j := q.waiting[0]
-		q.waiting = q.waiting[1:]
+		q.waiting, j.over = q.waiting[1:], nil
 		q.running = j
 		r.mu.Unlock()
 

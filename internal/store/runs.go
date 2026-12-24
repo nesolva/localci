@@ -144,13 +144,14 @@ func (s *Store) RecentRuns(ctx context.Context, limit int, finished bool) ([]Run
 }
 
 // UsualDuration is the median time (ms) the last 10 passed runs like r took: the same suite or check with the same
-// filter. 0 when there is none, and for an affected run, whose tests depend on its diff.
+// filter. 0 when there is none, for an affected run, whose tests depend on its diff, and for an exploration, which runs no
+// tests; explorations do not count for the others either.
 func (s *Store) UsualDuration(ctx context.Context, r Run) (int64, error) {
-	if r.Affected {
+	if r.Affected || r.Trigger == "explore" {
 		return 0, nil
 	}
 	ds, err := queryAll(ctx, s.r, `SELECT finished-started FROM runs WHERE suite=? AND kind=? AND filter=? AND affected=0
-		AND state=? AND started>0 AND finished>started AND id<>? ORDER BY created DESC LIMIT 10`,
+		AND "trigger"<>'explore' AND state=? AND started>0 AND finished>started AND id<>? ORDER BY created DESC LIMIT 10`,
 		[]any{r.Suite, r.Kind, r.Filter, StatePassed, r.ID}, func(sc scanner) (d int64, err error) { return d, sc.Scan(&d) })
 	if err != nil || len(ds) == 0 {
 		return 0, err

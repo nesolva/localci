@@ -80,11 +80,15 @@ func TestUsualDurationComparesLikeWithLike(t *testing.T) {
 	put("c", StatePassed, "", 200)
 	put("d", StateFailed, "", 9000)
 	put("e", StatePassed, `--grep "pay"`, 10)
+	if err := s.PutRun(ctx, Run{ID: "x", Suite: "web", Kind: KindSuite, State: StatePassed, Trigger: "explore", Created: 1, Started: 1000, Finished: 99_000}); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		name string
 		run  Run
 		want int64
 	}{
+		{"an exploration", Run{ID: "x", Suite: "web", Kind: KindSuite, Trigger: "explore"}, 0},
 		{"the whole suite", Run{Suite: "web", Kind: KindSuite}, 200},
 		{"not itself", Run{ID: "a", Suite: "web", Kind: KindSuite}, 250},
 		{"a filter of its own", Run{Suite: "web", Kind: KindSuite, Filter: `--grep "pay"`}, 10},

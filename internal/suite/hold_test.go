@@ -41,6 +41,24 @@ func TestTheLine(t *testing.T) {
 	}
 }
 
+// A run that leaves the line before its turn passed nobody: every save of `localci watch` replaces the run that waits, and
+// the last one is still ahead.
+func TestARunThatIsReplacedPassedNobody(t *testing.T) {
+	full := &job{id: "full", rank: 101}
+	q := &suiteQueue{running: &job{id: "0", rank: 100}, waiting: []*job{full}}
+	var last *job
+	for i := range 5 * maxPassed {
+		if last != nil && !q.remove(last) {
+			t.Fatal("not in line")
+		}
+		last = &job{id: "watch", rank: float64(200 + i), first: true}
+		q.add(last)
+		if q.waiting[0] != last || full.passed != 1 || last.rank >= full.rank {
+			t.Fatalf("save %d: line = %v, passed %d", i, waiting(q.waiting...), full.passed)
+		}
+	}
+}
+
 // A held runner starts nothing. Closed, it leaves its line to the next one, with the ids, the order and the requests.
 func TestAHeldLineSurvivesTheServer(t *testing.T) {
 	f := newRig(t, fakeSuite(""), []string{"pass1", "pass2"}, 4)

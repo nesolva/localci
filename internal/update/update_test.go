@@ -150,12 +150,12 @@ func TestApplyInstallsAndRestartsOnceNoRunIsActive(t *testing.T) {
 	active.Store(2)
 	restarted := make(chan string, 1)
 	u := New(Options{Version: "0.2.2", Exe: exe, DataDir: data, Changed: func() { changes.Add(1) },
-		Hold: func() { held.Add(1) },
-		Active: func(context.Context) (int, error) {
+		Hold: func(bool) { held.Add(1) },
+		Active: func(context.Context) (int, int, error) {
 			if held.Load() != 1 {
 				t.Error("counts the runs while new ones may still start")
 			}
-			return int(active.Load()), nil
+			return int(active.Load()), 0, nil
 		},
 		Restart: func(p string) { restarted <- p }})
 	if err := u.Check(t.Context()); err != nil {
@@ -192,6 +192,80 @@ func TestApplyInstallsAndRestartsOnceNoRunIsActive(t *testing.T) {
 	}
 }
 
+// The button installs what is the latest release when it is pressed, not when the server last looked.
+func TestApplyInstallsTheLatestReleaseOfNow(t *testing.T) {
+	publish(t, "0.3.0", script("0.3.0"))
+	exe := installed(t)
+	restarted := make(chan string, 1)
+	u := New(Options{Version: "0.2.2", Exe: exe, Restart: func(p string) { restarted <- p },
+		Active: func(context.Context) (int, int, error) { return 0, 0, nil }})
+	if err := u.Check(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	publish(t, "0.2.2", script("0.2.2")) // 0.3.0 was withdrawn
+	if err := u.Apply(t.Context()); !errors.Is(err, ErrNone) || u.Status().Latest != "" {
+		t.Fatalf("Apply = %v, status %+v; want nothing to install", err, u.Status())
+	}
+	publish(t, "0.3.1", script("0.3.1"))
+	if err := u.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	<-restarted
+	if string(read(t, exe)) != script("0.3.1") {
+		t.Errorf("installed %s", read(t, exe))
+	}
+}
+
+// A server that is told to stop while the restart waits stops.
+func TestAServerToldToStopDoesNotRestart(t *testing.T) {
+	publish(t, "0.3.0", script("0.3.0"))
+	done := make(chan struct{})
+	var active atomic.Int64
+	active.Store(1)
+	counted := make(chan struct{}, 100)
+	u := New(Options{Version: "0.2.2", Exe: installed(t), Done: done, Restart: func(string) { t.Error("restarted") },
+		Active: func(context.Context) (int, int, error) { counted <- struct{}{}; return int(active.Load()), 0, nil }})
+	if err := u.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitPhase(t, u, Waiting)
+	close(done)
+	active.Store(0) // the stop cancels what runs
+	time.Sleep(idleEvery + 200*time.Millisecond)
+	if s := u.Status(); s.Phase != Waiting {
+		t.Errorf("status = %+v", s)
+	}
+}
+
+// Checks cannot be held, and a machine may always have one: the suites are let go now and then, and the restart still
+// happens with them held.
+func TestChecksDoNotHoldTheSuitesBackForEver(t *testing.T) {
+	publish(t, "0.3.0", script("0.3.0"))
+	oldHold, oldRest := holdFor, restFor
+	holdFor, restFor = 0, 0
+	t.Cleanup(func() { holdFor, restFor = oldHold, oldRest })
+	var held atomic.Bool
+	var checks atomic.Int64
+	checks.Store(1)
+	turns := make(chan bool, 100)
+	restarted := make(chan bool, 1)
+	u := New(Options{Version: "0.2.2", Exe: installed(t), Restart: func(string) { restarted <- held.Load() },
+		Hold:   func(on bool) { held.Store(on); turns <- on },
+		Active: func(context.Context) (int, int, error) { return 0, int(checks.Load()), nil }})
+	if err := u.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []bool{true, false, true, false} {
+		if got := <-turns; got != want {
+			t.Fatalf("turn %d: held = %v", i, got)
+		}
+	}
+	checks.Store(0)
+	if !<-restarted {
+		t.Error("restarted while a suite could start")
+	}
+}
+
 // Whatever is wrong with a release, the binary that works stays, and the dashboard can say why and offer to try again.
 func TestAReleaseThatDoesNotHoldIsNotInstalled(t *testing.T) {
 	for name, spoil := range map[string]func(map[string][]byte){
@@ -218,7 +292,7 @@ func staysPut(t *testing.T) {
 	t.Helper()
 	exe := installed(t)
 	u := New(Options{Version: "0.2.2", Exe: exe, Restart: func(string) { t.Error("restarted") },
-		Active: func(context.Context) (int, error) { return 0, nil }})
+		Active: func(context.Context) (int, int, error) { return 0, 0, nil }})
 	if err := u.Apply(t.Context()); err != nil {
 		t.Fatal(err)
 	}
