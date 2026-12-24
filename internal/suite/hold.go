@@ -8,10 +8,10 @@ import (
 )
 
 // Hold stops runs from starting while on: the ones that run go on, new ones wait in line. It is what lets a busy server
-// restart for an update.
+// restart for an update. From the first time on, Close leaves the runs that wait to the next server, held or not.
 func (r *Runner) Hold(on bool) {
 	r.mu.Lock()
-	r.held = on
+	r.held, r.parks = on, r.parks || on
 	var start []string
 	for name, q := range r.queues {
 		if !on && !q.working && len(q.waiting) > 0 {

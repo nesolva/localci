@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/nesolva/localci/internal/store"
 )
@@ -152,5 +153,32 @@ func TestStoredFilterOfManyFiles(t *testing.T) {
 	}
 	if got := storedFilter(Filter{Files: []string{"a"}}); got != "a" {
 		t.Errorf("a short one = %q", got)
+	}
+}
+
+// Runs that were let go for a while, because the restart has to wait, still survive it.
+func TestALineThatWasLetGoSurvivesTheServer(t *testing.T) {
+	f := newRig(t, fakeSuite(""), []string{"pass1"}, 4)
+	f.r.Hold(true)
+	f.r.Hold(false)
+	var ids []string
+	for range 2 {
+		id, err := f.r.Submit(Request{Suite: "e2e", Trigger: "manual"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	for f.r.Busy() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	f.r.Close()
+	for i, want := range []string{store.StateCancelled, store.StateQueued} {
+		if run, _ := f.st.Run(t.Context(), ids[i]); run.State != want {
+			t.Errorf("run %d is %s, want %s", i, run.State, want)
+		}
+	}
+	if left, _ := f.st.Parked(t.Context()); len(left) != 1 {
+		t.Errorf("parked: %v", left)
 	}
 }

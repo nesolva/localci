@@ -109,7 +109,8 @@ type Runner struct {
 
 	affector Affector
 
-	held bool // no run starts: the server is about to restart
+	held  bool // no run starts: the server is about to restart
+	parks bool // it was held once: a restart is to come, and what waits then is for the next server
 }
 
 type suiteQueue struct {
@@ -418,13 +419,13 @@ func (r *Runner) Wait(ctx context.Context, id string) (store.Run, error) {
 	return r.d.Store.Run(ctx, id)
 }
 
-// Close cancels every run and waits until they have torn down. While the runner is held the runs that wait are parked
+// Close cancels every run and waits until they have torn down. Once the runner was held the runs that wait are parked
 // instead: the next one takes them up (see Restore).
 func (r *Runner) Close() {
 	r.mu.Lock()
 	var all, parked []*job
 	for _, q := range r.queues {
-		if !r.held {
+		if !r.parks {
 			break
 		}
 		kept := q.waiting[:0]
