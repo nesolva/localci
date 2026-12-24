@@ -1,5 +1,5 @@
 // The DAG page: clicking a flow lights its steps in the timeline below and the edges that touch it. The page is
-// re-rendered by the live script whenever an event arrives, so the choice is kept here and applied again after each swap.
+// re-rendered by the live script whenever an event arrives, so the choice is kept here and applied again after each refresh.
 (function () {
   "use strict";
   var live = document.querySelector("[data-live]");
@@ -38,7 +38,6 @@
     var n = b && b.closest(".node[data-key]");
     if (n) pick(n);
   });
-  // Only children are watched, and apply() changes attributes only, so it cannot trigger itself.
-  new MutationObserver(apply).observe(live, { childList: true });
+  live.addEventListener("localci:refreshed", apply);
   apply();
 })();

@@ -84,3 +84,45 @@ func TestPlanDiffsAgainstTheMergeBaseAndAgesTheMapOnTheBase(t *testing.T) {
 		t.Fatalf("plan = %+v (%s), want every test: the map is %d commits behind", plan, sel.Reason, MaxAge+2)
 	}
 }
+
+// Playwright lists specs relative to its testDir, the diff names them from the root of the repository. An edited spec is
+// that spec; a name that could be two files is not guessed, and every test runs.
+func TestPlanFindsAnEditedSpecUnderTheTestDirectory(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name  string
+		files []string
+		all   bool
+	}{
+		{"one test directory", []string{"e2e/cart.spec.ts", "e2e/pay.spec.ts", "unit/pay.spec.ts"}, false},
+		{"two candidates", []string{"e2e/cart.spec.ts", "e2e/pay.spec.ts", "old/cart.spec.ts", "old/pay.spec.ts"}, true},
+	} {
+		src := t.TempDir()
+		gitIn(t, src, "init", "-q", "-b", "main")
+		var base string
+		for _, f := range c.files {
+			base = commitFile(t, src, f)
+		}
+		gitIn(t, src, "checkout", "-q", "-b", "feat")
+		os.WriteFile(filepath.Join(src, "e2e/pay.spec.ts"), []byte("edited\n"), 0o644)
+		gitIn(t, src, "commit", "-qam", "edit")
+		head := gitIn(t, src, "rev-parse", "HEAD")
+		gitIn(t, src, "checkout", "-q", "main")
+		m, err := exec.EnsureMirror(ctx, t.TempDir(), shop, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, st := newPlanner(t)
+		commits := map[string]string{shop: base}
+		st.PutCoverage(ctx, "e2e", []store.CoverageEntry{{Test: "t-cart", Files: []string{shop + ":public/cart.js"}, Commits: commits},
+			{Test: "t-pay", Files: []string{shop + ":public/pay.js"}, Commits: commits}}, nil)
+		plan, err := p.Plan(ctx, suite.PlanInput{Run: "1", Suite: testSuite(), Repos: map[string]suite.RepoState{shop: {Mirror: m, Head: head}},
+			Tests: []suite.TestRef{{ID: "t-cart", File: "cart.spec.ts"}, {ID: "t-pay", File: "pay.spec.ts"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.All != c.all || !c.all && (len(plan.IDs) != 1 || plan.IDs[0] != "t-pay") {
+			t.Errorf("%s: plan = %+v %s", c.name, plan, plan.Detail)
+		}
+	}
+}

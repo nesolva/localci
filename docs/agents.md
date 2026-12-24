@@ -55,15 +55,33 @@ the screenshot and trace.
 | `localci run --checks --wait` | the pull-request checks of this checkout |
 | `localci triage <id> --apply` | applies a proposed selector fix to the working tree; never commits |
 | `localci findings` | what the [nightly exploratory agent](explore.md) found |
-| `localci status`, `queue`, `runs`, `logs`, `eta`, `wait` | what is running and how runs ended |
+| `localci status`, `queue`, `runs`, `logs`, `eta`, `wait` | what is running, for whom, how long still, and how runs ended |
+| `localci show <id>` while it runs | the test every shard is on, and how long it usually takes |
+| `localci cancel <id>` | stops a run that waits or runs |
+| `localci compare [<older>] <id>` | what broke, was fixed, got slower or faster since the older run (default: the one before it that ran the same tests) |
+| `localci trends` | each suite week by week, and the run and commits since which it is slower |
+| `localci runs --by ana --state failed` | runs of one person; also `--branch` and `--suite` |
+
+`localci watch` is for people: it stays open and [runs the affected tests on every save](suites.md#watch). An agent runs
+`localci run --affected --wait` when it is ready to know.
+
+A run of only what failed goes ahead of the runs of its suite that wait; `localci run --first` asks the same for any other.
+[The order of the queue](suites.md#the-order-of-the-queue) says how far that goes.
 
 Every list but `map`'s stops at 10 lines and says how to see more. Add `--json` for one JSON object per line with fixed field
 names, and `--since <cursor>` to see only what is new.
 
+## Whose run it is
+
+Several agents and people can share one localci. A run carries who asked for it, so nobody has to guess: your user name
+and, when the command was typed by an agent that marks its commands (Claude Code, Codex, Cursor, Gemini CLI), its name,
+such as `ana (claude-code)`. `--by <text>` or `$LOCALCI_BY` say something else, and an agent without a mark can set
+`$AI_AGENT` to its name. The label stays on this machine and grants nothing.
+
 ## What the agent may do on its own
 
-The skill tells the agent to start a run, read it and fix the code or test that is wrong. It does not start
-`localci serve` in the background unless asked, never edits a test only to make it pass, and never applies a proposed
+The skill tells the agent to start a run, read it and fix the code or test that is wrong. It cancels only
+runs it started. It does not start `localci serve` in the background unless asked, never edits a test only to make it pass, and never applies a proposed
 patch it has not read. `triage --apply` refuses a different checkout and a pull request from a fork.
 
 ## Setting up a new repository

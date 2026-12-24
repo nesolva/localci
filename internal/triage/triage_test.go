@@ -34,6 +34,12 @@ func TestClassify(t *testing.T) {
 			class: TestBug, inLines: "Place order",
 		},
 		{
+			name: "a missing browser is infrastructure and says how to install it",
+			in: Input{Attempts: []Attempt{failed(report.Failure{
+				Message: "Error: browserType.launch: Executable doesn't exist at /home/ana/.cache/ms-playwright/chrome"})}},
+			class: Infrastructure, inLines: "npx playwright install",
+		},
+		{
 			name: "assertion with a 5xx is a product bug",
 			in: Input{Attempts: []Attempt{failed(report.Failure{
 				Message:  "expect(locator).toHaveText(expected)",

@@ -87,7 +87,7 @@ func (ex *execution) setupDB() error {
 			return err
 		}
 		if !res.OK() {
-			return fmt.Errorf("exit %d: %s", res.ExitCode, strings.Join(tail(log, 8), "\n"))
+			return fmt.Errorf("exit %d: %s", res.ExitCode, failureTail(log))
 		}
 		return nil
 	}

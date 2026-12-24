@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ import (
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/store"
 	"github.com/nesolva/localci/internal/suite"
+	"github.com/nesolva/localci/internal/update"
 )
 
 // Options start a whole localci: the server, the runners and the pull request watcher.
@@ -55,6 +57,11 @@ type Options struct {
 	// Shared is the account through which every localci on this machine shares its capacity (see sched.WithShared);
 	// nil shares nothing.
 	Shared *state.Account
+	// Version is the localci that runs, Exe its executable, and Restart what replaces this process by a newer one
+	// (it ends ctx). A nil Restart, or a version that is not a release, offers no updates.
+	Version string
+	Exe     string
+	Restart func(path string)
 }
 
 // Start serves until ctx is done: runs suites and checks, watches the configured repositories, and answers the API
@@ -174,6 +181,27 @@ func Start(ctx context.Context, o Options) error {
 	deps := Deps{Explore: ex, ExploreCtx: ctx, Store: st, Bus: bus, Suites: runner, Checks: cr, Sched: sc, Config: o.Reload,
 		Machine: o.Machine, DataDir: o.DataDir, Token: token, Socket: sockPath,
 		WorkerCert: wcert, WorkerFingerprint: wfp, WorkerListen: cfg.Server.Listen, Workers: hub}
+	deps.Version = o.Version
+	if o.Restart != nil {
+		deps.Update = update.New(update.Options{Version: o.Version, Exe: o.Exe, DataDir: o.DataDir, Restart: o.Restart,
+			Logf: o.Log.Printf,
+			// Suite runs that wait stay in line for the next process (see suite.Runner.Restore); checks are not held.
+			Hold: runner.Hold,
+			Done: ctx.Done(),
+			Active: func(ctx context.Context) (suites, checks int, err error) {
+				runs, err := st.ActiveRuns(ctx)
+				for _, r := range runs {
+					if r.Kind == store.KindCheck {
+						checks++
+					}
+				}
+				return runner.Busy(), checks, err
+			},
+			Changed: func() { elog.Append(context.WithoutCancel(ctx), store.Event{Kind: "update.state"}) }})
+		if cfg.Update.Check {
+			go deps.Update.Watch(ctx)
+		}
+	}
 	for _, su := range suites {
 		deps.GitRepos = append(deps.GitRepos, su.Repos...)
 	}
@@ -183,7 +211,25 @@ func Start(ctx context.Context, o Options) error {
 	if d != nil {
 		deps.Report = func(run, name string, heads []forge.Head, since int64) { go d.report(ctx, run, name, heads, since) }
 	}
+	since, _ := st.LastSeq(ctx)
+	back, dropped, err := runner.Restore(ctx)
+	if err != nil {
+		return fmt.Errorf("runs that waited for the restart: %w", err)
+	}
+	for _, r := range dropped {
+		o.Log.Printf("run %s: %s", r.ID, r.Reason)
+		postEnded(ctx, fg, r, r.Reason, o.Log)
+	}
+	for _, r := range back {
+		o.Log.Printf("run %s of suite %s is back in line", r.ID, r.Suite)
+		if deps.Report != nil {
+			reportSuite(deps.Report, r.ID, r.Request, since)
+		}
+	}
 	srv := New(deps)
+	if o.Notifier != nil && slices.Contains(cfg.Notify.On, "slow") {
+		go notify.WatchSlow(ctx, st, o.Notifier, url, o.Log.Printf)
+	}
 	if o.Notifier != nil {
 		go notify.Watch(ctx, st, bus, cfg.Notify.On, o.Notifier, url, o.Log.Printf)
 	}
@@ -231,17 +277,21 @@ func withErrors(o forge.Options, lg *log.Logger) forge.Options {
 // restartReason is why a run a previous process left unfinished ends, on the run and on its pull request.
 const restartReason = "localci restarted"
 
-// cancelLeftovers marks runs a previous process never finished as cancelled, so nothing shows as running that is
-// not: it appends the run.state event (followers and the dashboard learn from events) and, for a run on a pull
-// request, posts a final status so the pull request does not stay pending. fg may be nil. Pull requests are run
-// again by their next push or label.
+// cancelLeftovers marks runs a previous process never finished as cancelled, so nothing shows as running that is not. The
+// ones parked for this process go on and are left alone. It appends the run.state event (followers and the dashboard
+// learn from events) and, for a run on a pull request, posts a final status so the pull request does not stay pending.
+// fg may be nil. Pull requests are run again by their next push or label.
 func cancelLeftovers(ctx context.Context, st *store.Store, elog *event.Log, fg forge.Forge, lg *log.Logger) error {
 	runs, err := st.Runs(ctx, 0)
 	if err != nil {
 		return err
 	}
+	parked, err := st.Parked(ctx)
+	if err != nil {
+		return err
+	}
 	for _, r := range runs {
-		if store.Terminal(r.State) {
+		if store.Terminal(r.State) || slices.ContainsFunc(parked, func(p store.Run) bool { return p.ID == r.ID }) {
 			continue
 		}
 		if state, reason, ok := loggedEnd(ctx, st, r.ID); ok {
@@ -258,21 +308,22 @@ func cancelLeftovers(ctx context.Context, st *store.Store, elog *event.Log, fg f
 		if _, err := elog.Append(ctx, store.Event{Run: r.ID, Kind: "run.state", Data: data}); err != nil {
 			return err
 		}
-		if fg == nil {
-			continue
-		}
-		var heads []forge.Head
-		if json.Unmarshal(r.Heads, &heads) != nil {
-			continue
-		}
-		sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := forge.SetStatuses(sctx, fg, heads, forge.Status{Suite: suite.StatusName(r.Suite, r.Affected), State: forge.StateError, Description: restartReason})
-		cancel()
-		if err != nil {
-			lg.Printf("status of run %s: %v", r.ID, err)
-		}
+		postEnded(ctx, fg, r, restartReason, lg)
 	}
 	return nil
+}
+
+// postEnded says on the heads of a run a past server left that it will not end, so that its status does not stay pending.
+func postEnded(ctx context.Context, fg forge.Forge, r store.Run, reason string, lg *log.Logger) {
+	var heads []forge.Head
+	if fg == nil || json.Unmarshal(r.Heads, &heads) != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := forge.SetStatuses(ctx, fg, heads, forge.Status{Suite: suite.StatusName(r.Suite, r.Affected), State: forge.StateError, Description: reason}); err != nil {
+		lg.Printf("status of run %s: %v", r.ID, err)
+	}
 }
 
 // loggedEnd returns the terminal state a run's event log records, if any.

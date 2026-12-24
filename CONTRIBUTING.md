@@ -48,6 +48,12 @@ when it drifts.
 - A change a user can see updates the docs and, when it touches the agent loop, the skill.
 - Fixtures, examples and tests use made-up names (`acme/shop`), never real companies, people or paths.
 
+## License of your contribution
+
+localci is free for noncommercial use and sold under a [commercial license](COMMERCIAL.md) for the rest. By opening a pull
+request you say that the contribution is yours to give, and you let Nesolva distribute it under both, and under any later
+license of localci.
+
 ## Releases
 
 Releases are cut by the maintainer; contributors do not publish anything. You can check that a release is the one the

@@ -8,6 +8,10 @@
   the fallback ([decision 0002](../docs/decisions/0002-wait-decides-on-the-run-events-only-wake-it.md)).
 - The default listing never fetches from the registry
   ([decision 0003](../docs/decisions/0003-default-listing-never-fetches.md)).
+- The dashboard's TCP port takes three writes, from its own pages only: `POST /update`, which installs nothing but the
+  maintainer's latest signed release ([decision 0004](../docs/decisions/0004-update-from-the-dashboard.md)), and
+  `POST /runs/<id>/cancel` and `/retry`, which stop or repeat a run and take no other input
+  ([decision 0005](../docs/decisions/0005-stop-and-repeat-from-the-dashboard.md)).
 
 ## Accepted risks (not findings)
 - The sample `examples/acme-shop` keeps its tax rate in one file shared by every instance on the machine, on purpose: a

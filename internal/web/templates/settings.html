@@ -1,6 +1,7 @@
 {{define "body"}}
 <section class="page narrow">
   <h1 class="title">Settings</h1>
+  {{with version}}<p class="muted">localci {{.}}</p>{{end}}
   <section class="capacity">
     <div class="cap"><span class="big">{{.CheckInUse}}<small>/{{.CheckSlots}}</small></span><span class="muted">check slots in use</span></div>
     <div class="cap"><span class="big">{{.JobInUse}}<small>/{{.JobSlots}}</small></span><span class="muted">suite jobs in use</span></div>

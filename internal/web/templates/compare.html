@@ -1,0 +1,26 @@
+{{define "body"}}
+<section class="page">
+  <div class="crumb"><a href="/runs">Runs</a> / Compare</div>
+  {{if .Problem}}<h1 class="title">Nothing to compare</h1><p class="muted">{{.Problem}}</p>
+  {{else}}
+  <h1 class="title">{{.To.Suite}}: what changed</h1>
+  <div class="versus">
+    {{template "side" .From}}
+    {{template "side" .To}}
+  </div>
+  {{range $l := .Lists}}
+  <h2 class="sub">{{len .Tests}} {{.Name}}</h2>
+  <ul class="rows">
+  {{range .Tests}}
+    <li class="row{{if not $l.Bad}} quiet{{end}}">{{if $l.Bad}}<i class="dot s-failed" aria-hidden="true"></i>{{end}}
+      <a class="grow" href="/runs/{{$l.Run}}/tests/{{seg .ID}}"><b>{{.Title}}</b><span class="msg">{{.File}}</span></a>
+      {{if .Is}}<span class="when"><span class="num{{if .Slow}} warn-text{{end}}">{{.Is}}</span><span class="muted small">was {{.Was}}</span></span>{{end}}</li>
+  {{end}}
+  </ul>
+  {{end}}
+  <p class="muted summary">{{if .Lists}}{{if .Same}}{{.Same}} more ended the same.{{end}}{{else}}All {{.Same}} tests ended the same, and none took much longer or less.{{end}}</p>
+  {{end}}
+</section>
+{{end}}
+
+{{define "side"}}<a href="/runs/{{.ID}}"><span><b>#{{short .ID}}</b> <span class="pill s-{{.State}}">{{.State}}</span></span>{{template "label" .}}<span class="muted small">{{.Duration}}{{if .Outcome}} · {{.Outcome}}{{end}}{{if .Finished}} · {{ago .Finished}}{{end}}</span></a>{{end}}

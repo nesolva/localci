@@ -389,6 +389,9 @@ func (ex *execution) run() error {
 	if len(ids) == 0 {
 		return nil
 	}
+	if err := d.Store.PlanTests(ex.bg, ex.plannedTests()); err != nil {
+		return err
+	}
 
 	// The shards need the machine: give back the preparation slot first so waiting never holds capacity.
 	if !s.Exclusive {
@@ -503,7 +506,7 @@ func (ex *execution) listTests() ([]listedTest, error) {
 		if ex.ctx.Err() != nil {
 			return nil, ex.ctx.Err()
 		}
-		return nil, fmt.Errorf("listing tests failed (exit %d): %s", res.ExitCode, strings.Join(tail(log, 8), "\n"))
+		return nil, fmt.Errorf("listing tests failed (exit %d): %s", res.ExitCode, failureTail(log))
 	}
 	var out []listedTest
 	seen := map[string]bool{}
@@ -707,6 +710,48 @@ func readLines(path string) []string {
 		return nil
 	}
 	return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+}
+
+// plannedTests is the layout as rows of the store: every test queued on the shard that is to run it, 0 for the serial
+// group.
+func (ex *execution) plannedTests() []store.Test {
+	var out []store.Test
+	add := func(n int, ids []shard.TestID) {
+		for _, id := range ids {
+			t := ex.tests[string(id)]
+			out = append(out, store.Test{Run: ex.id, Shard: n, ID: string(id), File: t.File, Title: t.Title, Line: t.Line})
+		}
+	}
+	for i, ids := range ex.layout.Shards {
+		add(i+1, ids)
+	}
+	add(0, ex.layout.Serial)
+	return out
+}
+
+var (
+	errorLine  = regexp.MustCompile(`(?i)\berror\b|\bfatal\b|cannot find|not found|no such file`)
+	stackFrame = regexp.MustCompile(`^\s*at .+[:)]`)
+)
+
+// failureTail is what a failed command said, for a reason of a few lines: from the first error in the end of its log,
+// without stack frames, which would push the error itself out, and its last lines, for the first one may have been
+// harmless. With no error in sight it is the last lines.
+func failureTail(path string) string {
+	var lines []string
+	for _, l := range tail(path, 60) {
+		if strings.TrimSpace(l) != "" && !stackFrame.MatchString(l) {
+			lines = append(lines, l)
+		}
+	}
+	const most, last = 8, 3
+	end := max(len(lines)-most, 0)
+	if i := slices.IndexFunc(lines, errorLine.MatchString); i >= 0 && i < end {
+		lines = slices.Concat(lines[i:i+most-last], []string{"…"}, lines[len(lines)-last:])
+	} else {
+		lines = lines[max(i, end):]
+	}
+	return strings.Join(lines, "\n")
 }
 
 func tail(path string, n int) []string {

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/nesolva/localci/internal/capacity"
@@ -66,7 +67,18 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return die(stderr, "localci:", exitInfra, err)
 	}
+	// Read now: once an update has replaced the file, the system may no longer know this process's executable by name.
+	exe, _ := os.Executable()
+	var next atomic.Pointer[string] // the executable to go on as, once an update asks for it
 	err = server.Start(ctx, server.Options{
+		Version: versionString(),
+		Exe:     exe,
+		Restart: func(path string) {
+			if ctx.Err() == nil { // told to stop meanwhile, it stops
+				next.Store(&path)
+				stop()
+			}
+		},
 		Config:   eff,
 		DataDir:  *dataDir,
 		Machine:  machine,
@@ -81,6 +93,11 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	})
 	if err != nil {
 		return die(stderr, "localci:", exitInfra, err)
+	}
+	if path := next.Load(); path != nil {
+		unlock()
+		// The same process goes on as the new version: a service manager sees no exit, and a terminal keeps its job.
+		return die(stderr, "localci: restart after the update:", exitInfra, syscall.Exec(*path, os.Args, os.Environ()))
 	}
 	return exitOK
 }

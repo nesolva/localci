@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -11,7 +13,7 @@ import (
 // ErrNotFound is returned when a run does not exist.
 var ErrNotFound = errors.New("store: not found")
 
-const runCols = `id, suite, kind, heads, "trigger", requested_by, state, reason, created, started, finished, fork, affected, infra, outcome`
+const runCols = `id, suite, kind, heads, "trigger", requested_by, state, reason, created, started, finished, fork, affected, infra, outcome, filter, rank`
 
 type scanner interface{ Scan(...any) error }
 
@@ -37,7 +39,7 @@ func scanRun(sc scanner) (Run, error) {
 	var r Run
 	var heads sql.NullString
 	err := sc.Scan(&r.ID, &r.Suite, &r.Kind, &heads, &r.Trigger, &r.RequestedBy, &r.State, &r.Reason,
-		&r.Created, &r.Started, &r.Finished, &r.Fork, &r.Affected, &r.Infra, &r.Outcome)
+		&r.Created, &r.Started, &r.Finished, &r.Fork, &r.Affected, &r.Infra, &r.Outcome, &r.Filter, &r.Rank)
 	if heads.Valid {
 		r.Heads = []byte(heads.String)
 	}
@@ -45,19 +47,28 @@ func scanRun(sc scanner) (Run, error) {
 }
 
 // PutRun inserts or replaces a run (Created defaults to now), then applies the retention policy.
-func (s *Store) PutRun(ctx context.Context, r Run) error {
+func (s *Store) PutRun(ctx context.Context, r Run) error { return s.PutAsked(ctx, r, nil) }
+
+// PutAsked is PutRun that also keeps what the run was asked for (see PutRequest): both, or neither.
+func (s *Store) PutAsked(ctx context.Context, r Run, request json.RawMessage) error {
 	if r.Created == 0 {
 		r.Created = nowMS()
 	}
+	if r.Rank == 0 {
+		r.Rank = float64(r.Created)
+	}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO runs(`+runCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		_, err := tx.ExecContext(ctx, `INSERT INTO runs(`+runCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET suite=excluded.suite, kind=excluded.kind, heads=excluded.heads,
 			"trigger"=excluded."trigger", requested_by=excluded.requested_by, state=excluded.state,
 			reason=excluded.reason, created=excluded.created, started=excluded.started, finished=excluded.finished,
-			fork=excluded.fork, affected=excluded.affected, infra=excluded.infra, outcome=excluded.outcome`,
+			fork=excluded.fork, affected=excluded.affected, infra=excluded.infra, outcome=excluded.outcome, filter=excluded.filter`,
 			r.ID, r.Suite, r.Kind, nullJSON(r.Heads), r.Trigger, r.RequestedBy, r.State, r.Reason,
-			r.Created, r.Started, r.Finished, r.Fork, r.Affected, r.Infra, r.Outcome)
-		return err
+			r.Created, r.Started, r.Finished, r.Fork, r.Affected, r.Infra, r.Outcome, r.Filter, r.Rank)
+		if err != nil || request == nil {
+			return err
+		}
+		return putRequest(ctx, tx, r.ID, request)
 	})
 	if err != nil {
 		return err
@@ -75,17 +86,22 @@ func (s *Store) SetRunState(ctx context.Context, id, state, reason string) error
 // sees the final state sees the code too.
 func (s *Store) SetRunOutcome(ctx context.Context, id, state, reason, outcome string) error {
 	now := nowMS()
-	res, err := s.w.ExecContext(ctx, `UPDATE runs SET state=?, reason=?, outcome=?,
-		started = CASE WHEN ?=? AND started=0 THEN ? ELSE started END,
-		finished = CASE WHEN ? AND finished=0 THEN ? ELSE finished END WHERE id=?`,
-		state, reason, outcome, state, StateRunning, now, Terminal(state), now, id)
-	if err != nil {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE runs SET state=?, reason=?, outcome=?,
+			started = CASE WHEN ?=? AND started=0 THEN ? ELSE started END,
+			finished = CASE WHEN ? AND finished=0 THEN ? ELSE finished END WHERE id=?`,
+			state, reason, outcome, state, StateRunning, now, Terminal(state), now, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		if Terminal(state) { // what was planned and never began did not run
+			_, err = tx.ExecContext(ctx, `DELETE FROM tests WHERE run=? AND status=?`, id, TestQueued)
+		}
 		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	})
 }
 
 // SetRunInfra records why a run is an infrastructure failure. The first reason stays: it reports whether it was
@@ -117,6 +133,40 @@ func (s *Store) Runs(ctx context.Context, since int64) ([]Run, error) {
 		args = append(args, since)
 	}
 	return queryAll(ctx, s.r, q+` ORDER BY created DESC, rowid DESC`, args, scanRun)
+}
+
+// ActiveRuns returns the runs that are queued, preparing or running, in the order they get their turn. It costs the same
+// however long the history is.
+func (s *Store) ActiveRuns(ctx context.Context) ([]Run, error) {
+	return queryAll(ctx, s.r, `SELECT `+runCols+` FROM runs WHERE state IN (?,?,?) ORDER BY rank, created, rowid`,
+		[]any{StateQueued, StatePreparing, StateRunning}, scanRun)
+}
+
+// RecentRuns returns the newest `limit` runs, newest first, finished ones only when finished is set.
+func (s *Store) RecentRuns(ctx context.Context, limit int, finished bool) ([]Run, error) {
+	q, args := `SELECT `+runCols+` FROM runs`, []any{}
+	if finished {
+		q += ` WHERE state NOT IN (?,?,?)`
+		args = append(args, StateQueued, StatePreparing, StateRunning)
+	}
+	return queryAll(ctx, s.r, q+` ORDER BY created DESC, rowid DESC LIMIT ?`, append(args, limit), scanRun)
+}
+
+// UsualDuration is the median time (ms) the last 10 passed runs like r took: the same suite or check with the same
+// filter. 0 when there is none, for an affected run, whose tests depend on its diff, and for an exploration, which runs no
+// tests; explorations do not count for the others either.
+func (s *Store) UsualDuration(ctx context.Context, r Run) (int64, error) {
+	if r.Affected || r.Trigger == "explore" {
+		return 0, nil
+	}
+	ds, err := queryAll(ctx, s.r, `SELECT finished-started FROM runs WHERE suite=? AND kind=? AND filter=? AND affected=0
+		AND "trigger"<>'explore' AND state=? AND started>0 AND finished>started AND id<>? ORDER BY created DESC LIMIT 10`,
+		[]any{r.Suite, r.Kind, r.Filter, StatePassed, r.ID}, func(sc scanner) (d int64, err error) { return d, sc.Scan(&d) })
+	if err != nil || len(ds) == 0 {
+		return 0, err
+	}
+	slices.Sort(ds)
+	return (ds[(len(ds)-1)/2] + ds[len(ds)/2]) / 2, nil
 }
 
 // RecoverStale marks runs a crash left preparing or running as queued again and returns them. Call it once at
@@ -166,15 +216,36 @@ func (s *Store) Shards(ctx context.Context, run string) ([]Shard, error) {
 		})
 }
 
-// PutTest inserts or replaces one attempt of a test (keyed by run, test id and retry).
+// PlanTests records the tests a run is about to start as queued on their shards, so a reader knows what is still to
+// come. A row left by an earlier life of the run starts over.
+func (s *Store) PlanTests(ctx context.Context, tests []Test) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		st, err := tx.PrepareContext(ctx, `INSERT INTO tests(run,shard,test,file,title,line,status) VALUES(?,?,?,?,?,?,?)
+			ON CONFLICT(run,test,retry) DO UPDATE SET shard=excluded.shard, status=excluded.status, ms=0, started=0,
+			failure=NULL, class='', evidence=NULL`)
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		for _, t := range tests {
+			if _, err := st.ExecContext(ctx, t.Run, t.Shard, t.ID, t.File, t.Title, t.Line, TestQueued); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// PutTest inserts or replaces one attempt of a test (keyed by run, test id and retry). Started stays as it was when t
+// does not say it.
 func (s *Store) PutTest(ctx context.Context, t Test) error {
-	_, err := s.w.ExecContext(ctx, `INSERT INTO tests(run,shard,test,file,title,line,status,ms,retry,failure,class,evidence)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.w.ExecContext(ctx, `INSERT INTO tests(run,shard,test,file,title,line,status,ms,retry,failure,class,evidence,started)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(run,test,retry) DO UPDATE SET shard=excluded.shard, file=excluded.file, title=excluded.title,
 		line=excluded.line, status=excluded.status, ms=excluded.ms, failure=excluded.failure, class=excluded.class,
-		evidence=excluded.evidence`,
+		evidence=excluded.evidence, started=CASE WHEN excluded.started>0 THEN excluded.started ELSE started END`,
 		t.Run, t.Shard, t.ID, t.File, t.Title, t.Line, t.Status, t.MS, t.Retry, nullJSON(t.Failure), t.Class,
-		nullJSON(t.Evidence))
+		nullJSON(t.Evidence), t.Started)
 	return err
 }
 

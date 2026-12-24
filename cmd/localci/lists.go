@@ -6,15 +6,20 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nesolva/localci/internal/server"
 )
 
 func init() {
 	register("runs", "recent runs, newest first", true,
-		agent("runs", "[--all] [--since seq|30m] [--flaky]", func(fs *flag.FlagSet) {
+		agent("runs", "[--all] [--by who] [--branch b] [--state s] [--suite s] [--since seq|30m] [--flaky]", func(fs *flag.FlagSet) {
 			fs.Bool("all", false, "every run, not the first 10")
 			fs.Bool("flaky", false, "instead of runs: the tests that failed and then passed, with how many runs in the last 30 days")
+			fs.String("by", "", "only runs asked for by somebody whose name has this text")
+			fs.String("branch", "", "only runs of a branch whose name has this text")
+			fs.String("state", "", "only runs that are active, passed, failed, cancelled or reused")
+			fs.String("suite", "", "only runs of this suite or check")
 			fs.String("since", "", "only runs touched since this event number or this long ago (30m); ends with `cursor <seq>`")
 		}, cmdRuns))
 	register("queue", "what is running or waiting", true,
@@ -64,6 +69,11 @@ func cmdRuns(e *env, _ []string) int {
 	q := url.Values{"limit": {strconv.Itoa(limit)}}
 	if since != "" {
 		q.Set("since", since)
+	}
+	for _, name := range []string{"by", "branch", "state", "suite"} {
+		if v := e.fs.Lookup(name).Value.String(); v != "" {
+			q.Set(name, v)
+		}
 	}
 	var l server.RunList
 	if err := e.c.get("/api/runs?"+q.Encode(), &l); err != nil {
@@ -242,6 +252,13 @@ func cmdStatus(e *env, _ []string) int {
 	return exitOK
 }
 
+func usualText(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	return " · usually " + fmtDur(time.Duration(ms)*time.Millisecond)
+}
+
 func cmdETA(e *env, ids []string) int {
 	if len(ids) == 0 {
 		fmt.Fprintln(e.err, "usage: localci eta <id…>")
@@ -257,15 +274,18 @@ func cmdETA(e *env, ids []string) int {
 				Run   string `json:"run"`
 				State string `json:"state"`
 				ETAMS int64  `json:"eta_ms"`
-			}{r.ID, r.State, r.ETAMS})
+				// StartsInMS is the part of it spent waiting; UsualMS what a run like this takes.
+				StartsInMS int64 `json:"starts_in_ms,omitempty"`
+				UsualMS    int64 `json:"usual_ms,omitempty"`
+			}{r.ID, r.State, r.ETAMS, r.StartsInMS, r.UsualMS})
 			continue
 		}
 		switch {
 		case r.State == "queued" || r.State == "preparing" || r.State == "running":
 			if r.ETAMS > 0 {
-				fmt.Fprintf(e.out, "#%s %s · %s left\n", r.ID, r.State, fmtETA(r.ETAMS))
+				fmt.Fprintf(e.out, "#%s %s · %s left%s%s\n", r.ID, r.State, fmtETA(r.ETAMS), startsText(r.Run), usualText(r.UsualMS))
 			} else {
-				fmt.Fprintf(e.out, "#%s %s · no estimate yet\n", r.ID, r.State)
+				fmt.Fprintf(e.out, "#%s %s · no estimate yet%s\n", r.ID, r.State, startsText(r.Run))
 			}
 		default:
 			fmt.Fprintln(e.out, finishedLine(r.Run, false))

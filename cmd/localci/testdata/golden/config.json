@@ -75,7 +75,8 @@
       "source": "default",
       "value": [
         "failed",
-        "passed"
+        "passed",
+        "slow"
       ]
     }
   },
@@ -118,6 +119,12 @@
           "run": "make e2e"
         }
       }
+    }
+  },
+  "update": {
+    "check": {
+      "source": "default",
+      "value": true
     }
   },
   "version": {

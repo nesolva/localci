@@ -399,7 +399,15 @@ func (ex *execution) runAlone() error {
 	if len(serial) == 0 && len(failed) == 0 && len(probes) == 0 {
 		return nil
 	}
+	// The shard's log is the one its first command writes.
 	log := filepath.Join(ex.logDir, "shard-0.log")
+	switch {
+	case len(serial) > 0:
+	case len(failed) > 0:
+		log = filepath.Join(ex.logDir, "shard-0.rerun1.log")
+	default:
+		log = filepath.Join(ex.logDir, "shard-0.probe.log")
+	}
 	all := append(append(slices.Clone(serial), failed...), probes...)
 	ex.putShard(0, store.StateRunning, log, sched.Cost{}, 0)
 	e, err := ex.openEnv(ex.ctx, 0, all)

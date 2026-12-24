@@ -9,12 +9,14 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/nesolva/localci/internal/estimate"
 	"github.com/nesolva/localci/internal/event"
 	"github.com/nesolva/localci/internal/report"
 	"github.com/nesolva/localci/internal/sched"
@@ -42,6 +44,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/workers/{name}/revoke", s.workerRevoke)
 	s.triageRoutes(mux)
 	s.exploreRoutes(mux)
+	s.dashboardRoutes(mux)
+	s.historyRoutes(mux)
 	mux.HandleFunc("GET /api/config", s.config)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusNotFound, "no such endpoint") })
 }
@@ -53,8 +57,30 @@ func (s *Server) lastSeq(ctx context.Context) int64 {
 
 // summarize turns a stored run into what the API returns.
 func (s *Server) summarize(ctx context.Context, r store.Run) Run {
+	return s.summarizeAll(ctx, []store.Run{r})[0]
+}
+
+// summarizeAll is summarize for a list; what the active runs still need is worked out once for all of them.
+func (s *Server) summarizeAll(ctx context.Context, runs []store.Run) []Run {
+	out := make([]Run, 0, len(runs))
+	var left map[string]estimate.Estimate
+	for _, r := range runs {
+		if left == nil && !store.Terminal(r.State) {
+			left, _ = estimate.All(ctx, s.d.Store, time.Now().UnixMilli())
+		}
+		sum := s.counted(ctx, r)
+		if e, ok := left[r.ID]; ok {
+			sum.ETAMS, sum.StartsInMS, sum.UsualMS = e.Left, e.StartsIn, e.Usual
+		}
+		out = append(out, sum)
+	}
+	return out
+}
+
+// counted is a stored run with its tests counted.
+func (s *Server) counted(ctx context.Context, r store.Run) Run {
 	out := Run{ID: r.ID, Suite: r.Suite, Kind: r.Kind, State: r.State, Reason: r.Reason, Infra: r.Infra, Outcome: r.Outcome,
-		Trigger: r.Trigger,
+		Trigger: r.Trigger, RequestedBy: r.RequestedBy, Filter: r.Filter,
 		Created: r.Created, Started: r.Started, Finished: r.Finished, Affected: r.Affected}
 	if len(r.Heads) > 0 {
 		json.Unmarshal(r.Heads, &out.Heads)
@@ -69,13 +95,10 @@ func (s *Server) summarize(ctx context.Context, r store.Run) Run {
 			out.Shards = p.Shards
 		}
 	}
-	if s.d.Suites != nil && r.Kind == store.KindSuite && !store.Terminal(r.State) {
-		if eta, ok, err := s.d.Suites.ETA(ctx, r.ID); err == nil && ok {
-			out.ETAMS = eta.Milliseconds()
-		}
-	}
 	return out
 }
+
+var runStates = []string{store.StateQueued, store.StatePreparing, store.StateRunning, store.StatePassed, store.StateFailed, store.StateCancelled, store.StateReused}
 
 func (s *Server) runs(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -101,26 +124,22 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = min(n, maxLimit)
 	}
-	all, err := s.d.Store.Runs(ctx, since)
+	q := r.URL.Query()
+	find := store.RunQuery{Suite: q.Get("suite"), State: q.Get("state"), By: q.Get("by"), Branch: q.Get("branch"), Text: q.Get("q"),
+		Seq: since, Limit: limit}
+	if find.State != "" && find.State != "active" && !slices.Contains(runStates, find.State) {
+		fail(w, http.StatusBadRequest, "state is active or one of %s, got %q", strings.Join(runStates, ", "), find.State)
+		return
+	}
+	if newer > 0 {
+		find.Since = time.Now().Add(-newer).UnixMilli()
+	}
+	all, total, err := s.d.Store.FindRuns(ctx, find)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
-	if newer > 0 {
-		cut := time.Now().Add(-newer).UnixMilli()
-		kept := all[:0]
-		for _, run := range all {
-			if run.Created >= cut || !store.Terminal(run.State) {
-				kept = append(kept, run)
-			}
-		}
-		all = kept
-	}
-	list := RunList{Runs: []Run{}, Total: len(all), Cursor: cursor}
-	for _, run := range all[:min(limit, len(all))] {
-		list.Runs = append(list.Runs, s.summarize(ctx, run))
-	}
-	writeJSON(w, http.StatusOK, list)
+	writeJSON(w, http.StatusOK, RunList{Runs: s.summarizeAll(ctx, all), Total: total, Cursor: cursor})
 }
 
 func (s *Server) find(w http.ResponseWriter, r *http.Request) (store.Run, bool) {
@@ -148,7 +167,32 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 			d.ShardList = append(d.ShardList, ShardInfo{N: sh.N, State: sh.State, Label: ShardLabel(sh.N), LogPath: sh.LogPath})
 		}
 	}
+	if run.State == store.StateRunning {
+		d.Now = s.runningTests(r.Context(), run.ID)
+	}
 	writeJSON(w, http.StatusOK, d)
+}
+
+// runningTests is what each shard of a run is doing now.
+func (s *Server) runningTests(ctx context.Context, run string) []RunningTest {
+	tests, err := s.d.Store.RunTests(ctx, run)
+	if err != nil {
+		return nil
+	}
+	var out []RunningTest
+	var ids []string
+	for _, t := range tests {
+		if t.Status == store.TestRunning {
+			out = append(out, RunningTest{Shard: t.Shard, Label: ShardLabel(t.Shard), Test: t.ID, Title: t.Title, File: t.File,
+				Line: t.Line, Started: t.Started})
+			ids = append(ids, t.ID)
+		}
+	}
+	usual, _ := s.d.Store.MedianDurations(ctx, ids)
+	for i := range out {
+		out[i].UsualMS = usual[out[i].Test]
+	}
+	return out
 }
 
 func (s *Server) failures(w http.ResponseWriter, r *http.Request) {
@@ -247,6 +291,11 @@ func (s *Server) log(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	follow := r.URL.Query().Get("follow") == "1"
+	// It broke before any shard: the step that broke has the last log. Who follows a run that goes on wants its shards.
+	if path == "" && want == 0 && (!follow || store.Terminal(run.State)) {
+		path = s.lastStageLog(run.ID)
+	}
 	if path == "" {
 		fail(w, http.StatusNotFound, "run %s has no log yet", run.ID)
 		return
@@ -269,7 +318,7 @@ func (s *Server) log(w http.ResponseWriter, r *http.Request) {
 	for _, l := range lines {
 		io.WriteString(w, l+"\n")
 	}
-	if r.URL.Query().Get("follow") != "1" {
+	if !follow {
 		return
 	}
 	rc := http.NewResponseController(w)
@@ -288,6 +337,19 @@ func (s *Server) log(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// lastStageLog is the newest log a suite run wrote before its shards (prepare, template, list), "" when there is none.
+func (s *Server) lastStageLog(run string) string {
+	logs, _ := filepath.Glob(filepath.Join(s.d.DataDir, "logs", run, "*.log"))
+	var newest string
+	var at time.Time
+	for _, p := range logs {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && !fi.ModTime().Before(at) {
+			newest, at = p, fi.ModTime()
+		}
+	}
+	return newest
 }
 
 const (
@@ -344,22 +406,17 @@ func tailLines(f *os.File, n int) ([]string, int64) {
 
 func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	all, err := s.d.Store.Runs(ctx, 0)
+	active, err := s.d.Store.ActiveRuns(ctx)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
-	q := Queue{Runs: []Run{}}
-	for i := len(all) - 1; i >= 0; i-- { // oldest first
-		if !store.Terminal(all[i].State) {
-			q.Runs = append(q.Runs, s.summarize(ctx, all[i]))
-		}
-	}
+	q := Queue{Runs: s.summarizeAll(ctx, active)}
 	if s.d.Sched != nil {
 		st := s.d.Sched.Stats()
 		q.Waiting = st.Waiting
 		q.Gate = gateOf(st.Gate)
-		explainWaits(q.Runs, st)
+		s.explainWaits(q.Runs, st)
 		q.Others = s.others(ctx)
 	}
 	writeJSON(w, http.StatusOK, q)
@@ -413,8 +470,10 @@ func gateOf(g sched.Gate) *Gate {
 // explainWaits says what each run waits for. A run whose admission is labelled with its id gets the reason the
 // scheduler gives for its place in the line, whatever its state: a suite run is still `preparing` while it waits for
 // its shards' grant. A closed gate that binds holds back every queued run, labelled or not (in warn it holds nothing); a run that is past the queue and not
-// in the line is not waiting for anything.
-func explainWaits(runs []Run, st sched.Stats) {
+// in the line is not waiting for anything. With nothing of that in the way, a run behind another of its
+// suite waits for that one: runs are all the active ones, in the order they get their turn.
+func explainWaits(runs []Run, st sched.Stats, held bool) {
+	ahead := map[string]string{}
 	byLabel := map[string]int{}
 	for i, w := range st.Queue {
 		if w.Label != "" {
@@ -434,10 +493,40 @@ func explainWaits(runs []Run, st sched.Stats) {
 			if w.Detail == "" {
 				r.Waiting.Detail = fmt.Sprintf("%d ahead", at)
 			}
+		} else if held && r.State == store.StateQueued && r.Kind == store.KindSuite {
+			r.Waiting = &Waiting{Why: "update", Detail: "localci restarts for an update first"}
 		} else if r.State == store.StateQueued && st.Gating && st.Gate.State == sched.GateClosed {
 			r.Waiting = &Waiting{Why: string(closedWhy), Detail: st.Gate.Reason}
+		} else if before := ahead[r.Suite]; before != "" && r.State == store.StateQueued && r.Kind == store.KindSuite {
+			r.Waiting = &Waiting{Why: "suite", Detail: "#" + before + " goes first"}
+		}
+		if r.Kind == store.KindSuite {
+			ahead[r.Suite] = r.ID
 		}
 	}
+}
+
+func (s *Server) explainWaits(runs []Run, st sched.Stats) {
+	explainWaits(runs, st, s.d.Suites != nil && s.d.Suites.Held())
+}
+
+// waits is explainWaits for the dashboard: what each of the active runs waits for, by id.
+func (s *Server) waits(active []store.Run) map[string]string {
+	if s.d.Sched == nil {
+		return nil
+	}
+	runs := make([]Run, len(active))
+	for i, r := range active {
+		runs[i] = Run{ID: r.ID, Suite: r.Suite, Kind: r.Kind, State: r.State}
+	}
+	s.explainWaits(runs, s.d.Sched.Stats())
+	out := map[string]string{}
+	for _, r := range runs {
+		if r.Waiting != nil {
+			out[r.ID] = r.Waiting.Detail
+		}
+	}
+	return out
 }
 
 func (s *Server) workers(w http.ResponseWriter, r *http.Request) {

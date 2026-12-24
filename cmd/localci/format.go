@@ -56,7 +56,11 @@ func headsText(hs []server.Head) string {
 			if h.Dirty {
 				plus = "+"
 			}
-			parts = append(parts, fmt.Sprintf("%s working tree %s%s", h.Repo, short(h.SHA), plus))
+			at := short(h.SHA)
+			if h.Branch != "" && h.Branch != "HEAD" {
+				at = h.Branch + "@" + at
+			}
+			parts = append(parts, fmt.Sprintf("%s working tree %s%s", h.Repo, at, plus))
 		case h.PR > 0:
 			parts = append(parts, fmt.Sprintf("%s#%d %s", h.Repo, h.PR, short(h.SHA)))
 		case h.Branch != "" && h.SHA != "":
@@ -93,6 +97,7 @@ func runLine(r server.Run) string {
 		if h := headsText(r.Heads); h != "" {
 			parts = append(parts, h)
 		}
+		parts = append(parts, asked(r)...)
 		if r.Tests > 0 {
 			parts = append(parts, plural(r.Tests, "test", "tests"))
 		}
@@ -100,7 +105,9 @@ func runLine(r server.Run) string {
 			parts = append(parts, plural(r.Shards, "shard", "shards"))
 		}
 		if r.ETAMS > 0 {
-			parts = append(parts, fmtETA(r.ETAMS))
+			parts = append(parts, fmtETA(r.ETAMS)+startsText(r))
+		} else if r.StartsInMS > 0 {
+			parts = append(parts, "starts in "+fmtETA(r.StartsInMS))
 		}
 		if w := waitingText(r); w != "" {
 			parts = append(parts, w)
@@ -109,6 +116,14 @@ func runLine(r server.Run) string {
 		return strings.Join(parts, " · ")
 	}
 	return finishedLine(r, r.Kind == store.KindCheck)
+}
+
+// startsText is when a queued run gets its turn, as an aside to its time left: ` (starts in ~2m)`.
+func startsText(r server.Run) string {
+	if r.StartsInMS <= 0 {
+		return ""
+	}
+	return " (starts in " + fmtETA(r.StartsInMS) + ")"
 }
 
 // waitingText is what a run waits for (a queued run, or one that has prepared and waits for its shards): `waiting: load 37.0 is over 18.0`. It comes from the machine and from
@@ -127,7 +142,18 @@ func waitingText(r server.Run) string {
 	return "waiting: " + text
 }
 
-// finishedLine is `#42 failed 2/128 · 5m12s · localci show 42`; named adds the suite or check, for lists.
+// asked is what tells one run in a list from another: what narrowed it and who asked.
+func asked(r server.Run) (parts []string) {
+	if r.Filter != "" {
+		parts = append(parts, trim(r.Filter, 60))
+	}
+	if by := trim(r.RequestedBy, 60); by != "" {
+		parts = append(parts, "by "+by)
+	}
+	return parts
+}
+
+// finishedLine is `#42 failed 2/128 · 5m12s · localci show 42`; named adds the suite or check and whose run it is, for lists.
 func finishedLine(r server.Run, named bool) string {
 	head := "#" + r.ID + " " + r.State
 	var parts []string
@@ -141,7 +167,7 @@ func finishedLine(r server.Run, named bool) string {
 	}
 	parts = append(parts, head)
 	if named {
-		parts = append(parts, r.Suite)
+		parts = append(append(parts, r.Suite), asked(r)...)
 	}
 	if d := took(r); d > 0 {
 		parts = append(parts, fmtDur(d))
