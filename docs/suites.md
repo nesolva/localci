@@ -73,12 +73,17 @@ VM counts the same way, and never more than `capacity.docker_memory`. So next to
 plans fewer shards instead of waiting for that work to end; CPUs count whole, so a run may still wait for those. With
 less than one shard free the run plans one shard, which waits.
 
-A shard that used 1.1 CPUs counts as 1.1, and a run that reran tests does not make the next run look more expensive.
-Memory counts at its highest; CPU over the busiest 20 seconds, for the burst in which a test command starts would
-leave the machine idle for the rest of the run. The `run.planned` event says what held the count down in `limited_by`:
-`cpu`, `memory`, `docker`, `tests`, or `max_shards` or `slow` when a [limit or the mode](#limits-and-modes) did. When
-the machine's memory cannot be read, a run plans one shard at a time. With `capacity.gate: warn` or `off` the count
-follows the capacity you configured instead of the machine as it is now.
+What a shard needs is what the shards of the suite's last whole run that passed used. Memory is the largest shard's,
+at its highest. CPU is the average of the shards, each over its busiest 20 seconds, so neither the burst in which a
+test command starts nor one shard with more work leaves the machine idle; 1.1 CPUs count as 1.1. A run of some of the
+tests (a filter, `localci watch`, `--affected`), a cancelled run, one that failed and the reruns do not change it.
+When no whole run has passed yet, the last one that failed says it. Before that, the suite's `cost:` or one CPU a
+shard does, with the memory that any run measured.
+
+The `run.planned` event says what held the count down in `limited_by`: `cpu`, `memory`, `docker`, `tests`, or
+`max_shards` or `slow` when a [limit or the mode](#limits-and-modes) did. When the machine's memory cannot be read, a
+run plans one shard at a time. With `capacity.gate: warn` or `off` the count follows the capacity you configured
+instead of the machine as it is now.
 
 With [tenant isolation](isolation.md) the shards share one stack, so it is paid once. localci measures it apart from
 the shards, and a run needs the stack plus one lane (a shard's test process) per shard, in CPUs and in memory: the CPUs

@@ -1,6 +1,7 @@
 package suite
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -673,7 +674,7 @@ func (ex *execution) wholeMachine() capacity.Machine {
 	return capacity.Machine{CPUs: c.CPUs, FreeMemory: c.Memory, DockerMemory: ex.r.d.Sched.DockerMemory()}
 }
 
-// shardCost is what one shard of this suite asks of the machine: what it needed last time, else the suite's `cost:`,
+// shardCost is what one shard of this suite asks of the machine: what learnedRun says, else the suite's `cost:`,
 // else the default; the Docker memory follows the suite's stack and its `cost.docker_memory` (see dockerCost). It is
 // worked out once per run, so every count and every admission of the run agree.
 func (ex *execution) shardCost() (shard.Cost, error) {
@@ -697,6 +698,9 @@ func (ex *execution) workOutShardCost() (shard.Cost, error) {
 		// Learned costs are as measured: 1.11 CPUs is 1.11, not 2. A shard with its own stack is never taken for less
 		// than one CPU; where the stack was measured apart, such a shard is the stack and a lane.
 		milli, mem := int(math.Round(l.cpu*1000)), uint64(l.mem)
+		if l.cpu == 0 {
+			milli = per.Milli()
+		}
 		if l.stackMem > 0 {
 			stack := int(math.Round(l.stackCPU * 1000))
 			per.Split = shard.Split{StackMilli: stack, StackMemory: uint64(l.stackMem), LaneMilli: milli}
@@ -707,50 +711,89 @@ func (ex *execution) workOutShardCost() (shard.Cost, error) {
 	return dockerCost(per, key, len(ex.suite.Stack) > 0), nil
 }
 
-// learned is what one run measured: its largest shard and, when its shards shared a stack, that stack apart.
+// learned is what one run measured: the CPUs of its average shard (0 when the run cannot tell), the memory of its
+// largest and, when its shards shared a stack, that stack apart.
 type learned struct {
 	cpu, stackCPU float64
 	mem, stackMem int64
 }
 
-// learnedCost is the largest shard of the last runs of this suite that has a cost.
-func (ex *execution) learnedCost() (cpu float64, mem int64, ok bool) {
-	l, ok := ex.learnedRun()
-	return l.cpu, l.mem, ok
-}
+// learnedRuns is how many whole runs of a suite are looked at for one that passed.
+const learnedRuns = 20
 
-// learnedRun is the last run of this suite that has a shard cost. In a run with a shared stack only the lanes on it
-// count: shard 0 (the serial group and the reruns) starts a stack of its own.
+// learnedRun is what the suite's last whole run that passed measured. Without one, the last whole run that failed
+// says it, for it may have broken early; and without that, the last run of any kind says the memory only: a few
+// tests, or a run that was cancelled, are mostly the start of a runtime and a browser, and their CPU is not the
+// suite's.
 func (ex *execution) learnedRun() (learned, bool) {
 	runs, err := ex.r.d.Store.Runs(ex.bg, 0)
 	if err != nil {
 		return learned{}, false
 	}
-	seen := 0
+	var failed, part *learned
+	whole, parts := 0, 0
 	for _, run := range runs {
 		if run.Suite != ex.suite.Name || run.Kind != store.KindSuite || run.ID == ex.id {
 			continue
 		}
-		if seen++; seen > 20 {
-			break
-		}
-		shards, err := ex.r.d.Store.Shards(ex.bg, run.ID)
-		if err != nil {
+		passed := run.State == store.StatePassed
+		if run.Filter != "" || run.Affected || !passed && run.State != store.StateFailed {
+			if parts++; part == nil && parts <= learnedRuns {
+				if l, ok := ex.costOf(run); ok {
+					l.cpu = 0
+					part = &l
+				}
+			}
 			continue
 		}
-		// declared per run: what one run measured, not a mix of several
-		l := learned{stackCPU: run.StackCPU, stackMem: run.StackMem}
-		for _, sh := range shards {
-			if run.StackMem > 0 && sh.N == 0 {
-				continue
-			}
-			l.cpu, l.mem = max(l.cpu, sh.CostCPU), max(l.mem, sh.CostMem)
+		if whole++; whole > learnedRuns {
+			break
 		}
-		if l.mem > 0 {
+		if !passed && failed != nil {
+			continue
+		}
+		l, ok := ex.costOf(run)
+		if ok && passed {
 			return l, true
 		}
+		if ok {
+			failed = &l
+		}
+	}
+	if l := cmp.Or(failed, part); l != nil {
+		return *l, true
 	}
 	return learned{}, false
+}
+
+// costOf is what one run measured, false when it has no memory figure. CPU is the mean of the shards, for they share
+// the machine's CPUs and what matters is what they take together; memory is the largest shard's, for one that does
+// not fit is killed. Shard 0 (the serial group and the reruns) is short and is left out of the CPU when there are
+// others; in a run with a shared stack it is left out of both, for it starts a stack of its own.
+func (ex *execution) costOf(run store.Run) (learned, bool) {
+	shards, err := ex.r.d.Store.Shards(ex.bg, run.ID)
+	if err != nil {
+		return learned{}, false
+	}
+	l := learned{stackCPU: run.StackCPU, stackMem: run.StackMem}
+	var sum, serial float64
+	n := 0
+	for _, sh := range shards {
+		if sh.N == 0 {
+			if run.StackMem > 0 {
+				continue
+			}
+			serial = sh.CostCPU
+		} else if sh.CostCPU > 0 {
+			sum += sh.CostCPU
+			n++
+		}
+		l.mem = max(l.mem, sh.CostMem)
+	}
+	if l.cpu = serial; n > 0 {
+		l.cpu = sum / float64(n)
+	}
+	return l, l.mem > 0
 }
 
 func (ex *execution) putShard(n int, state string, log string, cost sched.Cost, cpu float64) {
