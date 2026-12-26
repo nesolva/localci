@@ -583,6 +583,51 @@ func TestLanesARaiseNeverFailsARun(t *testing.T) {
 	r.ran(3)
 }
 
+// Each lane that does not open has started a stack for nothing: the next tries are 0, 1, 3, 7 and then 15 windows apart,
+// until one opens.
+func TestLanesThatDoNotOpenAreTriedLessAndLess(t *testing.T) {
+	r := newCrewRig(t, 3, 1, 2, nil)
+	for n := 2; n <= 7; n++ {
+		r.fail[n] = true
+	}
+	r.start()
+	r.waitBusy(1)
+	tried := func() int {
+		r.c.mu.Lock()
+		defer r.c.mu.Unlock()
+		return r.c.next - 1
+	}
+	var gaps []int
+	for quiet, last := 0, 1; len(gaps) < 7; {
+		r.freshReading()
+		r.raise()
+		if tried() == last {
+			if quiet++; quiet > 20 {
+				t.Fatalf("no try in %d windows, after gaps %v", quiet, gaps)
+			}
+			continue
+		}
+		last = tried()
+		gaps, quiet = append(gaps, quiet), 0
+		if last < 8 {
+			waitFor(t, "the lane to give up", func() bool { return r.grants() == 1 })
+		}
+	}
+	if want := []int{0, 0, 1, 3, 7, 15, 15}; !slices.Equal(gaps, want) {
+		t.Errorf("windows without a try = %v, want %v", gaps, want)
+	}
+	r.waitBusy(1, 8)
+	r.c.mu.Lock()
+	if r.c.fails != 0 {
+		t.Errorf("%d failures still count after a lane opened", r.c.fails)
+	}
+	r.c.mu.Unlock()
+	if err := r.drain(); err != nil {
+		t.Fatal(err)
+	}
+	r.ran(3)
+}
+
 func TestLanesTheOnlyLaneThatCannotOpenFailsTheRun(t *testing.T) {
 	r := newCrewRig(t, 3, 1, 1, nil)
 	r.fail[1] = true

@@ -192,6 +192,7 @@ localci watch                        # the only suite, or --suite <name>
 localci watch --grep cart            # only tests whose file and title match
 localci watch tests/cart.spec.ts     # only these files
 localci watch --all --grep cart      # every test of the filter, affected or not
+localci watch --mode slow            # leave the machine to you; --max-shards n works too
 ```
 
 ```

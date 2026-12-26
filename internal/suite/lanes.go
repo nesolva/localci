@@ -306,6 +306,7 @@ const (
 
 type crewLane struct {
 	phase lanePhase
+	try   int             // of the raiser, when it was added
 	ctx   context.Context // bounds the lane's services
 	// cancel stops the lane while it opens. Once it has opened it is called only after its environment is closed:
 	// the services end with ctx.
@@ -317,7 +318,8 @@ type crewLane struct {
 //
 // The run holds one grant, the base, for its stack and one lane, until it ends; each lane above the first adds an extra
 // one, and a lane that closes gives back one while there is one. A single raiser adds lanes, one try per reopen window
-// after the planned ones.
+// after the planned ones. When a lane does not open the next tries are further and further apart: each one starts a stack,
+// and what broke it seldom goes away in seconds.
 type crew struct {
 	planner
 	ex    *execution
@@ -339,6 +341,10 @@ type crew struct {
 	handed   int  // tests handed out
 	stopping bool // no lane is added any more
 	said     int  // the count the last lanes.changed named
+	try      int  // how many times lanes were added
+	failed   int  // the last of those with a lane that did not open
+	fails    int  // tries in a row that ended so
+	rest     int  // windows the raiser still sits out because of them
 	warned   bool
 	errs     []error
 
@@ -347,8 +353,11 @@ type crew struct {
 	wg     sync.WaitGroup
 }
 
+// maxRest is the most reopen windows the raiser sits out: four minutes.
+const maxRest = 15
+
 func (ex *execution) newCrew(plan planner, total int) *crew {
-	return &crew{planner: plan, ex: ex, total: total, lanes: map[int]*crewLane{}, next: 1, said: -1,
+	return &crew{planner: plan, ex: ex, total: total, lanes: map[int]*crewLane{}, next: 1, said: -1, try: 1,
 		stop: make(chan struct{}), raised: make(chan struct{})}
 }
 
@@ -393,6 +402,13 @@ func (c *crew) raise(unread bool) {
 		}
 		wait = window
 		c.mu.Lock()
+		if c.rest > 0 {
+			c.rest--
+			unread = false
+			c.mu.Unlock()
+			continue
+		}
+		c.try++
 		upTo := len(c.lanes) + 1
 		if first {
 			upTo = c.planned
@@ -422,7 +438,7 @@ func (c *crew) add(extra *sched.Grant) {
 	n := c.next
 	c.next++
 	ctx, cancel := context.WithCancel(c.ex.ctx)
-	l := &crewLane{ctx: ctx, cancel: cancel}
+	l := &crewLane{try: c.try, ctx: ctx, cancel: cancel}
 	c.lanes[n] = l
 	if extra != nil {
 		c.extras = append(c.extras, extra)
@@ -447,6 +463,7 @@ func (c *crew) lane(n int, l *crewLane) {
 		// An environment borrowed from the shared stack does not look at ctx.
 		if err = l.ctx.Err(); err == nil {
 			l.phase = laneOpen
+			c.fails, c.rest = 0, 0
 			if c.first == 0 || n < c.first {
 				c.first = n
 			}
@@ -457,7 +474,7 @@ func (c *crew) lane(n int, l *crewLane) {
 		}
 	}
 	if err != nil {
-		c.notOpened(n, err)
+		c.notOpened(n, l, err)
 		return
 	}
 	err = run()
@@ -472,7 +489,7 @@ func (c *crew) lane(n int, l *crewLane) {
 
 // notOpened ends a lane that never opened: it fails the run only when tests are left and no other lane is open or
 // opening to take them.
-func (c *crew) notOpened(n int, err error) {
+func (c *crew) notOpened(n int, l *crewLane, err error) {
 	ex := c.ex
 	c.Release(n)
 	c.mu.Lock()
@@ -493,6 +510,11 @@ func (c *crew) notOpened(n int, err error) {
 	case left:
 		why := trim(report.Scrub(err.Error()), 300)
 		c.say("lane %d did not open: %s", n, why)
+		if l.try != c.failed { // the lanes of one try fail together
+			c.failed = l.try
+			c.rest = min(1<<c.fails, maxRest+1) - 1
+			c.fails = min(c.fails+1, 10)
+		}
 		appendLine(ex.laneLog(n), "localci: the lane did not open: "+why)
 	}
 	ex.putShard(n, state, ex.laneLog(n), sched.Cost{}, 0)
