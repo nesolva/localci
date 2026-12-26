@@ -405,6 +405,9 @@ func (ex *execution) run() error {
 	} else if ex.lim.slow {
 		planned["mode"] = ModeSlow
 	}
+	if !ex.wholeShards() {
+		planned["pooled"] = ex.localShards
+	}
 	ex.emit(0, "run.planned", "", "", planned)
 	if len(ids) == 0 {
 		return nil

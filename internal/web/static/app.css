@@ -76,6 +76,8 @@ p { margin: 0 0 8px; overflow-wrap: anywhere; }
 .meters li { display: grid; grid-template-columns: 52px 120px 44px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 26px; }
 .meters .n, .meters .count { color: var(--ink-3); font-size: 12px; }
 .meters .now { font-size: 13px; min-width: 0; }
+.meters .ran { grid-column: span 2; }
+.lanes { margin: 0; }
 .meter { height: 6px; border-radius: 3px; background: var(--sunk); display: flex; overflow: hidden; }
 .meter .done { background: var(--accent); transition: width .3s; }
 .meter .bad { background: var(--bad); transition: width .3s; }

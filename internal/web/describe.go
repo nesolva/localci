@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -125,6 +126,9 @@ type progress struct {
 	Done, Total, Failed int
 	Pct, FailPct        float64
 	Shards              []shardBar
+	Lanes               string // how many test processes are open and why no more, where their number moves
+	SlowMode            bool
+	Queued              int // tests that wait for whichever lane gets free first
 }
 
 type shardBar struct {
@@ -132,6 +136,7 @@ type shardBar struct {
 	Name    string
 	Done    int
 	Total   int
+	Pooled  bool // it takes its tests from the common queue: how many it will run is not known
 	Failed  int
 	Pct     float64
 	FailPct float64
@@ -155,14 +160,16 @@ func percent(n, of int) float64 {
 }
 
 func progressOf(shards []store.Shard, w estimate.Work, now int64) progress {
-	var p progress
+	p := progress{Lanes: lanesText(w.Plan), SlowMode: w.Plan.Mode == "slow"}
+	moves := w.Plan.Max > 0
+	closed := map[int]bool{} // lanes that left: their numbers are never used again
 	at := map[int]int{}
 	bar := func(n int) *shardBar {
 		i, ok := at[n]
 		if !ok {
 			i = len(p.Shards)
 			at[n] = i
-			b := shardBar{N: n, Name: fmt.Sprintf("Shard %d", n)}
+			b := shardBar{N: n, Name: fmt.Sprintf("Shard %d", n), Pooled: w.Plan.Queued(n) || moves && n != 0}
 			if n == 0 {
 				b.Name = "Serial"
 			}
@@ -171,11 +178,18 @@ func progressOf(shards []store.Shard, w estimate.Work, now int64) progress {
 		return &p.Shards[i]
 	}
 	for _, sh := range shards {
-		if sh.N != 0 { // the serial group shows up once it has a test
+		switch {
+		case moves && store.Terminal(sh.State):
+			closed[sh.N] = true
+		case sh.N != 0: // the serial group shows up once it has a test
 			bar(sh.N)
 		}
 	}
 	for _, t := range w.Tests {
+		if t.Status == store.TestQueued && w.Plan.Queued(t.Shard) {
+			p.Queued++
+			continue
+		}
 		b := bar(t.Shard)
 		b.Total++
 		if isDone(t.Status) {
@@ -200,9 +214,23 @@ func progressOf(shards []store.Shard, w estimate.Work, now int64) progress {
 		b.Pct, b.FailPct = percent(b.Done-b.Failed, b.Total), percent(b.Failed, b.Total)
 		p.Done, p.Total, p.Failed = p.Done+b.Done, p.Total+b.Total, p.Failed+b.Failed
 	}
+	p.Total += p.Queued
+	p.Shards = slices.DeleteFunc(p.Shards, func(b shardBar) bool { return b.N != 0 && closed[b.N] })
 	p.Pct, p.FailPct = percent(p.Done-p.Failed, p.Total), percent(p.Failed, p.Total)
 	sortShards(p.Shards)
 	return p
+}
+
+// lanesText is "2 of 16 lanes · load 19.0 is over 18.0", "" for a run whose number of lanes does not move.
+func lanesText(p estimate.Plan) string {
+	if p.Max == 0 || p.Lanes == 0 { // with none open what is left runs alone
+		return ""
+	}
+	s := fmt.Sprintf("%d of %d lanes", p.Lanes, p.Max)
+	if p.Why != "" {
+		s += " · " + p.Why
+	}
+	return s
 }
 
 // slowTest is one line of "Slowest tests".

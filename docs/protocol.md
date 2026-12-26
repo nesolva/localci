@@ -72,8 +72,10 @@ Besides the package's events, the core writes its own into the run's event log: 
 (`flow`, `key`, `db`), `checkpoint.evicted` (`flow`, `key`, `bytes`), `db.writes` (tables a test wrote,
 reserved) and `lanes.changed` (`lanes`, `max`, `why`: the test processes a run whose number moves has open or
 opening, the most it may have, and what made it lower them, empty when nothing did). The `run.planned` of such a run
-also says `mode` and `max`. A report cannot forge them: a type of the table above is read as what it is, any other type
-starting with `run.`, `shard.`, `step.`, `test.`, `db.`, `checkpoint.` or `lanes.` is stored as `report.invalid`.
+also says `mode` and `max`. `run.planned` says in `pooled` how many of the shards, the first ones, take their tests in
+batches from one queue; a waiting test then says nothing of where it will run. A report cannot forge them: a type of
+the table above is read as what it is, any other type starting with `run.`, `shard.`, `step.`, `test.`, `db.`,
+`checkpoint.` or `lanes.` is stored as `report.invalid`.
 
 ### `failure`
 

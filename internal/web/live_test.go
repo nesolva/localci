@@ -235,3 +235,38 @@ func TestTheButtonsOfARun(t *testing.T) {
 		mustContain(t, page, "waiting: load 9 is over 6")
 	}
 }
+
+// Where the number of lanes moves, the overview has a line for each lane that is open and none for a planned shard that
+// never opened or a lane that left; the tests nobody has taken count only in the whole.
+func TestOverviewShowsTheLanesThatAreOpen(t *testing.T) {
+	f := newFixture(t)
+	now := time.Now().UnixMilli()
+	must(t, f.st.PutRun(ctx, store.Run{ID: "1", Suite: "web", Kind: store.KindSuite, State: store.StateRunning, Created: now - 9000, Started: now - 8000}))
+	for kind, data := range map[string]string{
+		"run.planned":   `{"tests":6,"shards":4,"pooled":4,"mode":"slow","max":16}`,
+		"lanes.changed": `{"lanes":1,"max":16,"why":"load 19.0 is over 18.0"}`,
+	} {
+		_, err := f.st.AppendEvent(ctx, store.Event{Run: "1", Kind: kind, Data: []byte(data)})
+		must(t, err)
+	}
+	var planned []store.Test
+	for i, id := range []string{"a", "b", "c", "d", "e", "g"} {
+		planned = append(planned, store.Test{Run: "1", Shard: i%4 + 1, ID: id, Title: "case " + id})
+	}
+	must(t, f.st.PlanTests(ctx, planned))
+	must(t, f.st.PutShard(ctx, store.Shard{Run: "1", N: 2, State: store.StatePassed}))
+	must(t, f.st.PutShard(ctx, store.Shard{Run: "1", N: 5, State: store.StateRunning}))
+	must(t, f.st.PutTest(ctx, store.Test{Run: "1", Shard: 2, ID: "a", Title: "case a", Status: "passed", MS: 1000, Started: now - 7000}))
+	must(t, f.st.PutTest(ctx, store.Test{Run: "1", Shard: 5, ID: "b", Title: "case b", Status: "failed", MS: 1000, Started: now - 5000}))
+	must(t, f.st.PutTest(ctx, store.Test{Run: "1", Shard: 5, ID: "c", Title: "case c", Status: store.TestRunning, Started: now - 1000}))
+	srv := serve(t, f)
+	_, page, _ := get(t, srv, "/")
+	mustContain(t, page, "2 of 6 tests", "slow mode", "1 of 16 lanes · load 19.0 is over 18.0", "Shard 5", "1 done", "case c")
+	for _, no := range []string{"Shard 1<", "Shard 2<", "Shard 3<", "Shard 4<", "waiting for its first test"} {
+		if strings.Contains(page, no) {
+			t.Errorf("the overview shows %q", no)
+		}
+	}
+	_, page, _ = get(t, srv, "/runs/1")
+	mustContain(t, page, "2 of 6 tests", "1 of 16 lanes · load 19.0 is over 18.0", "case c")
+}

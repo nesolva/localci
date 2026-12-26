@@ -748,8 +748,8 @@ func lanesMoveInARun(t *testing.T, keys string, stacks int) {
 	}
 	var counts []int
 	var planned struct {
-		Mode string
-		Max  int
+		Mode                string
+		Max, Shards, Pooled int
 	}
 	for _, e := range events {
 		var d struct{ Lanes int }
@@ -767,6 +767,9 @@ func lanesMoveInARun(t *testing.T, keys string, stacks int) {
 	}
 	if planned.Mode != "fast" || planned.Max < 3 {
 		t.Errorf("run.planned said mode %q, max %d, want fast and at least 3", planned.Mode, planned.Max)
+	}
+	if planned.Pooled != planned.Shards {
+		t.Errorf("run.planned said %d of %d shards take from one queue, want all", planned.Pooled, planned.Shards)
 	}
 	if len(counts) < 4 || !slices.Equal(counts[:3], []int{1, 2, 3}) || counts[len(counts)-1] != 0 {
 		t.Errorf("lanes.changed said %v, want 1, 2, 3 and at last 0", counts)
