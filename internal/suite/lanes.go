@@ -318,8 +318,8 @@ type crewLane struct {
 //
 // The run holds one grant, the base, for its stack and one lane, until it ends; each lane above the first adds an extra
 // one, and a lane that closes gives back one while there is one. A single raiser adds lanes, one try per reopen window
-// after the planned ones. When a lane does not open the next tries are further and further apart: each one starts a stack,
-// and what broke it seldom goes away in seconds.
+// after the planned ones. When a lane does not open the next tries are further and further apart: each one starts a
+// stack, and what broke it seldom goes away in seconds.
 type crew struct {
 	planner
 	ex    *execution

@@ -105,7 +105,8 @@ run runs:
   end of its batch and gives its room back. No test is stopped, and the last lane always stays.
 - Each new lane has its own number and its own environment: its database, and its stack unless [tenant
   isolation](isolation.md) shares one. A lane that cannot start fails the run only when no other lane is open or
-  starting.
+  starting. After one that did not start, the next tries are further and further apart, up to four minutes, until one
+  does.
 
 `localci show` lists a shard per lane, and the `lanes.changed` event says how many there are.
 
