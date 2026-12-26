@@ -44,7 +44,8 @@ type shardEnv struct {
 	// peaks add up; the invocations of the test command (the first run, reruns, memo batches) run one after another,
 	// so only the largest counts.
 	svcKB, invKB   int64
-	svcPct, invPct float64 // percent of one core
+	svcPct, invPct float64   // percent of one core
+	busy           exec.Busy // of every invocation of the test command
 	once           sync.Once
 }
 
@@ -328,11 +329,12 @@ func (e *shardEnv) close() {
 	})
 }
 
-// measure records one invocation of the test command: invocations ran one after another, so the cost is the largest.
+// measure records one invocation of the test command: invocations ran one after another, so the memory is the largest
+// one's; their CPU adds up in e.busy.
 func (e *shardEnv) measure(r exec.Result) {
 	e.mu.Lock()
 	e.invKB = max(e.invKB, r.PeakRSSKB)
-	e.invPct = max(e.invPct, r.PeakCPU)
+	e.invPct = r.BusyCPU
 	e.mu.Unlock()
 }
 
@@ -340,7 +342,7 @@ func (e *shardEnv) measure(r exec.Result) {
 func (e *shardEnv) measureService(r exec.Result) {
 	e.mu.Lock()
 	e.svcKB += r.PeakRSSKB
-	e.svcPct += r.PeakCPU
+	e.svcPct += r.BusyCPU
 	e.mu.Unlock()
 }
 
@@ -398,7 +400,7 @@ func (e *shardEnv) buildInvoke(ids []shard.TestID, tag string) (invokeSpec, erro
 		core = append(core, "LOCALCI_API="+strings.TrimRight(ex.r.d.API, "/")+"/runs/"+ex.id, "LOCALCI_HOOK_TOKEN="+ex.hookToken)
 	}
 	spec := exec.Spec{Cmd: cmd, Dir: ex.dirs[ex.suite.Test.Repo], Env: append(user, core...),
-		LogPath: filepath.Join(ex.logDir, base+".log"), KillGrace: 5 * time.Second, SampleEvery: time.Second, Nice: ex.nice()}
+		LogPath: filepath.Join(ex.logDir, base+".log"), KillGrace: 5 * time.Second, SampleEvery: time.Second, Busy: &e.busy, Nice: ex.nice()}
 	return invokeSpec{spec: spec, reportFile: reportFile, outDir: outDir}, nil
 }
 

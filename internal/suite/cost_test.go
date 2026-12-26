@@ -94,18 +94,39 @@ func TestLearnedCostIsOneRunsNotAMixOfRuns(t *testing.T) {
 // the shard costs the next time is its biggest invocation plus the stack, not the sum of them.
 func TestCostOfReruns(t *testing.T) {
 	e := &shardEnv{}
-	e.measureService(exec.Result{PeakRSSKB: 100 << 10, PeakCPU: 30})
-	e.measureService(exec.Result{PeakRSSKB: 50 << 10, PeakCPU: 10})
-	e.measure(exec.Result{PeakRSSKB: 200 << 10, PeakCPU: 111})
+	e.measureService(exec.Result{PeakRSSKB: 100 << 10, BusyCPU: 30})
+	e.measureService(exec.Result{PeakRSSKB: 50 << 10, BusyCPU: 10})
+	e.measure(exec.Result{PeakRSSKB: 200 << 10, BusyCPU: 111})
 	first, firstCPU := e.cost()
-	e.measure(exec.Result{PeakRSSKB: 150 << 10, PeakCPU: 90}) // a rerun
-	e.measure(exec.Result{PeakRSSKB: 200 << 10, PeakCPU: 111})
+	e.measure(exec.Result{PeakRSSKB: 150 << 10, BusyCPU: 90}) // a rerun
+	e.measure(exec.Result{PeakRSSKB: 200 << 10, BusyCPU: 111})
 	again, againCPU := e.cost()
 	if first.Memory != 350<<20 || firstCPU != 1.51 {
 		t.Fatalf("cost = %d bytes, %.2f CPUs; want the services plus the biggest invocation (350 MiB, 1.51)", first.Memory, firstCPU)
 	}
 	if again.Memory != first.Memory || againCPU != firstCPU {
 		t.Fatalf("a rerun changed the cost: %d bytes %.2f CPUs, was %d bytes %.2f", again.Memory, againCPU, first.Memory, firstCPU)
+	}
+}
+
+// A lane's last batch can be so short that it is all start: on its own it would count for the whole lane.
+func TestEveryCommandOfAShardAddsToOneCPUMeasure(t *testing.T) {
+	ex := &execution{r: &Runner{}, id: "r1", logDir: t.TempDir(), dirs: map[string]string{"web": t.TempDir()},
+		suite: &Suite{Test: Test{Repo: "web", Run: "true"}}}
+	a, b := &shardEnv{ex: ex, n: 1, ports: map[string]int{}}, &shardEnv{ex: ex, n: 2, ports: map[string]int{}}
+	busy := func(e *shardEnv, tag string) *exec.Busy {
+		is, err := e.buildInvoke([]shard.TestID{"a"}, tag)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return is.spec.Busy
+	}
+	first := busy(a, "")
+	if first == nil || busy(a, ".b2") != first {
+		t.Error("two commands of a shard are measured apart")
+	}
+	if busy(b, "") == first {
+		t.Error("two shards are measured together")
 	}
 }
 
