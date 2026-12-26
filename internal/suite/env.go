@@ -1,6 +1,7 @@
 package suite
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,8 +26,10 @@ type shardEnv struct {
 	n      int
 	dbName string
 	dbURL  string
-	shared bool      // dbName is the run's shared database: the run owns it, close() leaves it
-	mem    *memWatch // what the services' samples feed: the run's, or on a worker the shard's own
+	shared bool // dbName is the run's shared database: the run owns it, close() leaves it
+	// listing is the listing the primary sent for this shard, on a worker; "" elsewhere.
+	listing string
+	mem     *memWatch // what the services' samples feed: the run's, or on a worker the shard's own
 	// ctx is what the environment was opened with. It bounds the life of its services too.
 	ctx context.Context
 
@@ -386,8 +389,9 @@ func (e *shardEnv) buildInvoke(ids []shard.TestID, tag string) (invokeSpec, erro
 	e.out = outDir
 	e.mu.Unlock()
 	core := append(e.coreEnv(), "LOCALCI_REPORT="+reportFile, "LOCALCI_TESTS="+testsFile, "LOCALCI_OUTPUT_DIR="+outDir)
-	// The run's own listing, so the shard need not list again. A worker has no list.log (the primary listed): not set.
-	if list := filepath.Join(ex.logDir, "list.log"); isFile(list) {
+	// The run's own listing, so the shard need not list again. On a worker it is what the primary sent of its own, if
+	// anything.
+	if list := cmp.Or(e.listing, filepath.Join(ex.logDir, listLog)); isFile(list) {
 		core = append(core, "LOCALCI_LISTING_FILE="+list)
 	}
 	if ex.r.d.API != "" {

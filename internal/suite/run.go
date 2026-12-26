@@ -539,10 +539,13 @@ type listedTest struct {
 	line            int
 }
 
+// listLog is the file, in the run's log directory, with what its list command printed.
+const listLog = "list.log"
+
 // listTests runs the suite's list command in the test repo.
 func (ex *execution) listTests() ([]listedTest, error) {
 	s := ex.suite
-	log := filepath.Join(ex.logDir, "list.log")
+	log := filepath.Join(ex.logDir, listLog)
 	res, err := exec.Run(ex.ctx, exec.Spec{Cmd: s.Test.List, Dir: ex.dirs[s.Test.Repo], Env: ex.leaseEnv(), LogPath: log, KillGrace: 5 * time.Second})
 	if err != nil {
 		return nil, err

@@ -42,7 +42,7 @@ suite's `env`: read service URLs inside tests or fixtures, not at import time.
 
 A shard imports only the test files that hold its tests. It knows which those are from the run's own listing
 (`LOCALCI_LISTING_FILE`). `conftest.py`, `__init__.py` and files that `python_files` does not match load as usual.
-When a listed test cannot be mapped to a file (for one, where there is no listing: a worker machine), every test file
+When a listed test cannot be mapped to a file (for one, where there is no listing: a worker machine that is not updated yet), every test file
 is collected and the shard's log says so once.
 
 Set `LOCALCI_PYTEST_COLLECT=all` (in the suite's `env`) if your test files need each other to be imported: one that
