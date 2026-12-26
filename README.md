@@ -23,6 +23,10 @@ In your Playwright project:
 npm i -D @nesolva/localci-playwright
 ```
 
+When a new version is out, the dashboard says so and offers **Update and restart**; `localci update` does the same from a
+terminal. It waits for the runs that are going, keeps the ones in the queue for after the restart, and installs only a
+[release signed by the maintainer](docs/security.md#updates).
+
 Run `localci doctor` to see what your machine is missing. Docker, `act` and `mise` are optional.
 
 ## Quickstart: the sample
@@ -80,6 +84,13 @@ skill cover the rest.
   not by you declaring it, and move to a serial group. See [isolation levels](docs/isolation.md).
 - **Reports for agents.** One line per item, stable exit codes, `--json` for everything. An [agent skill](docs/agents.md)
   teaches the loop: run, wait, show, triage, fix, run only what failed.
+- **Who runs what, and how long still.** The dashboard and `localci status` show each run's author or agent, its branch and
+  filter, the test every shard is on, and the time left from earlier runs. A run in the queue says when it starts and
+  what it waits for: another run, the CPU, the memory. From the dashboard you can also stop a run and repeat it.
+- **Tests on every save.** `localci watch` stays open while you code and runs the affected tests each time you save. See
+  [how to use it](docs/suites.md#watch).
+- **History.** Find a run by person, branch or state, compare two runs (`localci compare`: what broke, what was fixed, what got
+  slower) and follow each suite week by week (`localci trends`: its time, its flaky runs, and since which commit it is slower).
 - **Affected tests.** `localci run --affected` runs the tests your diff can reach, by per-test coverage, and everything
   when it cannot tell safely.
 - **Flows and checkpoints.** Write sign-in or tenant setup once as a [flow](docs/flows.md); localci restores its
@@ -119,9 +130,15 @@ and [troubleshooting](docs/troubleshooting.md). To contribute see [CONTRIBUTING.
 
 ## What it does with your code
 
-Everything runs on your machine, as your user. localci talks to GitHub with your credentials and to nobody else. See the
+Everything runs on your machine, as your user. localci talks to GitHub, with your credentials for your
+repositories and without them to look for a new version, and to nobody else. See the
 [security model](docs/security.md), and [SECURITY.md](SECURITY.md) to report a problem.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+- **Personal and other noncommercial use is free**, under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+- **Companies and any other commercial use need a paid license.** See [COMMERCIAL.md](COMMERCIAL.md) or
+  write to [hello@nesolva.com](mailto:hello@nesolva.com).
+
+Both cover the `localci` program and the packages in [`packages/`](packages). Versions up to 0.2.2 (and 0.1.0 of the
+packages) were released under the MIT license and stay under it.

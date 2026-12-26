@@ -62,13 +62,13 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		v.CheckSlots, v.JobSlots = capacity.Slots(s.machine.CPUs, s.machine.FreeMemory, s.machine.DockerMemory)
 	}
 	// Use: a check holds one slot; a suite holds one per shard that is running.
-	runs, err := s.st.Runs(ctx, 0)
+	runs, err := s.st.ActiveRuns(ctx)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	for _, run := range runs {
-		if run.State != store.StateRunning && run.State != store.StatePreparing {
+		if run.State == store.StateQueued {
 			continue
 		}
 		if run.Kind == store.KindCheck {

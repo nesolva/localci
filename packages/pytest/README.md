@@ -50,4 +50,7 @@ registers something another relies on, or that only resolves once pytest has put
 
 Works with `pytest-rerunfailures` (each attempt is reported) and `pytest-xdist`. Requires Python 3.9+ and pytest 7+;
 nothing else. What is reported, and how failures and statuses are mapped, is in
-[`docs/protocol.md`](../../docs/protocol.md#pytest-plugin). MIT.
+[`docs/protocol.md`](../../docs/protocol.md#pytest-plugin).
+
+Free for personal and other noncommercial use; companies and commercial use need a paid license: see
+[LICENSE](LICENSE) and [COMMERCIAL.md](https://github.com/nesolva/localci/blob/main/COMMERCIAL.md).

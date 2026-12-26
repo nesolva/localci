@@ -3,6 +3,8 @@ localci runs e2e suites and pull-request checks on your own machines, for people
 Usage: localci <command> [flags]
 
 For agents (one line per item, --json for NDJSON, exit 0 passed, 1 tests failed, 2 usage, 3 infrastructure, 4 timeout):
+  cancel    stop runs that are waiting or running
+  compare   what changed between two runs: broke, fixed, slower, faster
   eta       how long a run still needs
   findings  what the nightly exploratory agent found: title, goal, run; with steps and files on request
   flows     reusable flows the runs called: inputs, outputs, use, time, checkpoint hit rate
@@ -11,10 +13,12 @@ For agents (one line per item, --json for NDJSON, exit 0 passed, 1 tests failed,
   queue     what is running or waiting
   run       run a suite (or the checks) on this checkout's working tree
   runs      recent runs, newest first
-  show      what failed in a run: step, expected vs actual, aria, console, network, files
+  show      what failed in a run (and what a running one is doing now): step, expected vs actual, aria, console, network, files
   status    one screen: what is running, what is waiting, how the last runs ended
+  trends    each suite week by week: its usual time, its flaky runs, and since which commit it is slower
   triage    why each failed test failed (product bug, test bug, flaky, infrastructure), with a patch for a broken selector
   wait      wait for runs to finish and say how they ended
+  watch     run the affected tests every time you save, until Ctrl-C
   workers   the machines that run shards and how busy they are; `workers token` lets another machine join, `workers revoke <name>` removes it
 
 For people:
@@ -27,6 +31,7 @@ For people:
   serve     run the dashboard, the local API, the suite runner and the pull request watcher
   service   install, remove or check the background service: service install|uninstall|status
   skill     install the agent skill: skill install [--dir d]
+  update    install the latest release and restart the server once the runs that are going end; --check only looks
   version   print the version
   worker    join another machine's localci with a token and run shards for it (`worker join <url> …`, then `worker run`)
 

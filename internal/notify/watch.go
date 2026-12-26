@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nesolva/localci/internal/estimate"
 	"github.com/nesolva/localci/internal/event"
 	"github.com/nesolva/localci/internal/store"
 )
@@ -53,6 +54,62 @@ func Watch(ctx context.Context, st *store.Store, bus *event.Bus, on []string, s 
 		}
 		if err := s.Send(ctx, m); err != nil {
 			logf("notification for run %s not shown: %v", run.ID, err)
+		}
+	}
+}
+
+// slowEvery is how often WatchSlow looks; slowBy is how far past the usual time a run must be to interrupt somebody.
+const (
+	slowEvery = 5 * time.Second
+	slowBy    = 30 * time.Second
+)
+
+// WatchSlow notifies once for every run started by hand that takes much longer than runs like it do, while there is still
+// time to stop it, until ctx ends.
+func WatchSlow(ctx context.Context, st *store.Store, s Sender, url func(run string) string, logf func(string, ...any)) {
+	t := time.NewTicker(slowEvery)
+	defer t.Stop()
+	said := map[string]bool{}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			sendSlow(ctx, st, s, url, logf, said, now)
+		}
+	}
+}
+
+// sendSlow is one look of WatchSlow; said holds the runs it notified, and only the active ones stay in it.
+func sendSlow(ctx context.Context, st *store.Store, s Sender, url func(run string) string, logf func(string, ...any), said map[string]bool, now time.Time) {
+	runs, err := st.ActiveRuns(ctx)
+	if err != nil {
+		return
+	}
+	active := map[string]bool{}
+	for _, r := range runs {
+		active[r.ID] = true
+		if said[r.ID] || r.Started == 0 || !startedByHand(r) {
+			continue
+		}
+		usual, err := st.UsualDuration(ctx, r)
+		so := now.UnixMilli() - r.Started
+		if err != nil || !estimate.Slow(so, usual) || so-usual < slowBy.Milliseconds() {
+			continue
+		}
+		said[r.ID] = true
+		m := Message{Title: r.Suite + " is slower than usual",
+			Body: fmt.Sprintf("#%s · %s so far, usually %s", r.ID, took(time.Duration(so)*time.Millisecond), took(time.Duration(usual)*time.Millisecond))}
+		if url != nil {
+			m.URL = url(r.ID)
+		}
+		if err := s.Send(ctx, m); err != nil {
+			logf("notification for run %s not shown: %v", r.ID, err)
+		}
+	}
+	for id := range said {
+		if !active[id] {
+			delete(said, id)
 		}
 	}
 }

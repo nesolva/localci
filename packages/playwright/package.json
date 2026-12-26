@@ -2,7 +2,7 @@
   "name": "@nesolva/localci-playwright",
   "version": "0.1.0",
   "description": "Report Playwright runs to localci: steps, artifacts and agent-ready failure reports.",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nesolva/localci.git",

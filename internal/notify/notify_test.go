@@ -177,3 +177,32 @@ func TestWatchCountsTimedOutAndInterruptedTestsAsFailed(t *testing.T) {
 		t.Fatal("the failed run did not notify")
 	}
 }
+
+// A run somebody started that is far past its usual time says so once, while it still runs.
+func TestASlowRunNotifiesOnceWhileItRuns(t *testing.T) {
+	_, st, _, rec := watchRig(t, nil)
+	ctx, now := t.Context(), time.UnixMilli(10_000_000)
+	put := func(r store.Run) {
+		t.Helper()
+		r.Kind = store.KindSuite
+		if err := st.PutRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(ago time.Duration) int64 { return now.Add(-ago).UnixMilli() }
+	put(store.Run{ID: "1", Suite: "web", State: store.StatePassed, Created: 1, Started: 1, Finished: 60_001})
+	put(store.Run{ID: "2", Suite: "web", State: store.StateRunning, Trigger: "manual", Created: 2, Started: at(3 * time.Minute)})
+	put(store.Run{ID: "3", Suite: "web", State: store.StateRunning, Trigger: "poll", Created: 3, Started: at(3 * time.Minute)})
+	put(store.Run{ID: "4", Suite: "web", State: store.StateRunning, Trigger: "manual", Created: 4, Started: at(time.Minute)})
+	put(store.Run{ID: "5", Suite: "new", State: store.StateRunning, Trigger: "manual", Created: 5, Started: at(time.Hour)})
+	said := map[string]bool{}
+	for range 2 {
+		sendSlow(ctx, st, rec, func(id string) string { return "http://x/runs/" + id }, t.Logf, said, now)
+	}
+	if len(rec.got) != 1 {
+		t.Fatalf("%d notifications, want only run 2, once", len(rec.got))
+	}
+	if m := <-rec.got; m.Title != "web is slower than usual" || m.Body != "#2 · 3m00s so far, usually 1m00s" || m.URL != "http://x/runs/2" {
+		t.Errorf("message = %+v", m)
+	}
+}

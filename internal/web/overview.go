@@ -2,10 +2,13 @@ package web
 
 import (
 	"cmp"
+	"context"
+	"fmt"
 	"net/http"
-	"sort"
-	"strings"
+	"slices"
+	"strconv"
 
+	"github.com/nesolva/localci/internal/estimate"
 	"github.com/nesolva/localci/internal/store"
 )
 
@@ -17,199 +20,133 @@ type overviewView struct {
 }
 
 type runCard struct {
-	ID        string
-	Suite     string
-	Trigger   string
-	By        string
-	Started   int64
-	Elapsed   string
-	Left      string // "" when unknown
-	Done      int
-	Total     int
-	Failed    int
+	runLabel
+	clock
+	progress
 	Preparing bool
-	Shards    []shardBar
-}
-
-type shardBar struct {
-	N       int
-	Done    int
-	Total   int
-	Failed  int
-	Pct     float64
-	FailPct float64
+	Waits     string // what holds it back before its shards start
 }
 
 type queueRow struct {
-	Pos     int
-	ID      string
-	Suite   string
-	Trigger string
-	By      string
-	Since   int64
+	runLabel
+	clock
+	Pos   int
+	Waits string
 }
 
 type recentRow struct {
-	ID       string
-	Suite    string
-	Trigger  string
-	By       string
+	runLabel
 	State    string
+	Bad      bool
+	Outcome  string
 	Reason   string
-	Failures int
 	Duration string
+	Usual    string // set when the run took much longer than runs like it do
 	Finished int64
 }
+
+// recentRuns is how many finished runs the overview lists.
+const recentRuns = 15
 
 func (s *server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	v := overviewView{Page: Page{Title: "Overview", Nav: "overview", Live: true}}
 	v.Seq = s.seq(ctx)
-	runs, err := s.st.Runs(ctx, 0)
-	if err != nil {
+	if err := s.fillOverview(ctx, &v); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	for _, run := range runs {
-		switch run.State {
-		case store.StateRunning, store.StatePreparing:
-			card, err := s.card(r, run)
-			if err != nil {
-				s.fail(w, r, err)
-				return
-			}
-			v.Running = append(v.Running, card)
-		case store.StateQueued:
-			v.Queue = append(v.Queue, queueRow{ID: run.ID, Suite: run.Suite, Trigger: run.Trigger, By: run.RequestedBy, Since: run.Created})
-		default:
-			if len(v.Recent) >= 15 {
-				continue
-			}
-			row := recentRow{ID: run.ID, Suite: run.Suite, Trigger: run.Trigger, By: run.RequestedBy, State: run.State,
-				Reason: run.Reason, Finished: run.Finished}
-			if run.Finished > 0 && run.Started > 0 {
-				row.Duration = fmtMS(run.Finished - run.Started)
-			}
-			if run.State == store.StateFailed {
-				fs, err := s.st.Failures(ctx, run.ID)
-				if err != nil {
-					s.fail(w, r, err)
-					return
-				}
-				row.Failures = len(fs)
-			}
-			v.Recent = append(v.Recent, row)
+	if len(v.Running) > 0 { // the tab says how it goes while another one is open
+		if c := v.Running[0]; c.Total > 0 {
+			v.Title = fmt.Sprintf("%d/%d %s", c.Done, c.Total, c.Suite)
 		}
-	}
-	// Longest-running first: that is the one a person is waiting on.
-	sort.SliceStable(v.Running, func(i, j int) bool { return v.Running[i].Started < v.Running[j].Started })
-	// The queue is served oldest first.
-	sort.SliceStable(v.Queue, func(i, j int) bool { return v.Queue[i].Since < v.Queue[j].Since })
-	for i := range v.Queue {
-		v.Queue[i].Pos = i + 1
 	}
 	s.render(w, http.StatusOK, "overview", v)
 }
 
-// card is one running run: who sent it, how long it has been going, how long is left, and each shard's progress.
-func (s *server) card(r *http.Request, run store.Run) (runCard, error) {
-	ctx := r.Context()
-	c := runCard{ID: run.ID, Suite: run.Suite, Trigger: run.Trigger, By: run.RequestedBy,
-		Started: cmp.Or(run.Started, run.Created), Preparing: run.State == store.StatePreparing}
-	c.Elapsed = fmtMS(s.now().UnixMilli() - c.Started)
-	shards, err := s.st.Shards(ctx, run.ID)
+func (s *server) fillOverview(ctx context.Context, v *overviewView) error {
+	now := s.nowMS()
+	active, err := s.st.ActiveRuns(ctx)
 	if err != nil {
-		return c, err
+		return err
 	}
-	tests, err := s.st.RunTests(ctx, run.ID)
+	left, work, err := estimate.Of(ctx, s.st, active, now)
 	if err != nil {
-		return c, err
+		return err
 	}
-	byShard := map[int]*shardBar{}
-	for _, sh := range shards {
-		byShard[sh.N] = &shardBar{N: sh.N}
+	var waits map[string]string
+	if s.waits != nil && len(active) > 0 {
+		waits = s.waits(active)
 	}
-	for _, t := range tests {
-		b := byShard[t.Shard]
-		if b == nil {
-			b = &shardBar{N: t.Shard}
-			byShard[t.Shard] = b
-		}
-		b.Total++
-		if isDone(t.Status) {
-			b.Done++
-		}
-		if isFailed(t.Status) {
-			b.Failed++
-		}
-	}
-	for _, b := range byShard {
-		if b.Total > 0 {
-			b.Pct = float64(b.Done) * 100 / float64(b.Total)
-			b.FailPct = float64(b.Failed) * 100 / float64(b.Total)
-		}
-		c.Done += b.Done
-		c.Total += b.Total
-		c.Failed += b.Failed
-		c.Shards = append(c.Shards, *b)
-	}
-	sort.Slice(c.Shards, func(i, j int) bool { return c.Shards[i].N < c.Shards[j].N })
-	c.Left = s.timeLeft(r, tests)
-	return c, nil
-}
-
-// timeLeft estimates what remains from measured medians (the mean of the run's own finished tests for a test with no
-// history); the slowest shard decides. Empty when there is nothing to base it on.
-func (s *server) timeLeft(r *http.Request, tests []store.Test) string {
-	var ids []string
-	var doneMS, doneN int64
-	for _, t := range tests {
-		ids = append(ids, t.ID)
-		if isDone(t.Status) && t.MS > 0 {
-			doneMS += t.MS
-			doneN++
-		}
-	}
-	med, _ := s.st.MedianDurations(r.Context(), ids)
-	var fallback int64
-	if doneN > 0 {
-		fallback = doneMS / doneN
-	}
-	remaining := map[int]int64{}
-	var known bool
-	for _, t := range tests {
-		if isDone(t.Status) {
+	for _, run := range active { // the order the queue is served in
+		c := clockOf(run, left[run.ID], now)
+		if run.State == store.StateQueued {
+			v.Queue = append(v.Queue, queueRow{runLabel: label(run), clock: c, Pos: len(v.Queue) + 1, Waits: waits[run.ID]})
 			continue
 		}
-		d := med[t.ID]
-		if d == 0 {
-			d = fallback
+		shards, err := s.st.Shards(ctx, run.ID)
+		if err != nil {
+			return err
 		}
-		if d > 0 {
-			known = true
-		}
-		remaining[t.Shard] += d
+		v.Running = append(v.Running, runCard{runLabel: label(run), clock: c, progress: progressOf(shards, work[run.ID], now), Preparing: run.State == store.StatePreparing,
+			Waits: waits[run.ID]})
 	}
-	if !known {
-		return ""
+	// Longest-running first: that is the one a person is waiting on.
+	slices.SortStableFunc(v.Running, func(a, b runCard) int { return cmp.Compare(a.Since, b.Since) })
+
+	recent, err := s.st.RecentRuns(ctx, recentRuns, true)
+	if err != nil {
+		return err
 	}
-	var worst int64
-	for _, ms := range remaining {
-		worst = max(worst, ms)
-	}
-	if worst < 1000 {
-		return "< 1 s"
-	}
-	return "~" + fmtMS(worst)
+	v.Recent, err = s.rows(ctx, recent)
+	return err
 }
 
-// who renders "trigger · by" without dangling separators.
-func who(trigger, by string) string {
-	parts := make([]string, 0, 2)
-	for _, p := range []string{trigger, by} {
-		if p = strings.TrimSpace(p); p != "" {
-			parts = append(parts, p)
+// rows is how finished runs show in a list. An active one among them says only its state.
+func (s *server) rows(ctx context.Context, runs []store.Run) ([]recentRow, error) {
+	var out []recentRow
+	usual := map[string]int64{}
+	for _, run := range runs {
+		row := recentRow{runLabel: label(run), State: run.State, Finished: run.Finished}
+		if run.Finished > 0 && run.Started > 0 {
+			row.Duration = fmtMS(run.Finished - run.Started)
 		}
+		failed := 0
+		if run.State == store.StateFailed {
+			c, err := s.st.TestCounts(ctx, run.ID)
+			if err != nil {
+				return nil, err
+			}
+			failed = c.Failed
+		}
+		row.Outcome, row.Bad = outcome(run, failed)
+		if run.State != store.StateFailed || failed == 0 {
+			row.Reason = firstLine(cmp.Or(run.Infra, run.Reason))
+		}
+		if run.State == store.StatePassed && run.Started > 0 {
+			like := run.Suite + "\x00" + run.Kind + "\x00" + run.Filter + "\x00" + strconv.FormatBool(run.Affected || run.Trigger == "explore")
+			if _, ok := usual[like]; !ok {
+				u, err := s.st.UsualDuration(ctx, run)
+				if err != nil {
+					return nil, err
+				}
+				usual[like] = u
+			}
+			if slow(run.Finished-run.Started, usual[like]) {
+				row.Usual = fmtSpan(usual[like])
+			}
+		}
+		out = append(out, row)
 	}
-	return strings.Join(parts, " · ")
+	return out, nil
+}
+
+// sortShards orders the shards by number, the serial group last: it runs after them.
+func sortShards(bs []shardBar) {
+	slices.SortFunc(bs, func(a, b shardBar) int {
+		if (a.N == 0) != (b.N == 0) {
+			return cmp.Compare(b.N, a.N)
+		}
+		return cmp.Compare(a.N, b.N)
+	})
 }

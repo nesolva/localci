@@ -209,6 +209,7 @@ var infraSignals = []struct {
 	{regexp.MustCompile(`(?i)ERR_CONNECTION_REFUSED|ECONNREFUSED|connection refused`), "connection refused to the stack"},
 	{regexp.MustCompile(`(?i)\bOOM\b|out of memory|ENOMEM|exit code 137|signal: killed|\bSIGKILL\b`), "the process ran out of memory or was killed"},
 	{regexp.MustCompile(`(?i)no space left on device|ENOSPC|disk full`), "disk full"},
+	{regexp.MustCompile(`(?i)executable doesn't exist|host system is missing dependencies`), "the browser is not installed (npx playwright install)"},
 	{regexp.MustCompile(`(?i)target (page, context or browser )?(has been )?(closed|crashed)|page crashed|browser (has )?(crashed|been closed)|browser closed`), "the browser crashed"},
 }
 

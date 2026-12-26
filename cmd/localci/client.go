@@ -108,6 +108,7 @@ type apiError struct {
 	status int
 	msg    string
 	exit   int
+	away   bool // nothing answered
 }
 
 func (e *apiError) Error() string { return e.msg }
@@ -162,7 +163,7 @@ func (c *client) unreachable(err error) error {
 		if where == "" {
 			where = "the data directory"
 		}
-		return &apiError{exit: exitInfra,
+		return &apiError{exit: exitInfra, away: true,
 			msg: "localci is not running (nothing answers on " + where + "): start it with `localci serve` (or `localci service install`)"}
 	}
 	return &apiError{msg: err.Error(), exit: exitInfra}

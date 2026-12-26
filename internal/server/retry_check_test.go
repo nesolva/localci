@@ -132,7 +132,7 @@ func TestRetryCheckRerunsOnlyThatCheck(t *testing.T) {
 	}
 	runsBefore, postsBefore := rg.checkRuns(), len(rg.fg.statuses())
 
-	res, err := rg.srv.retryCheck(t.Context(), unit)
+	res, err := rg.srv.retryCheck(t.Context(), unit, requestedBy)
 	if err != nil || len(res.Runs) != 1 {
 		t.Fatalf("retry = %+v, %v", res, err)
 	}
@@ -165,7 +165,7 @@ func TestRetryCheckHeadMoved(t *testing.T) {
 	moved := rg.git("rev-parse", "HEAD")
 	rg.git("update-ref", "refs/pull/1/head", moved)
 
-	_, err := rg.srv.retryCheck(t.Context(), old)
+	_, err := rg.srv.retryCheck(t.Context(), old, requestedBy)
 	var he *httpError
 	if !errors.As(err, &he) || he.status != http.StatusConflict {
 		t.Fatalf("retry after the head moved = %v, want a 409", err)
@@ -209,7 +209,7 @@ jobs:
 		t.Fatalf("submitted %+v, want the two suffixed cells", sub.Runs)
 	}
 	before := rg.checkRuns()
-	res, err := rg.srv.retryCheck(t.Context(), cell18)
+	res, err := rg.srv.retryCheck(t.Context(), cell18, requestedBy)
 	if err != nil || len(res.Runs) != 1 {
 		t.Fatalf("retry = %+v, %v", res, err)
 	}

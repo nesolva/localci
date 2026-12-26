@@ -6,13 +6,13 @@ import (
 	"errors"
 )
 
-const testCols = `run,shard,test,file,title,line,status,ms,retry,failure,class,evidence`
+const testCols = `run,shard,test,file,title,line,status,ms,retry,failure,class,evidence,started`
 
 func scanTest(sc scanner) (Test, error) {
 	var t Test
 	var failure, evidence sql.NullString
 	if err := sc.Scan(&t.Run, &t.Shard, &t.ID, &t.File, &t.Title, &t.Line, &t.Status, &t.MS, &t.Retry,
-		&failure, &t.Class, &evidence); err != nil {
+		&failure, &t.Class, &evidence, &t.Started); err != nil {
 		return t, err
 	}
 	if failure.Valid {

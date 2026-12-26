@@ -66,15 +66,15 @@ func (ex *execution) newFileFilter(files []string, all []listedTest) fileFilter 
 	for i, t := range all {
 		names[i] = t.file
 	}
-	out.paths = specPaths(strings.Split(tracked, "\x00"), names)
+	out.paths = SpecPaths(strings.Split(tracked, "\x00"), names)
 	return out
 }
 
-// specPaths finds where each listed file is in the repository. The listed names share a base, the test directory:
+// SpecPaths finds where each listed file is in the repository. The listed names share a base, the test directory:
 // a directory under which every name that is tracked anywhere exists. It places every listed name, a spec generated
 // before the run (not tracked) included. When no directory holds them all (specs from two places), only a tracked
 // name that is in one place is placed.
-func specPaths(tracked, listed []string) map[string][]string {
+func SpecPaths(tracked, listed []string) map[string][]string {
 	byBase := map[string][]string{}
 	for _, p := range tracked {
 		byBase[path.Base(p)] = append(byBase[path.Base(p)], p)

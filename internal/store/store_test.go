@@ -479,7 +479,7 @@ func TestInterruptedTestsOfAnInfrastructureRunAreNotFailures(t *testing.T) {
 	}
 }
 
-// Migration 10 adds the shared stack's cost to a version 9 database and keeps every row; the figure then stays
+// Migration 12 adds the shared stack's cost to an older database and keeps every row; the figure then stays
 // through the run's later updates, and a run requeued after a crash starts without it.
 func TestMigrationForTheStackCostKeepsEveryRow(t *testing.T) {
 	ctx := context.Background()
@@ -488,12 +488,12 @@ func TestMigrationForTheStackCostKeepsEveryRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range migrations[:9] {
+	for _, m := range migrations[:11] {
 		if _, err := old.Exec(m); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := old.Exec(`PRAGMA user_version = 9;
+	if _, err := old.Exec(`PRAGMA user_version = 11;
 		INSERT INTO runs(id,suite,kind,state,created,outcome) VALUES('1','web','suite','failed',5,'timeout'),('2','web','suite','running',6,'');
 		INSERT INTO shards(run,n,state,cost_cpu,cost_mem) VALUES('1',1,'passed',1.5,1024),('1',2,'passed',0.5,2048)`); err != nil {
 		t.Fatal(err)
@@ -532,7 +532,7 @@ func TestMigrationForTheStackCostKeepsEveryRow(t *testing.T) {
 	}
 }
 
-// Migration 11 puts the last lanes.changed of a run behind an index of its own: a version 10 database keeps its events,
+// Migration 13 puts the last lanes.changed of a run behind an index of its own: an older database keeps its events,
 // the query for it names the index, and a run with thousands of other events is not read through.
 func TestMigrationForLanesIndexServesTheLastLanesEvent(t *testing.T) {
 	ctx := context.Background()
@@ -541,12 +541,12 @@ func TestMigrationForLanesIndexServesTheLastLanesEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range migrations[:10] {
+	for _, m := range migrations[:12] {
 		if _, err := old.Exec(m); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := old.Exec(`PRAGMA user_version = 10;
+	if _, err := old.Exec(`PRAGMA user_version = 12;
 		INSERT INTO events(ts,run,shard,kind,test,step,data) VALUES
 			(1,'1',0,'lanes.changed','','','{"lanes":1}'), (2,'1',1,'test.end','a','',NULL), (3,'1',0,'lanes.changed','','','{"lanes":2}'),
 			(4,'1',1,'test.end','b','',NULL)`); err != nil {
