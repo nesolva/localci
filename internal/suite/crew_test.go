@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/nesolva/localci/internal/memo"
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/shard"
+	"github.com/nesolva/localci/internal/store"
 )
 
 const laneMemory = 2 << 30
@@ -818,6 +820,42 @@ func lanesMoveInARun(t *testing.T, keys string, stacks int) {
 	}
 	if len(counts) < 4 || !slices.Equal(counts[:3], []int{1, 2, 3}) || counts[len(counts)-1] != 0 {
 		t.Errorf("lanes.changed said %v, want 1, 2, 3 and at last 0", counts)
+	}
+}
+
+// The tests a cancelled run gave to nobody are kept as not run, and their rows name a lane that opened: the shards the
+// layout gave them to never did. Here two or more are planned and one stack starts.
+func TestLanesACancelledRunKeepsWhatNoLaneTook(t *testing.T) {
+	yaml := strings.Replace(fakeSuite(""), "    shards: 2\n", "", 1)
+	yaml = strings.Replace(yaml, `run: 'echo $$`, `run: 'mkdir "$FAKE_DIR/one" || exit 1; echo $$`, 1)
+	g := newLaneRunOf(t, yaml, 20, 4, sched.ModeOn)
+	id := mustSubmit(t, g.rig, Request{Suite: "e2e", Heads: mainHead()})
+	g.lanes(1)
+	lane, _ := g.invocations()
+	planned, err := g.st.EventsAfter(context.Background(), 0, 10_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range planned {
+		var d struct{ Shards int }
+		if e.Kind == "run.planned" && (json.Unmarshal(e.Data, &d) != nil || d.Shards < 2) {
+			t.Fatalf("%s, want at least 2 shards", e.Data)
+		}
+	}
+	if !g.r.Cancel(id) {
+		t.Fatal("the run is not there to cancel")
+	}
+	if run := g.wait(id); run.State != store.StateCancelled {
+		t.Fatalf("run %s (%s), want cancelled", run.State, run.Reason)
+	}
+	rows := last(g.attempts(id))
+	if len(rows) != 20 {
+		t.Errorf("%d tests are in the run, want 20", len(rows))
+	}
+	for test, a := range rows {
+		if a.Status != "interrupted" || strconv.Itoa(a.Shard) != lane[0] {
+			t.Errorf("%s: %s on shard %d, want interrupted on %s", test, a.Status, a.Shard, lane[0])
+		}
 	}
 }
 
