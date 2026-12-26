@@ -712,10 +712,34 @@ func newLaneRunOf(t *testing.T, yaml string, tests, cpus int, mode sched.Mode) *
 // lanes waits until n lanes are in their first batch, all of them held.
 func (g *laneRun) lanes(n int) {
 	g.t.Helper()
+	there := false
+	defer func() {
+		if !there {
+			g.tellLanes()
+		}
+	}()
 	waitFor(g.t, fmt.Sprintf("%d lanes on a batch", n), func() bool {
 		shards, _ := g.invocations()
-		return len(shards) == n
+		there = len(shards) == n
+		return there
 	})
+}
+
+// tellLanes logs how far the runs came: the lanes that should be there are not.
+func (g *laneRun) tellLanes() {
+	g.t.Helper()
+	shards, _ := g.invocations()
+	g.t.Logf("test commands ran on shards %v", shards)
+	runs, _ := g.st.Runs(context.Background(), 0)
+	for _, r := range runs {
+		g.t.Logf("run %s: %s (%s)", r.ID, r.State, r.Reason)
+	}
+	events, _ := g.st.EventsAfter(context.Background(), 0, 10_000)
+	for _, e := range events {
+		if !strings.HasPrefix(e.Kind, "test.") {
+			g.t.Logf("%d shard %d %s %s", e.TS, e.Shard, e.Kind, e.Data)
+		}
+	}
 }
 
 func (g *laneRun) window() {
