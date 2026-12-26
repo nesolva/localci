@@ -88,7 +88,7 @@ func TestRunPageDrawsEachShardTestAndStepAndLinksTheFailure(t *testing.T) {
 		`href="/runs/`+run+`/dag"`, // the DAG tab
 		"1 failed", "product bug", "/runs/"+run+"/log?shard=1")
 	// The serial test sits on the serial lane only, not also on its shard's lane.
-	if n := strings.Count(page, `/tests/ser1"`); n != 1 {
+	if n := strings.Count(page, `data-tip="Global banner`); n != 1 {
 		t.Errorf("serial test drawn %d times, want once", n)
 	}
 }

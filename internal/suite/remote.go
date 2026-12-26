@@ -3,6 +3,7 @@ package suite
 import (
 	"archive/tar"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -47,6 +48,9 @@ type RemoteJob struct {
 	Config map[string]any `json:"config"` // the suite's own mapping
 	Heads  []RemoteHead   `json:"heads"`
 	Tests  []string       `json:"tests"`
+	// Listing is the lines this machine's list command printed for Tests: the worker checks out the same commits, so its
+	// shard need not list, or import, the whole suite. A worker without it does.
+	Listing []string `json:"listing,omitempty"`
 	// HookToken is the run's hook token: the worker's tests send it with every hook call.
 	HookToken string `json:"hook_token"`
 	// OutDir is where this machine keeps the shard's artifacts; the worker writes it into the report lines that name one.
@@ -107,6 +111,24 @@ func (ex *execution) markRemote(ids []shard.TestID, on bool) {
 	}
 }
 
+// listingOf is what the list command printed for each of ids, in its own words: a package reads more in a line than the
+// core does.
+func (ex *execution) listingOf(ids []shard.TestID) []string {
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[string(id)] = true
+	}
+	var out []string
+	for _, line := range readLines(filepath.Join(ex.logDir, listLog)) {
+		var t struct{ Test string }
+		if strings.HasPrefix(line, "{") && json.Unmarshal([]byte(line), &t) == nil && want[t.Test] {
+			out = append(out, line)
+			delete(want, t.Test) // the first line of a test is the one that counts
+		}
+	}
+	return out
+}
+
 // maxRemoteTries bounds how many workers one shard is given before this machine runs it.
 const maxRemoteTries = 3
 
@@ -143,7 +165,7 @@ func (ex *execution) runRemoteShard(n int, ids []shard.TestID) error {
 			break
 		}
 		job := RemoteJob{Run: ex.id, Suite: ex.suite.Name, Shard: n, Gen: gen, Config: cfg, Heads: heads, Tests: idStrings(pending),
-			HookToken: ex.hookToken, OutDir: sink.outDir}
+			Listing: ex.listingOf(pending), HookToken: ex.hookToken, OutDir: sink.outDir}
 		ing := newIngest(ex, n, modeParallel)
 		stopTail, tailDone := ing.follow(sink.reportFile)
 		res, err := ex.r.d.Remote.RunShard(ex.ctx, job, sink)

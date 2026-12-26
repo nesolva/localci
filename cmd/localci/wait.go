@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -20,6 +21,9 @@ import (
 
 // pollEvery is how often wait asks the server; tests shorten it.
 var pollEvery = time.Second
+
+// restartGrace is how long a wait for a queued run puts up with a server that is away.
+var restartGrace = 30 * time.Second
 
 func init() {
 	register("wait", "wait for runs to finish and say how they ended", true,
@@ -45,14 +49,31 @@ func waitFor(e *env, ids []string, timeout time.Duration) int {
 	var ends *endStream
 	defer func() { ends.close() }()
 	tried := false
+	queued := map[string]bool{} // the runs that had not started when last seen
+	var away time.Time          // since when the server does not answer
 	for len(pending) > 0 {
 		var still []string
 		var held []string // the runs of still that are not running, so may be waiting
 		for _, id := range pending {
 			var r server.RunDetail
 			if err := e.c.get("/api/runs/"+id, &r); err != nil {
-				return e.fail(err)
+				// A server that restarts for an update keeps the runs that wait; one that was running is over.
+				var ae *apiError
+				if !errors.As(err, &ae) || !ae.away || !queued[id] {
+					return e.fail(err)
+				}
+				if away.IsZero() {
+					away = time.Now()
+					fmt.Fprintln(e.err, "localci does not answer: waiting for it to come back")
+				}
+				if time.Since(away) > restartGrace {
+					return e.fail(err)
+				}
+				still = append(still, id)
+				continue
 			}
+			away = time.Time{}
+			queued[id] = r.State == store.StateQueued
 			if !store.Terminal(r.State) {
 				still = append(still, id)
 				if r.State != store.StateRunning {

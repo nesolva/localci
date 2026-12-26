@@ -1,6 +1,7 @@
 package suite
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,8 +26,10 @@ type shardEnv struct {
 	n      int
 	dbName string
 	dbURL  string
-	shared bool      // dbName is the run's shared database: the run owns it, close() leaves it
-	mem    *memWatch // what the services' samples feed: the run's, or on a worker the shard's own
+	shared bool // dbName is the run's shared database: the run owns it, close() leaves it
+	// listing is the listing the primary sent for this shard, on a worker; "" elsewhere.
+	listing string
+	mem     *memWatch // what the services' samples feed: the run's, or on a worker the shard's own
 	// ctx is what the environment was opened with. It bounds the life of its services too.
 	ctx context.Context
 
@@ -41,7 +44,8 @@ type shardEnv struct {
 	// peaks add up; the invocations of the test command (the first run, reruns, memo batches) run one after another,
 	// so only the largest counts.
 	svcKB, invKB   int64
-	svcPct, invPct float64 // percent of one core
+	svcPct, invPct float64   // percent of one core
+	busy           exec.Busy // of every invocation of the test command
 	once           sync.Once
 }
 
@@ -325,11 +329,12 @@ func (e *shardEnv) close() {
 	})
 }
 
-// measure records one invocation of the test command: invocations ran one after another, so the cost is the largest.
+// measure records one invocation of the test command: invocations ran one after another, so the memory is the largest
+// one's; their CPU adds up in e.busy.
 func (e *shardEnv) measure(r exec.Result) {
 	e.mu.Lock()
 	e.invKB = max(e.invKB, r.PeakRSSKB)
-	e.invPct = max(e.invPct, r.PeakCPU)
+	e.invPct = r.BusyCPU
 	e.mu.Unlock()
 }
 
@@ -337,7 +342,7 @@ func (e *shardEnv) measure(r exec.Result) {
 func (e *shardEnv) measureService(r exec.Result) {
 	e.mu.Lock()
 	e.svcKB += r.PeakRSSKB
-	e.svcPct += r.PeakCPU
+	e.svcPct += r.BusyCPU
 	e.mu.Unlock()
 }
 
@@ -386,15 +391,16 @@ func (e *shardEnv) buildInvoke(ids []shard.TestID, tag string) (invokeSpec, erro
 	e.out = outDir
 	e.mu.Unlock()
 	core := append(e.coreEnv(), "LOCALCI_REPORT="+reportFile, "LOCALCI_TESTS="+testsFile, "LOCALCI_OUTPUT_DIR="+outDir)
-	// The run's own listing, so the shard need not list again. A worker has no list.log (the primary listed): not set.
-	if list := filepath.Join(ex.logDir, "list.log"); isFile(list) {
+	// The run's own listing, so the shard need not list again. On a worker it is what the primary sent of its own, if
+	// anything.
+	if list := cmp.Or(e.listing, filepath.Join(ex.logDir, listLog)); isFile(list) {
 		core = append(core, "LOCALCI_LISTING_FILE="+list)
 	}
 	if ex.r.d.API != "" {
 		core = append(core, "LOCALCI_API="+strings.TrimRight(ex.r.d.API, "/")+"/runs/"+ex.id, "LOCALCI_HOOK_TOKEN="+ex.hookToken)
 	}
 	spec := exec.Spec{Cmd: cmd, Dir: ex.dirs[ex.suite.Test.Repo], Env: append(user, core...),
-		LogPath: filepath.Join(ex.logDir, base+".log"), KillGrace: 5 * time.Second, SampleEvery: time.Second, Nice: ex.nice()}
+		LogPath: filepath.Join(ex.logDir, base+".log"), KillGrace: 5 * time.Second, SampleEvery: time.Second, Busy: &e.busy, Nice: ex.nice()}
 	return invokeSpec{spec: spec, reportFile: reportFile, outDir: outDir}, nil
 }
 
@@ -479,7 +485,15 @@ func (ex *execution) runAlone() error {
 	if len(serial) == 0 && len(failed) == 0 && len(probes) == 0 {
 		return nil
 	}
+	// The shard's log is the one its first command writes.
 	log := filepath.Join(ex.logDir, "shard-0.log")
+	switch {
+	case len(serial) > 0:
+	case len(failed) > 0:
+		log = filepath.Join(ex.logDir, "shard-0.rerun1.log")
+	default:
+		log = filepath.Join(ex.logDir, "shard-0.probe.log")
+	}
 	all := append(append(slices.Clone(serial), failed...), probes...)
 	ex.putShard(0, store.StateRunning, log, sched.Cost{}, 0)
 	e, err := ex.openEnv(ex.ctx, 0, all)

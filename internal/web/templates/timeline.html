@@ -2,20 +2,28 @@
   <div class="run-head">
     <div>
       <div class="crumb"><a href="/">Overview</a> / {{short .R.ID}}</div>
-      <h1 class="title">{{.R.Suite}}</h1>
-      <p class="muted">{{who .R.Trigger .R.RequestedBy}}{{if .R.Reason}} · {{.R.Reason}}{{end}}</p>
+      <h1 class="title">{{.R.Suite}} <span class="id">#{{short .R.ID}}</span></h1>
+      <p class="run-label"{{if .Label.Dir}} title="{{.Label.Dir}}"{{end}}>{{template "label" .Label}}</p>
+      {{template "waits" .Waits}}
+      {{if .Reason}}<p class="{{if .Bad}}bad-text{{else}}muted{{end}}">{{.Reason}}</p>{{end}}
     </div>
     <div class="run-state">
       <span class="pill s-{{.R.State}}">{{.R.State}}</span>
-      {{if .Duration}}<time class="num dur"{{if .Active}} data-since="{{.Started}}"{{end}}>{{.Duration}}</time>{{end}}
+      <span class="run-clock">{{if .Duration}}<time class="num dur"{{if .Active}} data-since="{{.Started}}"{{end}}>{{.Duration}}</time>{{end}}
+      {{if .Active}}<span class="muted small">{{if .Clock.Starts}}starts in <time data-in="{{.Clock.Starts}}">{{.Clock.StartIn}}</time> · {{end}}{{template "left" .Clock}}</span>
+      {{else if .Usual}}<span class="{{if .Slow}}warn-text{{else}}muted{{end}} small">usually {{.Usual}}</span>{{end}}</span>
+      {{if .Active}}{{template "stop" .R.ID}}{{else if .Again}}<button type="button" data-post="/runs/{{.R.ID}}/retry">Run again</button>{{end}}
     </div>
   </div>
+  {{if .Active}}{{template "progress" .Progress}}
+  {{if .Now}}<ul class="rows now-rows" aria-label="Running now">{{range .Now}}<li class="row" data-k="n{{.ID}}"><i class="dot s-running" aria-hidden="true"></i>{{template "now" (now $.R.ID .)}}</li>{{end}}</ul>{{end}}{{end}}
 
   <div class="tabs" role="tablist">
     <a role="tab" aria-selected="{{eq .Tab "timeline"}}" href="/runs/{{.R.ID}}{{.Attempt.Q}}">Timeline</a>
     <a role="tab" aria-selected="{{eq .Tab "dag"}}" href="/runs/{{.R.ID}}/dag{{.Attempt.Q}}">DAG</a>
     <span class="grow"></span>
     {{template "attempts" .Attempt}}
+    {{if .Before}}<a class="tab-link" href="/compare?from={{.Before.ID}}&amp;to={{.R.ID}}">Compare with #{{short .Before.ID}}</a>{{end}}
     {{if .Shards}}<a class="tab-link" href="/runs/{{.R.ID}}/log?shard={{(index .Shards 0).N}}">Log</a>{{end}}
   </div>
 {{end}}
@@ -34,7 +42,7 @@
       <span class="label">{{.Label}}</span>
       <div class="track">
         {{range $.Ticks}}<i class="grid" style="left:{{pct .Left}}"></i>{{end}}
-        {{range .Tests}}<a class="test {{.Class}}" style="left:{{pct .Left}};width:{{pct .Width}}" data-tip="{{.Tip}}" href="/runs/{{$.R.ID}}/tests/{{seg .ID}}" aria-label="{{.Tip}}">{{range .Steps}}<i class="step {{.Class}}" style="left:{{pct .Left}};width:{{pct .Width}}" data-tip="{{.Tip}}"{{if .Flows}} data-flows="{{.Flows}}"{{end}}></i>{{end}}</a>{{end}}
+        {{bars $.R.ID .Tests}}
       </div>
     </div>
     {{end}}
@@ -54,7 +62,17 @@
       {{if .Class}}<span class="tag">{{.Class}}</span>{{end}}</li>
   {{end}}
   </ul>
-  {{else if .Tests}}
+  {{else if and .Tests (not .Active)}}
   <p class="muted summary">{{.Passed}} of {{.Tests}} tests passed.</p>
   {{end}}
 {{end}}
+
+{{define "slowest"}}{{if .Slowest}}
+  <h2 class="sub">Slowest tests</h2>
+  <ul class="rows">
+  {{range .Slowest}}
+    <li class="row quiet"><a class="grow" href="/runs/{{$.R.ID}}/tests/{{seg .ID}}" title="{{.File}}"><b>{{.Title}}</b></a>
+      {{if .Usual}}<span class="{{if .Slow}}warn-text{{else}}muted{{end}} small">usually {{.Usual}}</span>{{end}}<span class="num">{{.MS}}</span></li>
+  {{end}}
+  </ul>
+{{end}}{{end}}

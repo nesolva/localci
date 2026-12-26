@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"os"
@@ -18,7 +19,7 @@ import (
 
 func init() {
 	register("run", "run a suite (or the checks) on this checkout's working tree", true,
-		agent("run", "[--suite s | --checks] [--mode fast|slow] [--max-shards n] [--grep re] [--failed <id>] [--affected [--base b] [--explain]] [--wait] [files…]\n\nThe run gets the server's environment (`localci serve`, or the service when installed), not the one of the shell that ran this command. Pass values to the tests through the suite's `env:`.", func(fs *flag.FlagSet) {
+		agent("run", "[--suite s | --checks] [--mode fast|slow] [--max-shards n] [--grep re] [--failed <id>] [--affected [--base b] [--explain]] [--first] [--wait] [files…]\n\nThe run gets the server's environment (`localci serve`, or the service when installed), not the one of the shell that ran this command. Pass values to the tests through the suite's `env:`.", func(fs *flag.FlagSet) {
 			fs.String("suite", "", "suite to run (default: the only one configured)")
 			fs.Bool("checks", false, "run the pull request checks of this checkout instead of a suite")
 			fs.String("grep", "", "only tests whose file and title match this regular expression")
@@ -26,8 +27,9 @@ func init() {
 			fs.Bool("affected", false, "only the tests the diff can affect (all of them when that is not safe)")
 			fs.String("base", "", "with --affected: the branch the diff starts from (default: the default branch)")
 			fs.Bool("explain", false, "with --affected: choose the tests, run none, and say why each one (or why all)")
-			fs.String("mode", "", "fast (default): use what the machine can spare; slow: start with one parallel process, use at most a quarter of the CPUs and run at low priority, to keep working meanwhile")
-			fs.Int("max-shards", 0, "never run more than this many shards (parallel test processes) at once; the lowest of this, the suite's max_shards and capacity.max_shards applies (0: no limit)")
+			limitFlags(fs)
+			fs.String("by", "", "who the run is for, shown in the lists and the dashboard (default: $LOCALCI_BY, else this user and agent)")
+			fs.Bool("first", false, "go ahead of the runs of this suite that wait (--failed always does)")
 			fs.Bool("wait", false, "wait for the run and print how it ended")
 			fs.Duration("timeout", defaultWait, "with --wait: give up after this long (exit 4)")
 			fs.Bool("force", false, "with --checks: run even when this tree already passed")
@@ -35,6 +37,27 @@ func init() {
 }
 
 const defaultWait = 30 * time.Minute
+
+// limitFlags are the flags of a run that say how much of the machine it may take.
+func limitFlags(fs *flag.FlagSet) {
+	fs.String("mode", "", "fast (default): use what the machine can spare; slow: start with one parallel process, use at most a quarter of the CPUs and run at low priority, to keep working meanwhile")
+	fs.Int("max-shards", 0, "never run more than this many shards (parallel test processes) at once; the lowest of this, the suite's max_shards and capacity.max_shards applies (0: no limit)")
+}
+
+// limits reads limitFlags; when one is wrong it says so and ok is false.
+func limits(e *env) (mode string, maxShards int, ok bool) {
+	mode = e.fs.Lookup("mode").Value.String()
+	if mode != "" && !suite.ValidMode(mode) {
+		fmt.Fprintf(e.err, "localci: --mode %q is not known: use fast or slow\n", mode)
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(e.fs.Lookup("max-shards").Value.String())
+	if err != nil || n < 0 {
+		fmt.Fprintln(e.err, "localci: --max-shards takes a number of at least 0 (0 is no limit)")
+		return "", 0, false
+	}
+	return mode, n, true
+}
 
 func cmdRun(e *env, files []string) int {
 	get := func(n string) flag.Value { return e.fs.Lookup(n).Value }
@@ -46,19 +69,14 @@ func cmdRun(e *env, files []string) int {
 		Suite: get("suite").String(), Grep: get("grep").String(), Failed: get("failed").String(),
 		Checks: get("checks").String() == "true", Force: get("force").String() == "true",
 		Dir: cwd, Files: repoRelative(cwd, files),
+		By:       cmp.Or(get("by").String(), requester(os.Getenv, username())),
 		Affected: get("affected").String() == "true", Base: get("base").String(), Explain: get("explain").String() == "true",
+		First: get("first").String() == "true",
 	}
-	if m := get("mode").String(); m != "" && !suite.ValidMode(m) {
-		fmt.Fprintf(e.err, "localci: --mode %q is not known: use fast or slow\n", m)
+	var ok bool
+	if req.Mode, req.MaxShards, ok = limits(e); !ok {
 		return exitUsage
 	}
-	req.Mode = get("mode").String()
-	n, err := strconv.Atoi(get("max-shards").String())
-	if err != nil || n < 0 {
-		fmt.Fprintln(e.err, "localci: --max-shards takes a number of at least 0 (0 is no limit)")
-		return exitUsage
-	}
-	req.MaxShards = n
 	if (req.Base != "" || req.Explain) && !req.Affected {
 		fmt.Fprintln(e.err, "localci: --base and --explain go with --affected")
 		return exitUsage
@@ -67,8 +85,8 @@ func cmdRun(e *env, files []string) int {
 		fmt.Fprintln(e.err, "localci: --affected chooses suite tests; --checks runs the pull request checks")
 		return exitUsage
 	}
-	if req.Checks && (req.Suite != "" || req.Grep != "" || req.Failed != "" || len(files) > 0) {
-		fmt.Fprintln(e.err, "localci: --checks runs the pull request checks; --suite, --grep, --failed and files are for suites")
+	if req.Checks && (req.Suite != "" || req.Grep != "" || req.Failed != "" || req.First || len(files) > 0) {
+		fmt.Fprintln(e.err, "localci: --checks runs the pull request checks; --suite, --grep, --failed, --first and files are for suites")
 		return exitUsage
 	}
 	var res server.SubmitResult

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/nesolva/localci/internal/memo"
 	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/shard"
+	"github.com/nesolva/localci/internal/store"
 )
 
 const laneMemory = 2 << 30
@@ -583,6 +585,51 @@ func TestLanesARaiseNeverFailsARun(t *testing.T) {
 	r.ran(3)
 }
 
+// Each lane that does not open has started a stack for nothing: the next tries are 0, 1, 3, 7 and then 15 windows apart,
+// until one opens.
+func TestLanesThatDoNotOpenAreTriedLessAndLess(t *testing.T) {
+	r := newCrewRig(t, 3, 1, 2, nil)
+	for n := 2; n <= 7; n++ {
+		r.fail[n] = true
+	}
+	r.start()
+	r.waitBusy(1)
+	tried := func() int {
+		r.c.mu.Lock()
+		defer r.c.mu.Unlock()
+		return r.c.next - 1
+	}
+	var gaps []int
+	for quiet, last := 0, 1; len(gaps) < 7; {
+		r.freshReading()
+		r.raise()
+		if tried() == last {
+			if quiet++; quiet > 20 {
+				t.Fatalf("no try in %d windows, after gaps %v", quiet, gaps)
+			}
+			continue
+		}
+		last = tried()
+		gaps, quiet = append(gaps, quiet), 0
+		if last < 8 {
+			waitFor(t, "the lane to give up", func() bool { return r.grants() == 1 })
+		}
+	}
+	if want := []int{0, 0, 1, 3, 7, 15, 15}; !slices.Equal(gaps, want) {
+		t.Errorf("windows without a try = %v, want %v", gaps, want)
+	}
+	r.waitBusy(1, 8)
+	r.c.mu.Lock()
+	if r.c.fails != 0 {
+		t.Errorf("%d failures still count after a lane opened", r.c.fails)
+	}
+	r.c.mu.Unlock()
+	if err := r.drain(); err != nil {
+		t.Fatal(err)
+	}
+	r.ran(3)
+}
+
 func TestLanesTheOnlyLaneThatCannotOpenFailsTheRun(t *testing.T) {
 	r := newCrewRig(t, 3, 1, 1, nil)
 	r.fail[1] = true
@@ -665,10 +712,34 @@ func newLaneRunOf(t *testing.T, yaml string, tests, cpus int, mode sched.Mode) *
 // lanes waits until n lanes are in their first batch, all of them held.
 func (g *laneRun) lanes(n int) {
 	g.t.Helper()
+	there := false
+	defer func() {
+		if !there {
+			g.tellLanes()
+		}
+	}()
 	waitFor(g.t, fmt.Sprintf("%d lanes on a batch", n), func() bool {
 		shards, _ := g.invocations()
-		return len(shards) == n
+		there = len(shards) == n
+		return there
 	})
+}
+
+// tellLanes logs how far the runs came: the lanes that should be there are not.
+func (g *laneRun) tellLanes() {
+	g.t.Helper()
+	shards, _ := g.invocations()
+	g.t.Logf("test commands ran on shards %v", shards)
+	runs, _ := g.st.Runs(context.Background(), 0)
+	for _, r := range runs {
+		g.t.Logf("run %s: %s (%s)", r.ID, r.State, r.Reason)
+	}
+	events, _ := g.st.EventsAfter(context.Background(), 0, 10_000)
+	for _, e := range events {
+		if !strings.HasPrefix(e.Kind, "test.") {
+			g.t.Logf("%d shard %d %s %s", e.TS, e.Shard, e.Kind, e.Data)
+		}
+	}
 }
 
 func (g *laneRun) window() {
@@ -748,8 +819,8 @@ func lanesMoveInARun(t *testing.T, keys string, stacks int) {
 	}
 	var counts []int
 	var planned struct {
-		Mode string
-		Max  int
+		Mode                string
+		Max, Shards, Pooled int
 	}
 	for _, e := range events {
 		var d struct{ Lanes int }
@@ -768,8 +839,47 @@ func lanesMoveInARun(t *testing.T, keys string, stacks int) {
 	if planned.Mode != "fast" || planned.Max < 3 {
 		t.Errorf("run.planned said mode %q, max %d, want fast and at least 3", planned.Mode, planned.Max)
 	}
+	if planned.Pooled != planned.Shards {
+		t.Errorf("run.planned said %d of %d shards take from one queue, want all", planned.Pooled, planned.Shards)
+	}
 	if len(counts) < 4 || !slices.Equal(counts[:3], []int{1, 2, 3}) || counts[len(counts)-1] != 0 {
 		t.Errorf("lanes.changed said %v, want 1, 2, 3 and at last 0", counts)
+	}
+}
+
+// The tests a cancelled run gave to nobody are kept as not run, and their rows name a lane that opened: the shards the
+// layout gave them to never did. Here two or more are planned and one stack starts.
+func TestLanesACancelledRunKeepsWhatNoLaneTook(t *testing.T) {
+	yaml := strings.Replace(fakeSuite(""), "    shards: 2\n", "", 1)
+	yaml = strings.Replace(yaml, `run: 'echo $$`, `run: 'mkdir "$FAKE_DIR/one" || exit 1; echo $$`, 1)
+	g := newLaneRunOf(t, yaml, 20, 4, sched.ModeOn)
+	id := mustSubmit(t, g.rig, Request{Suite: "e2e", Heads: mainHead()})
+	g.lanes(1)
+	lane, _ := g.invocations()
+	planned, err := g.st.EventsAfter(context.Background(), 0, 10_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range planned {
+		var d struct{ Shards int }
+		if e.Kind == "run.planned" && (json.Unmarshal(e.Data, &d) != nil || d.Shards < 2) {
+			t.Fatalf("%s, want at least 2 shards", e.Data)
+		}
+	}
+	if !g.r.Cancel(id) {
+		t.Fatal("the run is not there to cancel")
+	}
+	if run := g.wait(id); run.State != store.StateCancelled {
+		t.Fatalf("run %s (%s), want cancelled", run.State, run.Reason)
+	}
+	rows := last(g.attempts(id))
+	if len(rows) != 20 {
+		t.Errorf("%d tests are in the run, want 20", len(rows))
+	}
+	for test, a := range rows {
+		if a.Status != "interrupted" || strconv.Itoa(a.Shard) != lane[0] {
+			t.Errorf("%s: %s on shard %d, want interrupted on %s", test, a.Status, a.Shard, lane[0])
+		}
 	}
 }
 

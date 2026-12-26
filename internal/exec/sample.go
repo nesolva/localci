@@ -19,6 +19,46 @@ type Sample struct {
 	Procs int
 }
 
+// busySpan is how long a process tree must keep its CPUs busy to count as needing them.
+const busySpan = 20 * time.Second
+
+// Busy is the CPU of a process tree in its busiest busySpan. A tree that starts takes every core it finds for a second or
+// two, and next to others that only makes the start slower: sized by such a peak, a machine would stand idle. A tree
+// that ends sooner counts as its whole life.
+type Busy struct {
+	last []float64
+	max  float64
+	full bool
+}
+
+func (b *Busy) add(cpu float64, every time.Duration) {
+	n := max(int(busySpan/every), 1)
+	if b.last = append(b.last, cpu); len(b.last) > n {
+		b.last = b.last[1:]
+	}
+	if len(b.last) == n {
+		b.full, b.max = true, max(b.max, mean(b.last))
+	}
+}
+
+func (b *Busy) value() float64 {
+	if b.full {
+		return b.max
+	}
+	return mean(b.last)
+}
+
+func mean(of []float64) float64 {
+	if len(of) == 0 {
+		return 0
+	}
+	var sum float64
+	for _, v := range of {
+		sum += v
+	}
+	return sum / float64(len(of))
+}
+
 type psRow struct {
 	pid, ppid, pgid int
 	cpu             float64

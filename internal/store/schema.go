@@ -175,11 +175,27 @@ CREATE TABLE workers (
 -- Migration 9: why a failed run failed, when the CLI's exit code depends on it (see Run.Outcome).
 ALTER TABLE runs ADD COLUMN outcome TEXT NOT NULL DEFAULT '';
 `, `
--- Migration 10: what the run's shared stack cost, apart from its shards (see Run.StackMem).
+-- Migration 10: what a run was asked to run (see Run.Filter), and when each attempt of a test began.
+ALTER TABLE runs ADD COLUMN filter TEXT NOT NULL DEFAULT '';
+ALTER TABLE tests ADD COLUMN started INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX runs_suite ON runs(suite, created);
+`, `
+-- Migration 11: the place of a run in its suite's line (see Run.Rank), what a suite run was asked for, whole (a retry
+-- asks for the same; parked is a queued run that waits for the server to come back), and the attempts after the first.
+ALTER TABLE runs ADD COLUMN rank REAL NOT NULL DEFAULT 0;
+UPDATE runs SET rank=created;
+CREATE TABLE requests (
+	run     TEXT PRIMARY KEY,
+	request TEXT NOT NULL,
+	parked  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX tests_again ON tests(run, test) WHERE retry>0;
+`, `
+-- Migration 12: what the run's shared stack cost, apart from its shards (see Run.StackMem).
 ALTER TABLE runs ADD COLUMN stack_cpu REAL NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN stack_mem INTEGER NOT NULL DEFAULT 0;
 `, `
--- Migration 11: every summary of a run that has not ended asks for its last lanes.changed (see Store.LastLanes); a run
+-- Migration 13: every summary of a run that has not ended asks for its last lanes.changed (see Store.LastLanes); a run
 -- has thousands of other events, so that kind has an index of its own.
 CREATE INDEX events_lanes ON events(run, seq) WHERE kind = 'lanes.changed';
 `,

@@ -95,3 +95,32 @@ func TestRestartKeepsAResultTheEventLogAlreadyHas(t *testing.T) {
 		t.Fatalf("run state = %s, want the logged %s", r.State, store.StateFailed)
 	}
 }
+
+// The runs that waited for the restart are not leftovers: they go on in the new process.
+func TestRestartLeavesParkedRunsInLine(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/state.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := t.Context()
+	for _, id := range []string{"1", "2"} {
+		if err := st.PutRun(ctx, store.Run{ID: id, Suite: "e2e", Kind: store.KindSuite, State: store.StateQueued}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.PutRequest(ctx, id, []byte(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Park(ctx, "2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cancelLeftovers(ctx, st, event.NewLog(st, event.NewBus()), nil, log.New(io.Discard, "", 0)); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := st.Run(ctx, "1")
+	b, _ := st.Run(ctx, "2")
+	if a.State != store.StateCancelled || b.State != store.StateQueued {
+		t.Errorf("states = %s, %s; want cancelled and queued", a.State, b.State)
+	}
+}

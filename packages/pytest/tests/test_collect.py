@@ -79,7 +79,7 @@ def test_collect_all_imports_every_test_file(tmp_path):
     "extra_ids,change,args",
     [
         (["ffffffffffffffff"], {}, []),
-        ([], {"LOCALCI_LISTING_FILE": None}, []),  # a worker machine has no listing
+        ([], {"LOCALCI_LISTING_FILE": None}, []),  # an older localci sets none
         (["ffffffffffffffff"], {}, ["-n", "2"]),  # xdist: every worker collects, the line is still said once
     ],
     ids=["id-not-listed", "no-listing", "id-not-listed-xdist"],

@@ -14,8 +14,15 @@ var funcs = template.FuncMap{
 	"short": shortID,
 	"pct":   func(f float64) string { return fmt.Sprintf("%.3f%%", f) },
 	"ago":   func(ms int64) string { return agoAt(time.Now(), ms) },
-	"who":   who,
-	"seg":   pathSeg,
+	"bars":  bars,
+	"now": func(run string, t nowTest) any {
+		return struct {
+			Run string
+			T   nowTest
+		}{run, t}
+	},
+	"seg":  pathSeg,
+	"even": func(i int) bool { return i%2 == 0 },
 }
 
 // pathSeg escapes an opaque id (a test's, say) as one path segment: a "/", "#" or "?" in it stays inside the

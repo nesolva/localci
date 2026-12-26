@@ -73,10 +73,17 @@ VM counts the same way, and never more than `capacity.docker_memory`. So next to
 plans fewer shards instead of waiting for that work to end; CPUs count whole, so a run may still wait for those. With
 less than one shard free the run plans one shard, which waits.
 
-A shard that used 1.1 CPUs counts as 1.1, and a run that reran tests does not make the next run look more expensive.
-The `run.planned` event says what held the count down in `limited_by`: `cpu`, `memory`, `docker`, `tests`, or `max_shards` or `slow` when a [limit or the mode](#limits-and-modes) did. When the
-machine's memory cannot be read, a run plans one shard at a time. With `capacity.gate: warn` or `off` the count follows
-the capacity you configured instead of the machine as it is now.
+What a shard needs is what the shards of the suite's last whole run that passed used. Memory is the largest shard's,
+at its highest. CPU is the average of the shards, each over its busiest 20 seconds, so neither the burst in which a
+test command starts nor one shard with more work leaves the machine idle; 1.1 CPUs count as 1.1. A run of some of the
+tests (a filter, `localci watch`, `--affected`), a cancelled run, one that failed and the reruns do not change it.
+When no whole run has passed yet, the last one that failed says it. Before that, the suite's `cost:` or one CPU a
+shard does, with the memory that any run measured.
+
+The `run.planned` event says what held the count down in `limited_by`: `cpu`, `memory`, `docker`, `tests`, or
+`max_shards` or `slow` when a [limit or the mode](#limits-and-modes) did. When the machine's memory cannot be read, a
+run plans one shard at a time. With `capacity.gate: warn` or `off` the count follows the capacity you configured
+instead of the machine as it is now.
 
 With [tenant isolation](isolation.md) the shards share one stack, so it is paid once. localci measures it apart from
 the shards, and a run needs the stack plus one lane (a shard's test process) per shard, in CPUs and in memory: the CPUs
@@ -105,7 +112,8 @@ run runs:
   end of its batch and gives its room back. No test is stopped, and the last lane always stays.
 - Each new lane has its own number and its own environment: its database, and its stack unless [tenant
   isolation](isolation.md) shares one. A lane that cannot start fails the run only when no other lane is open or
-  starting.
+  starting. After one that did not start, the next tries are further and further apart, up to four minutes, until one
+  does.
 
 `localci show` lists a shard per lane, and the `lanes.changed` event says how many there are.
 
@@ -170,6 +178,9 @@ branch replaces what was stored for a test; any other run only adds to it. A tes
 the suite's repositories teaches nothing, and a run on the default branch drops what was stored for it. `--affected`
 always runs a test that has no coverage.
 
+A script written inside the HTML of a page belongs to no file localci can name, so a test that opens such a page is one
+without coverage and always runs. Scripts loaded from files of the repository, or bundled with a source map, are placed.
+
 Tests run on [workers](workers.md): coverage the runner reports is counted when it names files relative to a
 repository (an absolute path in the worker's checkout cannot be placed). Backends are collected on the server's
 machine only, so in a suite with `coverage` backends a test run on a worker is not measured, and a run on the default
@@ -179,6 +190,43 @@ branch drops what was stored for it.
 relative to the repository; in a suite of several repositories `owner/name:path` names one of them, and a bare path matches that path in any of them. The tests it counts
 as without coverage are those that stored runs of the suite have seen, a renamed or deleted one included until those
 runs are pruned.
+
+## Watch
+
+`localci watch` runs the affected tests every time you save. Leave it open in a second terminal, inside the checkout:
+
+```bash
+localci watch                        # the only suite, or --suite <name>
+localci watch --grep cart            # only tests whose file and title match
+localci watch tests/cart.spec.ts     # only these files
+localci watch --all --grep cart      # every test of the filter, affected or not
+localci watch --mode slow            # leave the machine to you; --max-shards n works too
+```
+
+```
+watching /work/shop · Ctrl-C stops
+16:08:51 #14 started
+16:09:02 #14 passed 3/3 · 11s
+16:09:28 #15 started
+16:09:40 #15 failed 1/3 · 12s · localci show 15
+  tests/cart.spec.ts:21 updates the total: expected "$30.00", received "$20.00"
+```
+
+- It starts with a run of the tree as it is, and then one per save. It waits until the files hold still, so a
+  formatter or a branch switch is one run, and saving a file without a change is none.
+- A save while its run is going replaces that run: only the newest state matters.
+- It runs what everything the branch and the working tree changed can affect, as `localci run --affected` does, not only
+  what the last save did. It needs [coverage](#coverage) for that: without it every test runs, and it says so once.
+  Until then `--grep` or a file keeps the loop short.
+- Its runs go ahead of the ones that wait in the suite's queue, and they raise no notification.
+- A new file counts once git knows it (`git add`); until then it says that the file is left out.
+- Ctrl-C ends it and stops the run that is going. It waits for a server that restarts.
+
+## The order of the queue
+
+A suite has one run at a time. A run of only what failed (`--failed`), a run of `localci watch` and a run with `--first`
+go ahead of the runs that wait, never of the one that runs, and no run is passed more than three times. The order is
+within one suite: runs of different suites share the machine as before.
 
 ## The environment of a run
 

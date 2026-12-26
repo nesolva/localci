@@ -81,7 +81,7 @@ fidelity:
   toolchains: auto    # mise if installed, else containers
   docker_cache: true
 notify:
-  on: [failed, passed]
+  on: [failed, passed, slow]
 server:
   port: 7357
 `

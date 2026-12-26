@@ -7,7 +7,7 @@
   <h2 class="sub night-head">{{.When}} <a class="muted" href="/runs/{{.Run}}">run {{short .Run}}</a></h2>
   <ul class="rows findings{{if not .Latest}} past{{end}}">
   {{range .Findings}}
-    <li class="finding"><details{{if .Open}} open{{end}}>
+    <li class="finding" data-k="f{{.ID}}"><details{{if .Open}} open{{end}}>
       <summary class="row">
         <span class="sev sev-{{.Severity}}">{{.Severity}}</span>
         <span class="grow"><b>{{.Title}}</b>{{if .Goal}}<span class="msg">{{.Goal}}</span>{{end}}</span>

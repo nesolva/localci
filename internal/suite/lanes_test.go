@@ -136,6 +136,9 @@ func (g *rig) invocations() (shards []string, tests int) {
 	g.t.Helper()
 	for _, l := range readLines(filepath.Join(g.shared, "shards.log")) {
 		f := strings.Fields(l)
+		if len(f) == 0 { // a command has made the file and not written its line yet
+			continue
+		}
 		n, err := strconv.Atoi(f[len(f)-1])
 		if err != nil {
 			g.t.Fatalf("invocation %q", l)

@@ -1,0 +1,31 @@
+{{define "body"}}
+<section class="page">
+  <h1 class="title">Trends</h1>
+  {{if .Suites}}
+  <p class="muted">Runs of a whole suite, week by week. Partial runs and runs the infrastructure broke are left out.</p>
+  {{range .Suites}}
+  <article class="trend" data-k="{{.Name}}">
+    <h2>{{.Name}}</h2>
+    {{with .Slow}}<p class="slowdown"><b class="warn-text">Slower since {{.When}}:</b> from about {{.Was}} to {{.Is}}, between run <a href="/runs/{{.Before}}">#{{short .Before}}</a> and <a href="/runs/{{.Run}}">#{{short .Run}}</a>
+      (<a href="/compare?from={{.Before}}&amp;to={{.Run}}">what changed</a>).{{if .Commits}} Commits: {{range $i, $c := .Commits}}{{if $i}}, {{end}}<code>{{$c}}</code>{{end}}.{{else}} Both tested the same commit.{{end}}</p>{{end}}
+    <div class="charts">{{template "columns" .Time}}{{template "columns" .Flaky}}</div>
+    <details><summary>Show as a table</summary>
+      <table><thead><tr><th scope="col">Week of</th><th scope="col">Runs</th><th scope="col">Passed</th><th scope="col">Usual time</th><th scope="col">With a flaky test</th></tr></thead>
+      <tbody>{{range .Rows}}<tr><td>{{.Week}}</td><td>{{.Runs}}</td><td>{{.Passed}}</td><td>{{.Usual}}</td><td>{{.Flaky}}</td></tr>{{end}}</tbody></table>
+    </details>
+  </article>
+  {{end}}
+  {{else}}
+  <div class="idle"><p class="muted">Trends show up once a whole suite has run.</p></div>
+  {{end}}
+</section>
+{{end}}
+
+{{define "columns"}}<figure>
+  <figcaption>{{.Title}}</figcaption>
+  <div class="plot">
+    <div class="scale" aria-hidden="true"><span>{{.Top}}</span><span>{{.Half}}</span><span>0</span></div>
+    <div class="cols">{{range .Cols}}<span class="col" tabindex="0" role="img" data-tip="{{.Tip}}" aria-label="{{.Tip}}">{{if not .None}}<i style="height:{{pct .Height}}"></i>{{end}}</span>{{end}}</div>
+    <div class="weeks" aria-hidden="true">{{range $i, $c := .Cols}}<span>{{if even $i}}{{$c.Label}}{{end}}</span>{{end}}</div>
+  </div>
+</figure>{{end}}

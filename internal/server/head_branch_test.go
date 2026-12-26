@@ -145,7 +145,7 @@ func TestRetryCheckPlansWithTheRecordedHeadBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := rg.srv.retryCheck(t.Context(), row)
+	res, err := rg.srv.retryCheck(t.Context(), row, requestedBy)
 
 	if err != nil || len(res.Runs) != 1 {
 		t.Fatalf("retry = %+v, %v; want the release check to run again", res, err)
@@ -167,7 +167,7 @@ func TestRetryCheckOfARowWithoutAHeadBranch(t *testing.T) {
 	delete(heads[0], "headBranch")
 	row.Heads, _ = json.Marshal(heads)
 
-	_, err = rg.srv.retryCheck(t.Context(), row)
+	_, err = rg.srv.retryCheck(t.Context(), row, requestedBy)
 
 	var he *httpError
 	if !errors.As(err, &he) || he.status != http.StatusConflict {
@@ -189,7 +189,7 @@ func TestRetryCheckOfACheckThatIsGone(t *testing.T) {
 	}
 	row.Suite = "CI/gone"
 
-	_, err = rg.srv.retryCheck(t.Context(), row)
+	_, err = rg.srv.retryCheck(t.Context(), row, requestedBy)
 
 	var he *httpError
 	if !errors.As(err, &he) || he.status != http.StatusConflict || !strings.Contains(he.msg, "the workflow changed") ||

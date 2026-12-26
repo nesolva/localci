@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"strings"
 	"sync"
@@ -84,9 +85,9 @@ func TestLearnedCostIsOneRunsNotAMixOfRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cpu, mem, ok := g.execOf("e2e").learnedCost()
-	if !ok || cpu != 1.0 || mem != int64(gib) {
-		t.Fatalf("learned %v CPUs, %d bytes (ok %v), want the older run's 1 CPU and 1 GiB", cpu, mem, ok)
+	l, ok := g.execOf("e2e").learnedRun()
+	if !ok || l.cpu != 1.0 || l.mem != int64(gib) {
+		t.Fatalf("learned %v CPUs, %d bytes (ok %v), want the older run's 1 CPU and 1 GiB", l.cpu, l.mem, ok)
 	}
 }
 
@@ -94,18 +95,105 @@ func TestLearnedCostIsOneRunsNotAMixOfRuns(t *testing.T) {
 // the shard costs the next time is its biggest invocation plus the stack, not the sum of them.
 func TestCostOfReruns(t *testing.T) {
 	e := &shardEnv{}
-	e.measureService(exec.Result{PeakRSSKB: 100 << 10, PeakCPU: 30})
-	e.measureService(exec.Result{PeakRSSKB: 50 << 10, PeakCPU: 10})
-	e.measure(exec.Result{PeakRSSKB: 200 << 10, PeakCPU: 111})
+	e.measureService(exec.Result{PeakRSSKB: 100 << 10, BusyCPU: 30})
+	e.measureService(exec.Result{PeakRSSKB: 50 << 10, BusyCPU: 10})
+	e.measure(exec.Result{PeakRSSKB: 200 << 10, BusyCPU: 111})
 	first, firstCPU := e.cost()
-	e.measure(exec.Result{PeakRSSKB: 150 << 10, PeakCPU: 90}) // a rerun
-	e.measure(exec.Result{PeakRSSKB: 200 << 10, PeakCPU: 111})
+	e.measure(exec.Result{PeakRSSKB: 150 << 10, BusyCPU: 90}) // a rerun
+	e.measure(exec.Result{PeakRSSKB: 200 << 10, BusyCPU: 111})
 	again, againCPU := e.cost()
 	if first.Memory != 350<<20 || firstCPU != 1.51 {
 		t.Fatalf("cost = %d bytes, %.2f CPUs; want the services plus the biggest invocation (350 MiB, 1.51)", first.Memory, firstCPU)
 	}
 	if again.Memory != first.Memory || againCPU != firstCPU {
 		t.Fatalf("a rerun changed the cost: %d bytes %.2f CPUs, was %d bytes %.2f", again.Memory, againCPU, first.Memory, firstCPU)
+	}
+}
+
+// What the automatic count learns from: a run of a few tests, a cancelled one or one that broke does not change what
+// the whole suite needs, and neither does one shard that worked more than the others.
+func TestTheCountLearnsFromWholeRunsThatPassed(t *testing.T) {
+	const passed, failed = store.StatePassed, store.StateFailed
+	type past struct {
+		run    store.Run // newest first
+		shards []float64 // CPUs of shards 1, 2, ...
+		serial float64   // CPUs of shard 0, 0 without one
+	}
+	even := []float64{0.5, 0.5, 0.5, 0.5}
+	many := func(n int, p past) (all []past) {
+		for range n {
+			all = append(all, p)
+		}
+		return all
+	}
+	filtered := past{run: store.Run{State: passed, Filter: "--grep pays"}, shards: []float64{2}}
+	for _, c := range []struct {
+		name string
+		past []past
+		want int
+	}{
+		{"one shard a hair above a CPU", []past{{run: store.Run{State: passed}, shards: []float64{1.01, 0.4, 0.41, 0.59}}}, 4},
+		{"every shard above a CPU", []past{{run: store.Run{State: passed}, shards: []float64{1.9, 2, 2, 2.1}}}, 2},
+		{"a rerun that is all start", []past{{run: store.Run{State: passed}, shards: even, serial: 8}}, 4},
+		{"only a serial group", []past{{run: store.Run{State: passed}, serial: 2}}, 2},
+		{"a filtered run", []past{filtered, {run: store.Run{State: passed}, shards: even}}, 4},
+		{"a day of filtered runs", append(many(60, filtered), past{run: store.Run{State: passed}, shards: []float64{2, 2}}), 2},
+		{"only filtered runs", []past{filtered}, 4},
+		{"an affected run", []past{{run: store.Run{State: passed, Affected: true}, shards: []float64{2}}, {run: store.Run{State: passed}, shards: even}}, 4},
+		{"a cancelled run", []past{{run: store.Run{State: store.StateCancelled}, shards: []float64{2, 2}}, {run: store.Run{State: passed}, shards: even}}, 4},
+		{"a run that broke", []past{{run: store.Run{State: failed}, shards: []float64{2, 2}}, {run: store.Run{State: passed}, shards: even}}, 4},
+		{"never passed", many(3, past{run: store.Run{State: failed}, shards: []float64{2, 2}}), 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newRig(t, fakeSuite(""), manyTests(), 4)
+			for i, p := range c.past {
+				r := p.run
+				r.ID, r.Suite, r.Kind, r.Created = fmt.Sprintf("old%d", i), "e2e", store.KindSuite, int64(1000-i)
+				if err := g.st.PutRun(t.Context(), r); err != nil {
+					t.Fatal(err)
+				}
+				for n, cpu := range append([]float64{p.serial}, p.shards...) {
+					if cpu == 0 {
+						continue
+					}
+					if err := g.st.PutShard(t.Context(), store.Shard{Run: r.ID, N: n, State: passed, CostCPU: cpu, CostMem: 1 << 20}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			ex := g.execOf("e2e")
+			per, err := ex.shardCost()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if per.Memory != 1<<20 {
+				t.Errorf("memory of a shard = %d, want what was measured", per.Memory)
+			}
+			if fit := shard.PlanMachine(ex.liveMachine(), shard.Ask{Per: per, Tests: 100}); fit.Shards != c.want {
+				t.Errorf("%d shards on 4 CPUs, want %d (a shard costs %d milli-CPUs)", fit.Shards, c.want, per.Milli())
+			}
+		})
+	}
+}
+
+// A lane's last batch can be so short that it is all start: on its own it would count for the whole lane.
+func TestEveryCommandOfAShardAddsToOneCPUMeasure(t *testing.T) {
+	ex := &execution{r: &Runner{}, id: "r1", logDir: t.TempDir(), dirs: map[string]string{"web": t.TempDir()},
+		suite: &Suite{Test: Test{Repo: "web", Run: "true"}}}
+	a, b := &shardEnv{ex: ex, n: 1, ports: map[string]int{}}, &shardEnv{ex: ex, n: 2, ports: map[string]int{}}
+	busy := func(e *shardEnv, tag string) *exec.Busy {
+		is, err := e.buildInvoke([]shard.TestID{"a"}, tag)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return is.spec.Busy
+	}
+	first := busy(a, "")
+	if first == nil || busy(a, ".b2") != first {
+		t.Error("two commands of a shard are measured apart")
+	}
+	if busy(b, "") == first {
+		t.Error("two shards are measured together")
 	}
 }
 

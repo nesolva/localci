@@ -56,6 +56,10 @@ type Run struct {
 	// Outcome says why a failed run failed when more than its tests decides what the caller should do about it:
 	// OutcomeTimeout or OutcomeNoTests, "" otherwise. It is what the CLI's exit code comes from, never the reason.
 	Outcome string `json:"outcome,omitempty"`
+	// Filter is what narrowed the run to some tests, as a person would type it (`--grep "pays"`, files); "" for all.
+	Filter string `json:"filter,omitempty"`
+	// Rank orders the runs that wait: lower goes first. It is the run's creation time unless it was let ahead of others.
+	Rank float64 `json:"-"`
 	// StackCPU (cores) and StackMem (bytes) are what the run's shared stack was seen to use: with it, no shard's cost
 	// contains a stack it did not start. 0 is a run without a shared stack, or from before the two were measured
 	// apart. Only SetRunStack writes them.
@@ -94,7 +98,16 @@ type Test struct {
 	Failure  json.RawMessage `json:"failure,omitempty"`
 	Class    string          `json:"class,omitempty"`
 	Evidence json.RawMessage `json:"evidence,omitempty"`
+	// Started is when the attempt began; 0 for a test that is still queued.
+	Started int64 `json:"started,omitempty"`
 }
+
+// The status of a test that has not ended. A queued test is planned on its shard and has not begun; when the run ends
+// its row goes (see PlanTests), so a finished run holds only what ran.
+const (
+	TestQueued  = "queued"
+	TestRunning = "running"
+)
 
 // Step is one step of a test. OK is nil while the step is still running.
 type Step struct {
