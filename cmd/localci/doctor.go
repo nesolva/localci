@@ -9,6 +9,7 @@ import (
 
 	"github.com/nesolva/localci/internal/config"
 	"github.com/nesolva/localci/internal/doctor"
+	"github.com/nesolva/localci/internal/suite"
 )
 
 func init() {
@@ -21,6 +22,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	doctorCapacity(stdout, eff)
+	doctorPrepare(stdout, eff)
 
 	in := doctor.Input{
 		Port:    eff.Server.Port,
@@ -57,6 +59,28 @@ func doctorCapacity(w io.Writer, eff *config.Effective) {
 		fmt.Fprintf(w, "reserve   %v\n", p)
 	}
 	fmt.Fprintln(w)
+}
+
+// doctorPrepare says, for each prepare step that has a cache_key and nothing to keep, that it runs on every run: the
+// checkout removes what the step builds, so the key can never let it be skipped. A config that does not parse as
+// suites is for the server to report, not for this line.
+func doctorPrepare(w io.Writer, eff *config.Effective) {
+	suites, err := suite.FromConfig(eff.Suites)
+	if err != nil {
+		return
+	}
+	said := false
+	for _, s := range suites {
+		for i, p := range s.Prepare {
+			if p.NeverSkipped() {
+				said = true
+				fmt.Fprintf(w, "prepare step %d (%s): cache_key without keep, so it runs every time: the checkout removes what it builds. Add keep: [paths].\n", i+1, p.Repo)
+			}
+		}
+	}
+	if said {
+		fmt.Fprintln(w)
+	}
 }
 
 // gateLabel says what capacity.gate does.

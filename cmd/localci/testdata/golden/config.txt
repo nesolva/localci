@@ -13,6 +13,7 @@ capacity.check_slots    3                                                       
 capacity.job_slots      1                                                                                                                                                 (flag)
 capacity.max_load       1.5                                                                                                                                               (default)
 capacity.gate           warn                                                                                                                                              (default)
+capacity.max_shards     0                                                                                                                                                 (default)
 fidelity.merge_ref      true                                                                                                                                              (default)
 fidelity.path_filters   true                                                                                                                                              (default)
 fidelity.toolchains     containers                                                                                                                                        (flag)

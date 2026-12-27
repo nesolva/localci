@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -475,5 +476,107 @@ func TestInterruptedTestsOfAnInfrastructureRunAreNotFailures(t *testing.T) {
 	}
 	if got, _ := s.Flaky(ctx, 0); len(got) != 1 {
 		t.Fatalf("flaky = %+v, want d from the ordinary run only", got)
+	}
+}
+
+// Migration 12 adds the shared stack's cost to an older database and keeps every row; the figure then stays
+// through the run's later updates, and a run requeued after a crash starts without it.
+func TestMigrationForTheStackCostKeepsEveryRow(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	old, err := openDB(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:11] {
+		if _, err := old.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := old.Exec(`PRAGMA user_version = 11;
+		INSERT INTO runs(id,suite,kind,state,created,outcome) VALUES('1','web','suite','failed',5,'timeout'),('2','web','suite','running',6,'');
+		INSERT INTO shards(run,n,state,cost_cpu,cost_mem) VALUES('1',1,'passed',1.5,1024),('1',2,'passed',0.5,2048)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	s := open(t, path)
+	runs, err := s.Runs(ctx, 0)
+	if err != nil || len(runs) != 2 || runs[1].Outcome != "timeout" || runs[1].StackMem != 0 {
+		t.Fatalf("runs after the upgrade = %+v, %v; want both, with no stack figure", runs, err)
+	}
+	shards, err := s.Shards(ctx, "1")
+	if err != nil || len(shards) != 2 || shards[0].CostCPU != 1.5 || shards[1].CostMem != 2048 {
+		t.Fatalf("shards after the upgrade = %+v, %v", shards, err)
+	}
+
+	for _, id := range []string{"1", "2"} {
+		if err := s.SetRunStack(ctx, id, 2, 1<<30); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetRunState(ctx, "1", StatePassed, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRun(ctx, Run{ID: "1", Suite: "web", Kind: KindSuite, State: StatePassed, Created: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.Run(ctx, "1"); err != nil || r.StackCPU != 2 || r.StackMem != 1<<30 {
+		t.Fatalf("stack after the run's updates = %v CPUs, %d bytes, %v", r.StackCPU, r.StackMem, err)
+	}
+	if _, err := s.RecoverStale(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.Run(ctx, "2"); err != nil || r.State != StateQueued || r.StackCPU != 0 || r.StackMem != 0 {
+		t.Fatalf("requeued run = %+v, %v; want no stack figure", r, err)
+	}
+}
+
+// Migration 13 puts the last lanes.changed of a run behind an index of its own: an older database keeps its events,
+// the query for it names the index, and a run with thousands of other events is not read through.
+func TestMigrationForLanesIndexServesTheLastLanesEvent(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	old, err := openDB(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:12] {
+		if _, err := old.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := old.Exec(`PRAGMA user_version = 12;
+		INSERT INTO events(ts,run,shard,kind,test,step,data) VALUES
+			(1,'1',0,'lanes.changed','','','{"lanes":1}'), (2,'1',1,'test.end','a','',NULL), (3,'1',0,'lanes.changed','','','{"lanes":2}'),
+			(4,'1',1,'test.end','b','',NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	s := open(t, path)
+	ev, ok, err := s.LastLanes(ctx, "1")
+	if err != nil || !ok || string(ev.Data) != `{"lanes":2}` {
+		t.Fatalf("last lanes.changed after the upgrade = %q, %v, %v; want the second one", ev.Data, ok, err)
+	}
+	if _, ok, err := s.LastLanes(ctx, "2"); ok || err != nil {
+		t.Fatalf("a run without the event gave %v, %v", ok, err)
+	}
+	rows, err := s.r.QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT seq FROM events WHERE run=? AND kind='lanes.changed' ORDER BY seq DESC LIMIT 1`, "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if !strings.Contains(strings.Join(plan, "\n"), "events_lanes") {
+		t.Errorf("the query plan is %q, want it to use events_lanes", plan)
 	}
 }

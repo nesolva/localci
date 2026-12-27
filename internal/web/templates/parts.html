@@ -5,7 +5,8 @@
 {{define "progress"}}{{if .Total}}<div class="overall">
   <span class="meter" role="progressbar" aria-valuenow="{{.Done}}" aria-valuemax="{{.Total}}" aria-label="All tests"><i class="done" style="width:{{pct .Pct}}"></i>{{if .Failed}}<i class="bad" style="width:{{pct .FailPct}}"></i>{{end}}</span>
   <span class="count">{{.Done}} of {{.Total}} tests{{if .Failed}} · <span class="bad-text">{{.Failed}} failed</span>{{end}}</span>
-</div>{{end}}{{end}}
+</div>{{end}}
+{{if or .Lanes .SlowMode}}<p class="lanes muted small">{{if .SlowMode}}<span class="tag">slow mode</span> {{end}}{{.Lanes}}</p>{{end}}{{end}}
 
 {{define "now"}}<a class="now-test" href="/runs/{{.Run}}/tests/{{seg .T.ID}}" title="{{.T.File}}"><span class="now-title">{{.T.Title}}</span><span class="muted num">{{if .T.Since}}<time data-since="{{.T.Since}}">{{.T.Elapsed}}</time>{{end}}{{if .T.Usual}} <span class="{{if .T.Slow}}warn-text{{else}}faint{{end}}">/ {{.T.Usual}}</span>{{end}}</span></a>{{end}}
 

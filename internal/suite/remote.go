@@ -3,6 +3,7 @@ package suite
 import (
 	"archive/tar"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -47,6 +48,9 @@ type RemoteJob struct {
 	Config map[string]any `json:"config"` // the suite's own mapping
 	Heads  []RemoteHead   `json:"heads"`
 	Tests  []string       `json:"tests"`
+	// Listing is the lines this machine's list command printed for Tests: the worker checks out the same commits, so its
+	// shard need not list, or import, the whole suite. A worker without it does.
+	Listing []string `json:"listing,omitempty"`
 	// HookToken is the run's hook token: the worker's tests send it with every hook call.
 	HookToken string `json:"hook_token"`
 	// OutDir is where this machine keeps the shard's artifacts; the worker writes it into the report lines that name one.
@@ -107,6 +111,24 @@ func (ex *execution) markRemote(ids []shard.TestID, on bool) {
 	}
 }
 
+// listingOf is what the list command printed for each of ids, in its own words: a package reads more in a line than the
+// core does.
+func (ex *execution) listingOf(ids []shard.TestID) []string {
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[string(id)] = true
+	}
+	var out []string
+	for _, line := range readLines(filepath.Join(ex.logDir, listLog)) {
+		var t struct{ Test string }
+		if strings.HasPrefix(line, "{") && json.Unmarshal([]byte(line), &t) == nil && want[t.Test] {
+			out = append(out, line)
+			delete(want, t.Test) // the first line of a test is the one that counts
+		}
+	}
+	return out
+}
+
 // maxRemoteTries bounds how many workers one shard is given before this machine runs it.
 const maxRemoteTries = 3
 
@@ -143,7 +165,7 @@ func (ex *execution) runRemoteShard(n int, ids []shard.TestID) error {
 			break
 		}
 		job := RemoteJob{Run: ex.id, Suite: ex.suite.Name, Shard: n, Gen: gen, Config: cfg, Heads: heads, Tests: idStrings(pending),
-			HookToken: ex.hookToken, OutDir: sink.outDir}
+			Listing: ex.listingOf(pending), HookToken: ex.hookToken, OutDir: sink.outDir}
 		ing := newIngest(ex, n, modeParallel)
 		stopTail, tailDone := ing.follow(sink.reportFile)
 		res, err := ex.r.d.Remote.RunShard(ex.ctx, job, sink)
@@ -295,13 +317,15 @@ type shardSink struct {
 	mu                          sync.Mutex
 }
 
+var errAssignmentEnded = errors.New("the shard assignment has ended")
+
 func (s *shardSink) close() { s.mu.Lock(); s.closed.Store(true); s.mu.Unlock() }
 
 func (s *shardSink) appendTo(path string, p []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed.Load() {
-		return errors.New("the shard assignment has ended")
+		return errAssignmentEnded
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
@@ -321,13 +345,51 @@ const (
 	maxArtifactEntries = 20000
 )
 
+// Artifacts unpacks the upload into a temporary folder beside the output folder without the mutex, and moves it into
+// place under it only if the sink is still open. A body that never ends (a worker whose process stopped while its
+// connection stayed up) therefore never holds close, and nothing of an upload that finishes late reaches the output.
 func (s *shardSink) Artifacts(r io.Reader) error {
+	if s.closed.Load() {
+		return errAssignmentEnded
+	}
+	parent := filepath.Dir(s.outDir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(parent, filepath.Base(s.outDir)+".upload-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	if err := UntarConfined(r, tmp, MaxArtifactBytes, maxArtifactEntries); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed.Load() {
-		return errors.New("the shard assignment has ended")
+		return errAssignmentEnded
 	}
-	return UntarConfined(r, s.outDir, MaxArtifactBytes, maxArtifactEntries)
+	return moveInto(tmp, s.outDir)
+}
+
+// moveInto moves the files of src into dst, creating folders as needed and replacing a file that is already there.
+func moveInto(src, dst string) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil || rel == "." {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		return os.Rename(p, filepath.Join(dst, rel))
+	})
 }
 
 // UntarConfined unpacks a tar into dir. Only regular files and directories are written, every path must stay inside

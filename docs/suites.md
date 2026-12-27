@@ -40,11 +40,13 @@ never polled). `localci doctor` lists each `path` and whether it is a git checko
 |---|---|
 | `repos` | Repositories the suite tests (required). `localci run` from a checkout tests that working tree, uncommitted tracked changes included; the other repositories use the same branch if it has an open pull request, else their default branch. |
 | `trigger` | `push: true` runs it for every new head of a pull request; `label: <name>` when the pull request has that label. |
-| `prepare` | Commands run once per run in a warm workspace: `repo`, `run`, `cache_key` (files whose content decides when to run again) and `keep` (paths that survive the next checkout, such as `node_modules`). |
+| `prepare` | Commands run once per run in a warm workspace: `repo`, `run`, `cache_key` (files whose content decides when to run again) and `keep` (paths that survive the next checkout, such as `node_modules`). `cache_key` needs `keep`: the checkout removes what a step built unless it is kept, so a step with a key and no `keep` runs on every run. `localci doctor` lists such steps, and `localci show` says beside each step of a run whether it ran and why (`no cache_key`, `no keep`, `key changed` or `kept output missing`). |
 | `database` | Optional. Every shard gets a database cloned from a template. `driver: postgres` (with `url`, the connection URL the seed and the stack use, and optionally `container` and `user` to run the Postgres tools inside a running container) or `driver: command` (with `create`, `drop`, `snapshot`). `template.seed` fills the template and `template.key` lists the files that make it rebuild. |
 | `stack` | Optional. Processes started for every shard: `name`, `repo`, `run`, `env`, and `ready` (`http`, `tcp` or `log`, with a `timeout`). |
 | `test` | `repo`, `run` (the command for one shard), `env`, and `list` (how to list tests: NDJSON `{test,file,title,line}`; default: `node_modules/.bin/localci-playwright list` of the test repository when it is installed there, else `npx --no-install --offline localci-playwright list`; for pytest `python -m localci_pytest list`). |
 | `shards` | A number, or `auto` (from the machine's capacity, see [how many shards](#how-many-shards)). Tests are split by measured duration; a suite with fewer tests than shards leaves some shards empty. |
+| `max_shards` | Optional: the most shards a run of this suite may have; `0` or absent is no limit. See [limits and modes](#limits-and-modes). |
+| `mode` | Optional: `fast` (default) or `slow`; `localci run --mode` wins. See [limits and modes](#limits-and-modes). |
 | `cost` | Optional: what one shard needs, `cpus`, `memory` and `docker_memory`; see [how many shards](#how-many-shards). |
 | `isolation` | `isolated` (default), `shared-db`, `tenant` or `auto`; see [isolation levels](isolation.md). |
 | `timeout` | Longest a run may take, such as `10m`; 60 minutes when not set, `0` turns it off. Time spent queued behind other runs does not count. A run it stops ends failed with `timed out after <d>`, and `wait` exits 4. |
@@ -71,14 +73,68 @@ VM counts the same way, and never more than `capacity.docker_memory`. So next to
 plans fewer shards instead of waiting for that work to end; CPUs count whole, so a run may still wait for those. With
 less than one shard free the run plans one shard, which waits.
 
-A shard that used 1.1 CPUs counts as 1.1, and a run that reran tests does not make the next run look more expensive.
-The `run.planned` event says what held the count down in `limited_by`: `cpu`, `memory`, `docker` or `tests`. When the
-machine's memory cannot be read, a run plans one shard at a time. With `capacity.gate: warn` or `off` the count follows
-the capacity you configured instead of the machine as it is now.
+What a shard needs is what the shards of the suite's last whole run that passed used. Memory is the largest shard's,
+at its highest. CPU is the average of the shards, each over its busiest 20 seconds, so neither the burst in which a
+test command starts nor one shard with more work leaves the machine idle; 1.1 CPUs count as 1.1. A run of some of the
+tests (a filter, `localci watch`, `--affected`), a cancelled run, one that failed and the reruns do not change it.
+When no whole run has passed yet, the last one that failed says it. Before that, the suite's `cost:` or one CPU a
+shard does, with the memory that any run measured.
+
+The `run.planned` event says what held the count down in `limited_by`: `cpu`, `memory`, `docker`, `tests`, or
+`max_shards` or `slow` when a [limit or the mode](#limits-and-modes) did. When the machine's memory cannot be read, a
+run plans one shard at a time. With `capacity.gate: warn` or `off` the count follows the capacity you configured
+instead of the machine as it is now.
+
+With [tenant isolation](isolation.md) the shards share one stack, so it is paid once. localci measures it apart from
+the shards, and a run needs the stack plus one lane (a shard's test process) per shard, in CPUs and in memory: the CPUs
+hold as many lanes as fit in what the stack leaves. A lane counts as at least 0.25 CPU; a shard with a stack of its own
+counts as at least one CPU. `localci show` prints what the stack used on its own line. Until the suite has a run
+measured this way, half of a shard's memory is taken for the stack and every shard for all of its CPUs.
 
 A fixed `shards: N` is never changed, however little is free: the run waits until N shards fit, and `localci queue` says
 what it waits for. A number the machine cannot offer while other programs hold its memory keeps the run waiting until
 they give it back, and the work queued behind it waits too.
+
+### Lanes
+
+The test command does not get all of its shard's tests at once. It runs once per **batch**, about a minute of tests by
+their durations, and a shard that finishes early takes the next one. Every batch of a shard uses the same database, so
+**your test command's global setup must be safe to run again** on a database it has already set up.
+
+With `shards: auto` and `capacity.gate: on`, the number of these test processes, called **lanes**, also moves while the
+run runs:
+
+- The run starts with one lane per planned shard, as many of them as are granted when it starts; one lane is enough to
+  start.
+- While tests are left to hand out it adds a lane when the machine has room and nothing else is waiting: at most one
+  every 15 seconds, and never more than the whole machine can take or than there are tests.
+- While the machine is over a limit (load, swapping or memory pressure, see [config](config.md)), a lane stops at the
+  end of its batch and gives its room back. No test is stopped, and the last lane always stays.
+- Each new lane has its own number and its own environment: its database, and its stack unless [tenant
+  isolation](isolation.md) shares one. A lane that cannot start fails the run only when no other lane is open or
+  starting. After one that did not start, the next tries are further and further apart, up to four minutes, until one
+  does.
+
+`localci show` lists a shard per lane, and the `lanes.changed` event says how many there are.
+
+The number stays as planned with a fixed `shards: N`, with `capacity.gate: warn` or `off` (in `warn` the log says
+`would have retired a lane` where `on` would have), when some shards run on workers, for an `exclusive` suite, and under
+`shared-db`, where each shard's tests are chosen together and run in one command.
+
+### Limits and modes
+
+A run can be capped, or asked to leave most of the machine alone, without editing the suite.
+
+- **Limits.** `capacity.max_shards` in the configuration, `max_shards` in a suite and `localci run --max-shards N` each
+  cap the shards of a run, workers' included; the lowest one that is set wins, and `0` or none is no limit. A fixed
+  `shards: 16` under a limit of 6 plans 6, and `run.planned` says `limited_by: max_shards`. Where the number of lanes
+  moves, the limit is also the most lanes the run may have.
+- **`--mode fast`** (the default) plans what the machine can take now and, where lanes move, raises them up to the limit.
+- **`--mode slow`** is for working on the machine while the run goes: one lane to start, never more than a quarter of the
+  CPUs (at least one) or than a lower limit, and its stack and test processes run at low priority (niceness 10). It
+  trades time for room: the run takes longer. Checks ignore the mode. Any other value is refused with exit code 2.
+
+`localci show` prints the mode and the limit of a run. A run that has neither says nothing.
 
 A suite has no measured cost on its first run, so localci assumes one CPU and 1.5 GiB per shard. Say better with `cost`;
 it counts until the suite has runs of its own, and from then on what was measured wins:
@@ -144,6 +200,7 @@ localci watch                        # the only suite, or --suite <name>
 localci watch --grep cart            # only tests whose file and title match
 localci watch tests/cart.spec.ts     # only these files
 localci watch --all --grep cart      # every test of the filter, affected or not
+localci watch --mode slow            # leave the machine to you; --max-shards n works too
 ```
 
 ```

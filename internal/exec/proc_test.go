@@ -368,3 +368,26 @@ func TestProcessEndsDescendantsThatLeftTheGroup(t *testing.T) {
 		})
 	}
 }
+
+// A command started with Nice and what it starts run that many steps nicer than a plain one.
+func TestNiceLowersThePriorityOfTheWholeTree(t *testing.T) {
+	niceOf := func(nice int) int {
+		t.Helper()
+		p, err := Start(bg, Spec{Cmd: `sh -c 'ps -o ni= -p $$'`, LogPath: logPath(t), Nice: nice})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res := p.Wait(); !res.OK() {
+			t.Skipf("ps is not usable here: %+v", res)
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(strings.Join(p.LastLines(1), "")))
+		if err != nil {
+			t.Skipf("cannot read the niceness: %v", err)
+		}
+		return n
+	}
+	plain, nice := niceOf(0), niceOf(10)
+	if nice != min(plain+10, 19) {
+		t.Fatalf("niceness %d with Nice 10, %d without: want %d", nice, plain, min(plain+10, 19))
+	}
+}

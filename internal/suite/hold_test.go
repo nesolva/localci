@@ -76,7 +76,7 @@ func TestAHeldLineSurvivesTheServer(t *testing.T) {
 		return id
 	}
 	a := submit(Request{RequestedBy: "ana", Trigger: "manual"})
-	b := submit(Request{Tests: Filter{Grep: "pass1"}, First: true})
+	b := submit(Request{Tests: Filter{Grep: "pass1"}, First: true, Mode: ModeSlow, MaxShards: 2})
 	gone := submit(Request{Trigger: "manual"})
 	if err := f.st.PutRequest(ctx, gone, []byte("not json")); err != nil {
 		t.Fatal(err)
@@ -109,7 +109,7 @@ func TestAHeldLineSurvivesTheServer(t *testing.T) {
 	if err != nil || len(back) != 2 || back[0].ID != b || back[1].ID != a {
 		t.Fatalf("restored = %+v, %v; want %s then %s", back, err, b, a)
 	}
-	if back[0].Tests.Grep != "pass1" || back[1].RequestedBy != "ana" {
+	if back[0].Tests.Grep != "pass1" || back[0].Mode != ModeSlow || back[0].MaxShards != 2 || back[1].RequestedBy != "ana" {
 		t.Errorf("the requests changed: %+v", back)
 	}
 	q := next.queues["e2e"]

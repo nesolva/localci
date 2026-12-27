@@ -115,7 +115,9 @@ func TestWatchRunsEverySave(t *testing.T) {
 	done := make(chan int, 1)
 	defer func(f func() (context.Context, context.CancelFunc)) { watchUntil = f }(watchUntil)
 	watchUntil = func() (context.Context, context.CancelFunc) { return ctx, func() {} }
-	go func() { done <- run([]string{"watch", "--socket", url, "--grep", "pay"}, out, out) }()
+	go func() {
+		done <- run([]string{"watch", "--socket", url, "--grep", "pay", "--mode", "slow", "--max-shards", "2"}, out, out)
+	}()
 	until := func(what string, ok func() bool) {
 		t.Helper()
 		for end := time.Now().Add(10 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
@@ -174,7 +176,7 @@ func TestWatchRunsEverySave(t *testing.T) {
 	if len(srv.stop) != 1 || srv.stop[0] != "4" {
 		t.Errorf("stopped %v, want the run that was going", srv.stop)
 	}
-	if q := srv.asked[1]; !q.Watch || !q.Affected || q.Dir != repo || q.Grep != "pay" || q.By != "ana" {
+	if q := srv.asked[1]; !q.Watch || !q.Affected || q.Dir != repo || q.Grep != "pay" || q.By != "ana" || q.Mode != "slow" || q.MaxShards != 2 {
 		t.Errorf("asked for %+v", q)
 	}
 }

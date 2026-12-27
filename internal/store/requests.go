@@ -46,7 +46,7 @@ func (s *Store) Park(ctx context.Context, run string) error {
 
 // Parked returns the queued runs a server left parked, first in line first.
 func (s *Store) Parked(ctx context.Context) ([]Run, error) {
-	return queryAll(ctx, s.r, `SELECT `+runCols+` FROM runs WHERE state=? AND id IN (SELECT run FROM requests WHERE parked=1)
+	return queryAll(ctx, s.r, `SELECT `+runSelect+` FROM runs WHERE state=? AND id IN (SELECT run FROM requests WHERE parked=1)
 		ORDER BY rank, created, rowid`, []any{StateQueued}, scanRun)
 }
 

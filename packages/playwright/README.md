@@ -22,7 +22,7 @@ import { test, expect } from "@nesolva/localci-playwright";
 - localci leaves what `list` printed in a file and names it in `LOCALCI_LISTING_FILE`, so a shard does not list the suite
   again. The package uses that file only when it is sure it answers for every wanted id: each id is in it with `project`,
   `titles` and `tags`, no line of it is broken, the run has no `-c`, `--config` or `--project`, and the config sets no
-  top-level `tag`. In any other case (a custom `list` command, an older package, a worker machine) it lists as before.
+  top-level `tag`. In any other case (a custom `list` command, an older package) it lists as before.
   **Limit:** the listing is made without the suite's `env`, as before, and a test's own `tag` that is computed from the
   environment can differ between the listing and the run. Such a test would not match and would not run, so keep tags
   that depend on the environment out of the suite. A custom `list` command that leaves out `project`, `titles` and

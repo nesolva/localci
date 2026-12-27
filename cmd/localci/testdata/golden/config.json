@@ -24,6 +24,10 @@
       "source": "default",
       "value": 1.5
     },
+    "max_shards": {
+      "source": "default",
+      "value": 0
+    },
     "memory": {
       "source": "flag",
       "value": 17179869184

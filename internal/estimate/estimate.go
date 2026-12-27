@@ -4,6 +4,7 @@ package estimate
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/nesolva/localci/internal/store"
 )
@@ -24,6 +25,36 @@ type Work struct {
 	Tests   []store.Test
 	Medians map[string]int64
 	Again   map[string]float64
+	Plan    Plan
+}
+
+// Plan is what a run said of how it hands its tests out.
+type Plan struct {
+	// Pooled is how many of its shards, the first ones, take their tests in batches from one queue: the shard a waiting
+	// test is on says nothing of where it will run. 0 when every shard has its own tests.
+	Pooled int
+	// Lanes is how many of those are open or opening, Max the most there may be where that number moves (0 where it does
+	// not), and Why what made the run lower it.
+	Lanes, Max int
+	Why        string
+	Mode       string // fast, slow, or "" when the run did not say
+}
+
+// Queued says whether a test on this shard that has not begun waits in the common queue.
+func (p Plan) Queued(shard int) bool { return shard > 0 && shard <= p.Pooled }
+
+func planOf(ctx context.Context, st *store.Store, run string) (p Plan, err error) {
+	ev, ok, err := st.FirstEvent(ctx, run, "run.planned")
+	if err != nil || !ok || json.Unmarshal(ev.Data, &p) != nil {
+		return p, err
+	}
+	p.Lanes = p.Pooled
+	if p.Max > 0 { // only then the run says how many are open
+		if ev, ok, err = st.LastLanes(ctx, run); err == nil && ok {
+			_ = json.Unmarshal(ev.Data, &p) // lanes, max and why
+		}
+	}
+	return p, err
 }
 
 // Slow says a time stands out from the usual one: by half, and by enough seconds for a person to care.
@@ -94,11 +125,14 @@ func workOf(ctx context.Context, st *store.Store, run store.Run) (w Work, err er
 	if w.Medians, err = st.MedianDurations(ctx, ids); err != nil {
 		return w, err
 	}
-	w.Again, err = st.Again(ctx, run.Suite)
+	if w.Again, err = st.Again(ctx, run.Suite); err != nil {
+		return w, err
+	}
+	w.Plan, err = planOf(ctx, st, run.ID)
 	return w, err
 }
 
-// left is what a run that has begun still needs: its slowest shard, then its serial group and the attempts it repeats
+// left is what a run that has begun still needs: its parallel part, then its serial group and the attempts it repeats
 // alone, from the median of every test. A run with no tests to go by (a check, a suite that is still preparing) needs
 // what is left of the usual time.
 func left(r store.Run, w Work, usual, now int64) int64 {
@@ -109,17 +143,12 @@ func left(r store.Run, w Work, usual, now int64) int64 {
 			ofUsual = max(usual-(now-r.Started), 1)
 		}
 	}
-	need, begun := byShard(w.Tests, w.Medians, now)
-	if need == nil {
+	need, ok, begun := needOf(w, now)
+	if !ok {
 		return ofUsual
 	}
-	var parallel int64
-	for n, ms := range need {
-		if n != 0 {
-			parallel = max(parallel, ms)
-		}
-	}
-	total := parallel + need[0] + repeats(r, w, need[0] > 0)
+	alone := need.shards[0]
+	total := need.parallel(w.Plan.Lanes) + alone + repeats(r, w, alone > 0)
 	if !begun { // the stack is still starting: the usual time knows about that, the tests do not
 		total = max(total, ofUsual)
 	}
@@ -163,9 +192,34 @@ func repeats(r store.Run, w Work, serial bool) int64 {
 	return int64(ms)
 }
 
-// byShard is what the unfinished tests of each shard need, and whether any test has begun. A test never measured counts
-// as the mean of the ones known. nil when nothing is known of any test.
-func byShard(tests []store.Test, medians map[string]int64, now int64) (need map[int]int64, begun bool) {
+// demand is what the unfinished tests of a run take, in milliseconds.
+type demand struct {
+	shards  map[int]int64 // what each shard has for itself: with a common queue, only the tests it is running
+	queue   int64         // the tests of the common queue
+	pooled  int64         // the running tests of the lanes that take from it
+	longest int64         // of the queue
+}
+
+// parallel is how long the parallel part takes with this many lanes on the common queue: they end together unless one
+// test is longer than that.
+func (n demand) parallel(lanes int) int64 {
+	k := int64(max(lanes, 1))
+	ms := max((n.queue+n.pooled+k-1)/k, n.longest)
+	if n.queue == 0 {
+		ms = 0 // each lane only ends what it is running
+	}
+	for shard, own := range n.shards {
+		if shard != 0 {
+			ms = max(ms, own)
+		}
+	}
+	return ms
+}
+
+// needOf also says whether any test has begun. A test never measured counts as the mean of the ones known; ok is false
+// when nothing is known of any test.
+func needOf(w Work, now int64) (out demand, ok, begun bool) {
+	tests, medians := w.Tests, w.Medians
 	var sum, n int64
 	for _, t := range tests {
 		d := medians[t.ID]
@@ -178,9 +232,11 @@ func byShard(tests []store.Test, medians map[string]int64, now int64) (need map[
 		}
 	}
 	if n == 0 {
-		return nil, false
+		return out, false, false
 	}
-	need = map[int]int64{}
+	// The lanes of a run whose number moves have numbers past the planned ones, and then no shard is on a worker.
+	lane := func(n int) bool { return w.Plan.Queued(n) || n > 0 && w.Plan.Max > 0 }
+	out.shards = map[int]int64{}
 	for _, t := range tests {
 		if t.Status != store.TestQueued {
 			begun = true
@@ -195,9 +251,17 @@ func byShard(tests []store.Test, medians map[string]int64, now int64) (need map[
 		if t.Started > 0 {
 			d = max(d-(now-t.Started), 0)
 		}
-		need[t.Shard] += d
+		switch {
+		case t.Status == store.TestQueued && w.Plan.Queued(t.Shard):
+			out.queue += d
+			out.longest = max(out.longest, d)
+			continue
+		case lane(t.Shard):
+			out.pooled += d
+		}
+		out.shards[t.Shard] += d
 	}
-	return need, begun
+	return out, true, begun
 }
 
 // Done reports whether a test with this status has ended.

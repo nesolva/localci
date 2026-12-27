@@ -363,9 +363,11 @@ func TestWritesOfTheTenantFlowFlagNoSuspects(t *testing.T) {
 	g := newRig(t, fakeSuite("    isolation: auto\n"), []string{"pass1"}, 4)
 	for _, c := range []struct {
 		name    string
+		lane    int // the lane the flow ran in; 3 is one added after the two that were planned
 		inFlow  bool
 		suspect bool
-	}{{"inside the tenant flow", true, false}, {"outside it", false, true}} {
+	}{{"inside the tenant flow", 1, true, false}, {"outside it", 1, false, true},
+		{"added lane's tenant flow", 3, true, false}} {
 		db := "localci_tn_" + strings.ReplaceAll(c.name[:2], " ", "")
 		mustExec("postgres", "create database "+db)
 		mustExec(db, "create table a(v int); create table tenants(v int)")
@@ -380,7 +382,7 @@ func TestWritesOfTheTenantFlowFlagNoSuspects(t *testing.T) {
 		if _, err := pg.Observe(ctx, db, shard.ObserveOpts{Install: true, Since: shard.NoRows}); err != nil {
 			t.Fatal(err)
 		}
-		in := &ingest{ex: ex, n: 1}
+		in := &ingest{ex: ex, n: c.lane}
 		for _, id := range []string{"t1", "t2"} {
 			g.r.isoBegin(TestCtx{Run: "11", Suite: "e2e", Shard: 1, Test: id, DB: db})
 		}

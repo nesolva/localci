@@ -1,11 +1,13 @@
 package exec
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +32,12 @@ type Spec struct {
 	SampleEvery time.Duration
 	// OnSample receives each sample, from the sampling goroutine.
 	OnSample func(Sample)
+	// Busy is where the CPU samples add up; nil keeps them to this command. Commands that run one after another as one
+	// piece of work share it, or the last short one, all start and no work, would count for the whole.
+	Busy *Busy
+	// Nice is added to the niceness the command's processes would have (0 = none, at most 19): a higher number yields
+	// the CPU to everything else on the machine. Its children inherit it.
+	Nice int
 }
 
 // Result is how a process ended.
@@ -39,7 +47,7 @@ type Result struct {
 	Cancelled bool
 	Duration  time.Duration
 	PeakRSSKB int64
-	PeakCPU   float64
+	BusyCPU   float64 // percent of one core, over the busiest busySpan
 }
 
 // OK reports a clean exit that was not cut short.
@@ -78,6 +86,10 @@ func Start(ctx context.Context, spec Spec) (*Proc, error) {
 		return nil, err
 	}
 	cmd := osexec.Command("bash", "-eo", "pipefail", "-c", spec.Cmd)
+	if spec.Nice > 0 {
+		// nice replaces itself with bash, so the niceness is set before the first command runs, with no gap.
+		cmd = osexec.Command("nice", "-n", strconv.Itoa(min(spec.Nice, 19)), "bash", "-eo", "pipefail", "-c", spec.Cmd)
+	}
 	cmd.Dir = spec.Dir
 	base := os.Environ()
 	if spec.MinimalEnv {
@@ -153,7 +165,7 @@ func (p *Proc) run(pctx, tctx context.Context, pr *os.File, began time.Time) {
 	sampStop, sampDone := make(chan struct{}), make(chan struct{})
 	var mu sync.Mutex
 	var peakRSS int64
-	var peakCPU float64
+	busy := cmp.Or(p.spec.Busy, &Busy{})
 	go func() {
 		defer close(sampDone)
 		every := p.spec.SampleEvery
@@ -179,7 +191,7 @@ func (p *Proc) run(pctx, tctx context.Context, pr *os.File, began time.Time) {
 				}
 				mu.Lock()
 				peakRSS = max(peakRSS, s.RSSKB)
-				peakCPU = max(peakCPU, s.CPU)
+				busy.add(s.CPU, every)
 				mu.Unlock()
 				if p.spec.OnSample != nil {
 					p.spec.OnSample(s)
@@ -224,7 +236,7 @@ func (p *Proc) run(pctx, tctx context.Context, pr *os.File, began time.Time) {
 	res.ExitCode = exitCode(p.cmd.ProcessState)
 	res.Duration = time.Since(began)
 	mu.Lock()
-	res.PeakRSSKB, res.PeakCPU = peakRSS, peakCPU
+	res.PeakRSSKB, res.BusyCPU = peakRSS, busy.value()
 	mu.Unlock()
 	p.res = res
 	p.cancel()

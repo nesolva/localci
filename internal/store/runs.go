@@ -15,6 +15,9 @@ var ErrNotFound = errors.New("store: not found")
 
 const runCols = `id, suite, kind, heads, "trigger", requested_by, state, reason, created, started, finished, fork, affected, infra, outcome, filter, rank`
 
+// runSelect is what scanRun reads: runCols and the figures that only SetRunStack writes.
+const runSelect = runCols + `, stack_cpu, stack_mem`
+
 type scanner interface{ Scan(...any) error }
 
 // queryAll runs q and reads every row with scan. With no rows the slice is nil.
@@ -39,7 +42,7 @@ func scanRun(sc scanner) (Run, error) {
 	var r Run
 	var heads sql.NullString
 	err := sc.Scan(&r.ID, &r.Suite, &r.Kind, &heads, &r.Trigger, &r.RequestedBy, &r.State, &r.Reason,
-		&r.Created, &r.Started, &r.Finished, &r.Fork, &r.Affected, &r.Infra, &r.Outcome, &r.Filter, &r.Rank)
+		&r.Created, &r.Started, &r.Finished, &r.Fork, &r.Affected, &r.Infra, &r.Outcome, &r.Filter, &r.Rank, &r.StackCPU, &r.StackMem)
 	if heads.Valid {
 		r.Heads = []byte(heads.String)
 	}
@@ -115,9 +118,15 @@ func (s *Store) SetRunInfra(ctx context.Context, id, infra string) (bool, error)
 	return n > 0, nil
 }
 
+// SetRunStack records what the run's shared stack cost: cpu in cores, mem in bytes.
+func (s *Store) SetRunStack(ctx context.Context, id string, cpu float64, mem int64) error {
+	_, err := s.w.ExecContext(ctx, `UPDATE runs SET stack_cpu=?, stack_mem=? WHERE id=?`, cpu, mem, id)
+	return err
+}
+
 // Run returns one run, or ErrNotFound.
 func (s *Store) Run(ctx context.Context, id string) (Run, error) {
-	r, err := scanRun(s.r.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE id=?`, id))
+	r, err := scanRun(s.r.QueryRowContext(ctx, `SELECT `+runSelect+` FROM runs WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Run{}, ErrNotFound
 	}
@@ -126,7 +135,7 @@ func (s *Store) Run(ctx context.Context, id string) (Run, error) {
 
 // Runs returns the runs touched by an event with seq > since, newest first; since <= 0 returns every run.
 func (s *Store) Runs(ctx context.Context, since int64) ([]Run, error) {
-	q := `SELECT ` + runCols + ` FROM runs`
+	q := `SELECT ` + runSelect + ` FROM runs`
 	args := []any{}
 	if since > 0 {
 		q += ` WHERE id IN (SELECT DISTINCT run FROM events WHERE seq > ?)`
@@ -138,13 +147,13 @@ func (s *Store) Runs(ctx context.Context, since int64) ([]Run, error) {
 // ActiveRuns returns the runs that are queued, preparing or running, in the order they get their turn. It costs the same
 // however long the history is.
 func (s *Store) ActiveRuns(ctx context.Context) ([]Run, error) {
-	return queryAll(ctx, s.r, `SELECT `+runCols+` FROM runs WHERE state IN (?,?,?) ORDER BY rank, created, rowid`,
+	return queryAll(ctx, s.r, `SELECT `+runSelect+` FROM runs WHERE state IN (?,?,?) ORDER BY rank, created, rowid`,
 		[]any{StateQueued, StatePreparing, StateRunning}, scanRun)
 }
 
 // RecentRuns returns the newest `limit` runs, newest first, finished ones only when finished is set.
 func (s *Store) RecentRuns(ctx context.Context, limit int, finished bool) ([]Run, error) {
-	q, args := `SELECT `+runCols+` FROM runs`, []any{}
+	q, args := `SELECT `+runSelect+` FROM runs`, []any{}
 	if finished {
 		q += ` WHERE state NOT IN (?,?,?)`
 		args = append(args, StateQueued, StatePreparing, StateRunning)
@@ -174,7 +183,7 @@ func (s *Store) UsualDuration(ctx context.Context, r Run) (int64, error) {
 func (s *Store) RecoverStale(ctx context.Context) ([]Run, error) {
 	var out []Run
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT `+runCols+` FROM runs WHERE state IN (?,?) ORDER BY created, rowid`,
+		rows, err := tx.QueryContext(ctx, `SELECT `+runSelect+` FROM runs WHERE state IN (?,?) ORDER BY created, rowid`,
 			StatePreparing, StateRunning)
 		if err != nil {
 			return err
@@ -191,7 +200,8 @@ func (s *Store) RecoverStale(ctx context.Context) ([]Run, error) {
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE runs SET state=?, started=0 WHERE state IN (?,?)`,
+		// A requeued run starts over: it may not use a shared stack this time.
+		_, err = tx.ExecContext(ctx, `UPDATE runs SET state=?, started=0, stack_cpu=0, stack_mem=0 WHERE state IN (?,?)`,
 			StateQueued, StatePreparing, StateRunning)
 		return err
 	})

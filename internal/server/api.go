@@ -88,11 +88,23 @@ func (s *Server) counted(ctx context.Context, r store.Run) Run {
 	if c, err := s.d.Store.TestCounts(ctx, r.ID); err == nil {
 		out.Tests, out.Passed, out.Failed = c.Total, c.Passed, c.Failed
 	}
+	planned := false
 	if ev, ok, _ := s.d.Store.FirstEvent(ctx, r.ID, "run.planned"); ok {
-		var p struct{ Tests, Shards int }
+		var p struct{ Tests, Shards, Max int }
 		if json.Unmarshal(ev.Data, &p) == nil {
 			out.Tests = max(out.Tests, p.Tests)
 			out.Shards = p.Shards
+			planned = p.Max > 0
+		}
+	}
+	// Only a run whose lanes move says a maximum, and only such a run ever has the event: for any other, reading the
+	// run's events for it would find nothing.
+	if planned && !store.Terminal(r.State) {
+		if ev, ok, _ := s.d.Store.LastLanes(ctx, r.ID); ok {
+			var l Lanes
+			if json.Unmarshal(ev.Data, &l) == nil {
+				out.Lanes = &l
+			}
 		}
 	}
 	return out
@@ -162,9 +174,24 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := RunDetail{Run: s.summarize(r.Context(), run)}
+	if run.StackMem > 0 {
+		d.Stack = &StackInfo{CPUs: run.StackCPU, Memory: run.StackMem}
+	}
 	if shards, err := s.d.Store.Shards(r.Context(), run.ID); err == nil {
 		for _, sh := range shards {
 			d.ShardList = append(d.ShardList, ShardInfo{N: sh.N, State: sh.State, Label: ShardLabel(sh.N), LogPath: sh.LogPath})
+		}
+	}
+	if evs, err := s.d.Store.RunEvents(r.Context(), run.ID); err == nil {
+		for _, e := range evs {
+			var p PrepareInfo
+			if e.Kind == "prepare" && json.Unmarshal(e.Data, &p) == nil {
+				d.Prepare = append(d.Prepare, p)
+			}
+			var plan PlanInfo
+			if e.Kind == "run.planned" && json.Unmarshal(e.Data, &plan) == nil && plan.said() {
+				d.Plan = &plan
+			}
 		}
 	}
 	if run.State == store.StateRunning {

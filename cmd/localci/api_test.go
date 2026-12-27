@@ -253,3 +253,61 @@ func TestCLINeverFallsBackToTCP(t *testing.T) {
 		t.Errorf("%d requests reached the TCP port", hits.Load())
 	}
 }
+
+// A run whose shards shared one stack says what that stack used, on a line of its own.
+func TestShowSaysWhatTheSharedStackUsed(t *testing.T) {
+	url, st := realServer(t, nil)
+	putFailure(t, st, "6", "pays")
+	if err := st.SetRunStack(t.Context(), "6", 2, 1<<30); err != nil {
+		t.Fatal(err)
+	}
+	out, code := realCLI(t, url, "show", "6")
+	if code != 0 || !strings.Contains(out, "\nshared stack · 2.0 CPUs · 1 GiB\n") {
+		t.Errorf("exit %d, show lacks the stack's line:\n%s", code, out)
+	}
+	out, _ = realCLI(t, url, "show", "6", "--json")
+	if !strings.Contains(out, `{"type":"stack","cpus":2,"memory":1073741824}`) {
+		t.Errorf("show --json lacks the stack:\n%s", out)
+	}
+}
+
+// A mode that is not fast or slow is a usage mistake, said with the two valid values; a negative limit too.
+func TestRunRefusesAnUnknownModeAndANegativeLimit(t *testing.T) {
+	url, _ := realServer(t, nil)
+	for _, args := range [][]string{{"--mode", "quick"}, {"--max-shards", "-1"}} {
+		var out, errb strings.Builder
+		code := run(append([]string{"run", "--socket", url}, args...), &out, &errb)
+		if code != exitUsage {
+			t.Errorf("run %v exited %d, want %d", args, code, exitUsage)
+		}
+		if args[0] == "--mode" && !strings.Contains(errb.String(), "fast or slow") {
+			t.Errorf("run %v said %q, want the two valid values", args, errb.String())
+		}
+	}
+}
+
+// A run planned in a mode or under a limit says so in show, in text and in JSON; one with neither says nothing.
+func TestShowSaysTheModeAndWhatLimitedTheRun(t *testing.T) {
+	url, st := realServer(t, nil)
+	putFailure(t, st, "6", "pays")
+	putFailure(t, st, "7", "pays")
+	for run, data := range map[string]string{
+		"6": `{"tests":9,"shards":3,"mode":"slow","max":3,"limited_by":"slow"}`,
+		"7": `{"tests":9,"shards":3,"limited_by":"cpu"}`,
+	} {
+		if _, err := st.AppendEvent(t.Context(), store.Event{Run: run, Kind: "run.planned", Data: json.RawMessage(data)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, _ := realCLI(t, url, "show", "6")
+	if !strings.Contains(out, "\nmode slow · at most 3 lanes · limited by slow\n") {
+		t.Errorf("show lacks the plan's line:\n%s", out)
+	}
+	out, _ = realCLI(t, url, "show", "6", "--json")
+	if !strings.Contains(out, `{"type":"plan","mode":"slow","max":3,"limited_by":"slow"}`) {
+		t.Errorf("show --json lacks the plan:\n%s", out)
+	}
+	if out, _ = realCLI(t, url, "show", "7"); strings.Contains(out, "mode ") || strings.Contains(out, "limited by") {
+		t.Errorf("a run planned by the machine alone has a plan line:\n%s", out)
+	}
+}

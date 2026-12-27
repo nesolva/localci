@@ -71,7 +71,7 @@ func (s *Store) FindRuns(ctx context.Context, q RunQuery) ([]Run, int, error) {
 	if limit <= 0 {
 		limit = -1
 	}
-	runs, err := queryAll(ctx, s.r, `SELECT `+runCols+from+` ORDER BY created DESC, rowid DESC LIMIT ? OFFSET ?`,
+	runs, err := queryAll(ctx, s.r, `SELECT `+runSelect+from+` ORDER BY created DESC, rowid DESC LIMIT ? OFFSET ?`,
 		append(args, limit, q.Offset), scanRun)
 	return runs, total, err
 }
@@ -134,7 +134,7 @@ type Past struct {
 // SuiteHistory returns the runs of every test of a suite created at or after since that passed or failed, oldest first.
 // Partial runs, forks and runs the infrastructure broke are left out: their time says nothing about the suite's.
 func (s *Store) SuiteHistory(ctx context.Context, suite string, since int64) ([]Past, error) {
-	return queryAll(ctx, s.r, `SELECT `+runCols+`, (SELECT COUNT(DISTINCT test) FROM tests WHERE run=runs.id AND class='flaky')
+	return queryAll(ctx, s.r, `SELECT `+runSelect+`, (SELECT COUNT(DISTINCT test) FROM tests WHERE run=runs.id AND class='flaky')
 		FROM runs WHERE suite=? AND kind=? AND created>=? AND state IN (?,?) AND started>0 AND finished>started
 			AND filter='' AND affected=0 AND fork=0 AND infra='' AND "trigger"<>'explore' ORDER BY created, rowid`,
 		[]any{suite, KindSuite, since, StatePassed, StateFailed}, func(sc scanner) (Past, error) {
@@ -156,7 +156,7 @@ func (a also) Scan(dst ...any) error { return a.scanner.Scan(append(dst, a.last)
 // RunBefore is the last run older than r that passed or failed by its tests and was asked for the same: false when there
 // is none.
 func (s *Store) RunBefore(ctx context.Context, r Run) (Run, bool, error) {
-	runs, err := queryAll(ctx, s.r, `SELECT `+runCols+` FROM runs WHERE suite=? AND kind=? AND filter=? AND affected=0 AND infra=''
+	runs, err := queryAll(ctx, s.r, `SELECT `+runSelect+` FROM runs WHERE suite=? AND kind=? AND filter=? AND affected=0 AND infra=''
 		AND outcome<>? AND state IN (?,?) AND (created<? OR (created=? AND rowid<(SELECT rowid FROM runs WHERE id=?)))
 		AND EXISTS (SELECT 1 FROM tests WHERE run=runs.id) ORDER BY created DESC, rowid DESC LIMIT 1`,
 		[]any{r.Suite, r.Kind, r.Filter, OutcomeTimeout, StatePassed, StateFailed, r.Created, r.Created, r.ID}, scanRun)

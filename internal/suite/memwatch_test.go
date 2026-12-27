@@ -115,6 +115,46 @@ func TestObserveFreesWhatARunHasMaterialized(t *testing.T) {
 	}
 }
 
+// A run that holds several grants is seen as a whole: what it uses counts against what each of them reserved, so
+// memory it has materialized is not held back a second time.
+func TestObserveOfSeveralGrantsHoldsBackOnlyWhatTheyHaveNotUsed(t *testing.T) {
+	clock := machine.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	probe := machine.NewFake(clock, machine.Sample{
+		Load1:        machine.Known(1.0),
+		MemTotal:     machine.Known(uint64(16 * gib)),
+		MemAvailable: machine.Known(uint64(12 * gib)),
+	})
+	s := sched.New(8, 0).WithMachine(probe, clock)
+	four := sched.Request{Cost: sched.Cost{CPUs: 1, Memory: 4 * gib}}
+	base, err := s.AdmitGrant(t.Context(), four)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Release()
+	extra, _ := s.Try(four)
+	if extra == nil {
+		t.Fatalf("no second grant: %+v", s.Stats())
+	}
+	defer extra.Release()
+	var m memWatch
+	m.hold(sched.Grants{base, extra})
+	defer m.hold(nil)
+
+	// Both have taken their 4 GiB, so 4 GiB is free, of which 2 GiB must stay so.
+	probe.Set(func(s *machine.Sample) { s.MemAvailable = machine.Known(uint64(4 * gib)) })
+	m.onSample(m.source())(kb(8 << 10))
+	for range 3 {
+		awaitTimer(t, clock)
+		clock.Advance(time.Second)
+		awaitTimer(t, clock)
+	}
+	next, stale := s.Try(sched.Request{Cost: sched.Cost{CPUs: 1, Memory: 2 * gib}})
+	if next == nil {
+		t.Fatalf("the next lane does not fit (stale %v): %+v", stale, s.Stats())
+	}
+	next.Release()
+}
+
 func awaitTimer(t *testing.T, clock *machine.FakeClock) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -216,6 +256,22 @@ func TestRunShardTellsItsObserver(t *testing.T) {
 // config can be read to its end once the observer has heard of a size above zero.
 func observeShard(t *testing.T, config func(pipe string) map[string]any) *heard {
 	t.Helper()
+	pipe := filepath.Join(t.TempDir(), "seen")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o := &heard{seen: func() { os.WriteFile(pipe, []byte("seen"), 0o600) }}
+	runWorkerShard(t, WithMemoryObserver(context.Background(), o), RemoteJob{}, config(pipe))
+	if !slices.ContainsFunc(o.got, func(n uint64) bool { return n > 0 }) {
+		t.Fatalf("told %v, want a running tree's size", o.got)
+	}
+	return o
+}
+
+// runWorkerShard runs shard 1 of a suite with this config on a worker of its own, at the only commit of a new repository,
+// and expects it to end well. The job says the rest.
+func runWorkerShard(t *testing.T, ctx context.Context, job RemoteJob, config map[string]any) {
+	t.Helper()
 	src := t.TempDir()
 	git(t, src, "init", "-q", "-b", "main")
 	git(t, src, "commit", "-q", "--allow-empty", "-m", "one")
@@ -236,24 +292,14 @@ func observeShard(t *testing.T, config func(pipe string) map[string]any) *heard 
 	}
 	t.Cleanup(w.Close)
 
-	pipe := filepath.Join(t.TempDir(), "seen")
-	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	o := &heard{seen: func() { os.WriteFile(pipe, []byte("seen"), 0o600) }}
-	job := RemoteJob{Run: "r1", Suite: "e2e", Shard: 1, Gen: 1,
-		Heads:  []RemoteHead{{Repo: "acme/web", SHA: strings.TrimSpace(string(sha))}},
-		Config: config(pipe)}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	job.Run, job.Suite, job.Shard, job.Gen, job.Config = "r1", "e2e", 1, 1, config
+	job.Heads = []RemoteHead{{Repo: "acme/web", SHA: strings.TrimSpace(string(sha))}}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := w.RunShard(WithMemoryObserver(ctx, o), job, discard{})
+	res, err := w.RunShard(ctx, job, discard{})
 	if err != nil || res.Error != "" || res.ExitCode != 0 {
 		t.Fatalf("RunShard: %+v, %v", res, err)
 	}
-	if !slices.ContainsFunc(o.got, func(n uint64) bool { return n > 0 }) {
-		t.Fatalf("told %v, want a running tree's size", o.got)
-	}
-	return o
 }
 
 // discard is a primary that takes a shard's output and keeps none of it.

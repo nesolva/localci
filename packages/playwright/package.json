@@ -1,6 +1,6 @@
 {
   "name": "@nesolva/localci-playwright",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Report Playwright runs to localci: steps, artifacts and agent-ready failure reports.",
   "license": "PolyForm-Noncommercial-1.0.0",
   "repository": {
@@ -29,9 +29,9 @@
   },
   "peerDependencies": { "@playwright/test": ">=1.49" },
   "devDependencies": {
-    "@playwright/test": "1.64.0",
-    "@types/node": "^26.6.11",
+    "@playwright/test": "1.66.1",
+    "@types/node": "^26.6.12",
     "ajv": "^8.17.0",
-    "typescript": "^5.6.0"
+    "typescript": "^7.1.2"
   }
 }

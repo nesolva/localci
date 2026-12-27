@@ -99,6 +99,7 @@ func (ex *execution) planTenant(ids []shard.TestID, medians map[shard.TestID]tim
 		per, _ := ex.shardCost()
 		fit := shard.PlanMachine(ex.liveMachine(), shard.Ask{Per: per, Tests: parallel, Level: shard.LevelTenant, MemoryUnknown: ex.r.d.Sched.MemoryUnknown()})
 		n, ex.limitedBy = fit.Shards, fit.LimitedBy
+		n = ex.capCount(n)
 	}
 	ex.layout = shard.Plan(ids, medians, n, serial)
 	iso.nShared = len(ex.layout.Shards)
@@ -134,7 +135,7 @@ func (ex *execution) borrowStack(n int, ids []shard.TestID) (*shardEnv, bool) {
 	iso.mu.Lock()
 	st := iso.stack
 	iso.mu.Unlock()
-	if st == nil || n < 1 || n > iso.nShared {
+	if st == nil || n < 1 { // a number past nShared is a lane added later, on the same stack
 		return nil, false
 	}
 	st.mu.Lock()
@@ -149,8 +150,8 @@ func (ex *execution) borrowStack(n int, ids []shard.TestID) (*shardEnv, bool) {
 	return e, true
 }
 
-// stopTenant stops the shared stack once the parallel part is over and charges its cost to the shards that used
-// it, so that the cost history keeps meaning "what one shard needs, stack included".
+// stopTenant stops the shared stack once the parallel part is over and writes what it cost on the run, apart from
+// its shards: their rows stay what their lanes used (see learnedRun).
 func (ex *execution) stopTenant() {
 	iso := ex.iso
 	if iso == nil {
@@ -165,16 +166,8 @@ func (ex *execution) stopTenant() {
 	}
 	st.close()
 	cost, cpu := st.cost()
-	shards, err := ex.r.d.Store.Shards(ex.bg, ex.id)
-	if err != nil {
-		return
-	}
-	for _, sh := range shards {
-		if sh.N >= 1 && sh.N <= iso.nShared {
-			sh.CostMem += int64(cost.Memory)
-			sh.CostCPU += cpu
-			ex.r.d.Store.PutShard(ex.bg, sh)
-		}
+	if err := ex.r.d.Store.SetRunStack(ex.bg, ex.id, cpu, int64(cost.Memory)); err != nil && ex.r.d.Logger != nil {
+		ex.r.d.Logger.Printf("run %s: record the shared stack's cost: %v", ex.id, err)
 	}
 }
 

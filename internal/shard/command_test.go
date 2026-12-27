@@ -231,3 +231,25 @@ func TestTrackerRecordsBeforeCloning(t *testing.T) {
 		t.Fatalf("the clone must be recorded before it is made: seen=%v err=%v", r.seen, err)
 	}
 }
+
+// A worker can be given a shard again while it closes the last generation of it: generations get names of their own,
+// a machine's own shard keeps the one it always had, and every name stays within the identifier limit and is one the
+// sweep recognises.
+func TestWorkerShardNamesPerGeneration(t *testing.T) {
+	if got, want := WorkerShardName(testInstance, "e2e", "run7", 3, 0), ShardName(testInstance, "e2e", "run7", 3); got != want {
+		t.Fatalf("generation 0 is %s, want %s", got, want)
+	}
+	one, two := WorkerShardName(testInstance, "e2e", "run7", 3, 1), WorkerShardName(testInstance, "e2e", "run7", 3, 2)
+	if one == two || one == ShardName(testInstance, "e2e", "run7", 3) {
+		t.Fatalf("generations share a name: %s %s", one, two)
+	}
+	long := WorkerShardName(testInstance, "A Very-Long suite name that goes on and on and on forever", "2026-11-19T10:00", 12, 123)
+	if len(long) > 63 {
+		t.Fatalf("%q is %d long", long, len(long))
+	}
+	for _, n := range []string{one, two, long} {
+		if i := strings.LastIndexByte(n, '_'); !isShardSuffix(n[i+1:]) || !shardShaped.MatchString(n) {
+			t.Fatalf("the sweep does not take %s for a shard database", n)
+		}
+	}
+}

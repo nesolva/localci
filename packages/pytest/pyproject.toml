@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "localci-pytest"
-version = "0.1.0"
+version = "0.2.0"
 description = "Report pytest runs to localci: per-test results, steps and agent-ready failure reports."
 readme = "README.md"
 license = "PolyForm-Noncommercial-1.0.0"

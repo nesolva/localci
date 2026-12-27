@@ -1,6 +1,7 @@
 package suite
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -75,7 +76,9 @@ type execution struct {
 	costOnce sync.Once
 	// limitedBy is what bounded an automatic shard count, "" for `shards: N` (the `limited_by` of run.planned).
 	limitedBy string
-	remote    map[string]bool // test id -> it runs on a worker now (guarded by mu)
+	// lim is the mode and the limits on the run's shard count (limits.go).
+	lim    limits
+	remote map[string]bool // test id -> it runs on a worker now (guarded by mu)
 	// localShards is how many of the layout's shards run here: the first ones, the rest go to workers.
 	localShards int
 	infra       string // why the stack or the tenant flow broke, "" while it did not (see setInfra)
@@ -353,6 +356,7 @@ func (ex *execution) run() error {
 	// The shards past the first localN go to workers: every slot they offer when the count is automatic, and with
 	// a fixed count all but at least one, which stays here.
 	remoteN := ex.remoteSlots()
+	ex.workOutLimits(ex.mayMove(remoteN))
 	localN := n
 	if n == 0 {
 		parallel := 0
@@ -364,7 +368,13 @@ func (ex *execution) run() error {
 		fit := shard.PlanMachine(ex.liveMachine(), shard.Ask{Per: per, Tests: parallel, MemoryUnknown: d.Sched.MemoryUnknown()})
 		localN, ex.limitedBy = fit.Shards, fit.LimitedBy
 		n = localN + remoteN
+		if c := ex.capCount(n); c < n { // the limits count the workers' shards too: they go first
+			n = c
+			localN = min(localN, n)
+			remoteN = n - localN
+		}
 	} else {
+		n = ex.capCount(n)
 		remoteN = min(remoteN, n-1)
 		localN = n - remoteN
 	}
@@ -385,6 +395,20 @@ func (ex *execution) run() error {
 	if ex.limitedBy != "" {
 		planned["limited_by"] = ex.limitedBy
 	}
+	lanes, parallel := ex.laneMode(remoteN), 0
+	for _, tids := range ex.layout.Shards {
+		parallel += len(tids)
+	}
+	limit := 0
+	if lanes == lanesMove {
+		limit = ex.laneLimit(per, parallel)
+		planned["mode"], planned["max"] = ex.modeName(), limit
+	} else if ex.lim.slow {
+		planned["mode"] = ModeSlow
+	}
+	if !ex.wholeShards() {
+		planned["pooled"] = ex.localShards
+	}
 	ex.emit(0, "run.planned", "", "", planned)
 	if len(ids) == 0 {
 		return nil
@@ -393,20 +417,27 @@ func (ex *execution) run() error {
 		return err
 	}
 
-	// The shards need the machine: give back the preparation slot first so waiting never holds capacity.
+	// The shards need the machine: give back the preparation slot first so waiting never holds capacity. Where the
+	// number of lanes moves this asks for the stack and one lane, in one request, and each further lane for its own.
+	var level string
 	if !s.Exclusive {
 		release()
 		count := max(ex.localShards, 1)
+		if lanes == lanesMove {
+			count = 1
+		}
 		ex.pauseTimeout()
 		// The first nShared of the layout share a database (with tenant, the stack too); the rest are on their own.
-		level, shared := shard.LevelSharedDB, 0
+		shared := 0
+		level = shard.LevelSharedDB
 		if ex.iso != nil {
 			shared = min(ex.iso.nShared, count)
 			if ex.iso.tenant != "" {
 				level = shard.LevelTenant
 			}
 		}
-		g, err = d.Sched.AdmitGrant(ex.ctx, sched.Request{Cost: layoutCost(per, level, shared, count-shared), Label: ex.id})
+		g, err = d.Sched.AdmitGrant(ex.ctx, sched.Request{Cost: layoutCost(per, level, shared, count-shared), Label: ex.id,
+			CountsDocker: lanes == lanesMove && laneRequest(ex.id, level, per).Docker > 0})
 		ex.resumeTimeout()
 		if err != nil {
 			release = func() {}
@@ -425,10 +456,22 @@ func (ex *execution) run() error {
 	}
 	defer ex.dropShared()
 	ex.memoStart(ids)
-	_, plan := ex.memoState()
+	plan, letter := ex.lanePlan(medians)
 	errs := make([]error, len(ex.layout.Shards))
+	shards, unrun := ex.layout.Shards, 0
+	switch lanes {
+	case lanesMove:
+		c := ex.newCrew(plan, parallel)
+		c.base, c.extra, c.planned, c.max = g, laneRequest(ex.id, level, per), ex.localShards, limit
+		c.open = ex.openLane(c, letter)
+		errs = []error{c.run()}
+		shards, unrun = nil, max(c.first, 1)
+	case lanesSay:
+		c := ex.newCrew(plan, parallel)
+		c.warn, plan = true, c
+	}
 	var wg sync.WaitGroup
-	for i, tids := range ex.layout.Shards {
+	for i, tids := range shards {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -445,13 +488,16 @@ func (ex *execution) run() error {
 			}
 			defer freeSlot()
 			if plan != nil {
-				errs[i] = ex.runMemoShard(i+1, plan)
+				errs[i] = ex.runLane(i+1, plan, letter)
 				return
 			}
 			errs[i] = ex.runShard(i+1, tids)
 		}()
 	}
 	wg.Wait()
+	if plan != nil {
+		ex.recordUnrun(unrun)
+	}
 	ex.closeShared()
 	if err := errors.Join(errs...); err != nil {
 		return err
@@ -494,10 +540,13 @@ type listedTest struct {
 	line            int
 }
 
+// listLog is the file, in the run's log directory, with what its list command printed.
+const listLog = "list.log"
+
 // listTests runs the suite's list command in the test repo.
 func (ex *execution) listTests() ([]listedTest, error) {
 	s := ex.suite
-	log := filepath.Join(ex.logDir, "list.log")
+	log := filepath.Join(ex.logDir, listLog)
 	res, err := exec.Run(ex.ctx, exec.Spec{Cmd: s.Test.List, Dir: ex.dirs[s.Test.Repo], Env: ex.leaseEnv(), LogPath: log, KillGrace: 5 * time.Second})
 	if err != nil {
 		return nil, err
@@ -625,7 +674,7 @@ func (ex *execution) wholeMachine() capacity.Machine {
 	return capacity.Machine{CPUs: c.CPUs, FreeMemory: c.Memory, DockerMemory: ex.r.d.Sched.DockerMemory()}
 }
 
-// shardCost is what one shard of this suite asks of the machine: what it needed last time, else the suite's `cost:`,
+// shardCost is what one shard of this suite asks of the machine: what learnedRun says, else the suite's `cost:`,
 // else the default; the Docker memory follows the suite's stack and its `cost.docker_memory` (see dockerCost). It is
 // worked out once per run, so every count and every admission of the run agree.
 func (ex *execution) shardCost() (shard.Cost, error) {
@@ -645,41 +694,106 @@ func (ex *execution) workOutShardCost() (shard.Cost, error) {
 	if key.Memory > 0 {
 		per.Memory = key.Memory
 	}
-	if cpu, mem, ok := ex.learnedCost(); ok {
-		// Learned costs are as measured: 1.11 CPUs is 1.11, not 2. A shard is never taken for less than one CPU.
-		per.CPUs, per.MilliCPUs, per.Memory = 0, max(int(math.Round(cpu*1000)), 1000), uint64(mem)
+	if l, ok := ex.learnedRun(); ok {
+		// Learned costs are as measured: 1.11 CPUs is 1.11, not 2. A shard with its own stack is never taken for less
+		// than one CPU; where the stack was measured apart, such a shard is the stack and a lane.
+		milli, mem := int(math.Round(l.cpu*1000)), uint64(l.mem)
+		if l.cpu == 0 {
+			milli = per.Milli()
+		}
+		if l.stackMem > 0 {
+			stack := int(math.Round(l.stackCPU * 1000))
+			per.Split = shard.Split{StackMilli: stack, StackMemory: uint64(l.stackMem), LaneMilli: milli}
+			milli, mem = milli+stack, mem+uint64(l.stackMem)
+		}
+		per.CPUs, per.MilliCPUs, per.Memory = 0, max(milli, 1000), mem
 	}
 	return dockerCost(per, key, len(ex.suite.Stack) > 0), nil
 }
 
-// learnedCost is the largest shard of the last runs of this suite that has a cost.
-func (ex *execution) learnedCost() (cpu float64, mem int64, ok bool) {
+// learned is what one run measured: the CPUs of its average shard (0 when the run cannot tell), the memory of its
+// largest and, when its shards shared a stack, that stack apart.
+type learned struct {
+	cpu, stackCPU float64
+	mem, stackMem int64
+}
+
+// learnedRuns is how many whole runs of a suite are looked at for one that passed.
+const learnedRuns = 20
+
+// learnedRun is what the suite's last whole run that passed measured. Without one, the last whole run that failed
+// says it, for it may have broken early; and without that, the last run of any kind says the memory only: a few
+// tests, or a run that was cancelled, are mostly the start of a runtime and a browser, and their CPU is not the
+// suite's.
+func (ex *execution) learnedRun() (learned, bool) {
 	runs, err := ex.r.d.Store.Runs(ex.bg, 0)
 	if err != nil {
-		return 0, 0, false
+		return learned{}, false
 	}
-	seen := 0
+	var failed, part *learned
+	whole, parts := 0, 0
 	for _, run := range runs {
 		if run.Suite != ex.suite.Name || run.Kind != store.KindSuite || run.ID == ex.id {
 			continue
 		}
-		if seen++; seen > 20 {
-			break
-		}
-		shards, err := ex.r.d.Store.Shards(ex.bg, run.ID)
-		if err != nil {
+		passed := run.State == store.StatePassed
+		if run.Filter != "" || run.Affected || !passed && run.State != store.StateFailed {
+			if parts++; part == nil && parts <= learnedRuns {
+				if l, ok := ex.costOf(run); ok {
+					l.cpu = 0
+					part = &l
+				}
+			}
 			continue
 		}
-		var runCPU float64 // declared per run: what one run measured, not a mix of several
-		var runMem int64
-		for _, sh := range shards {
-			runCPU, runMem = max(runCPU, sh.CostCPU), max(runMem, sh.CostMem)
+		if whole++; whole > learnedRuns {
+			break
 		}
-		if runMem > 0 {
-			return runCPU, runMem, true
+		if !passed && failed != nil {
+			continue
+		}
+		l, ok := ex.costOf(run)
+		if ok && passed {
+			return l, true
+		}
+		if ok {
+			failed = &l
 		}
 	}
-	return 0, 0, false
+	if l := cmp.Or(failed, part); l != nil {
+		return *l, true
+	}
+	return learned{}, false
+}
+
+// costOf is what one run measured, false when it has no memory figure. CPU is the mean of the shards, for they share
+// the machine's CPUs and what matters is what they take together; memory is the largest shard's, for one that does
+// not fit is killed. Shard 0 (the serial group and the reruns) is short and is left out of the CPU when there are
+// others; in a run with a shared stack it is left out of both, for it starts a stack of its own.
+func (ex *execution) costOf(run store.Run) (learned, bool) {
+	shards, err := ex.r.d.Store.Shards(ex.bg, run.ID)
+	if err != nil {
+		return learned{}, false
+	}
+	l := learned{stackCPU: run.StackCPU, stackMem: run.StackMem}
+	var sum, serial float64
+	n := 0
+	for _, sh := range shards {
+		if sh.N == 0 {
+			if run.StackMem > 0 {
+				continue
+			}
+			serial = sh.CostCPU
+		} else if sh.CostCPU > 0 {
+			sum += sh.CostCPU
+			n++
+		}
+		l.mem = max(l.mem, sh.CostMem)
+	}
+	if l.cpu = serial; n > 0 {
+		l.cpu = sum / float64(n)
+	}
+	return l, l.mem > 0
 }
 
 func (ex *execution) putShard(n int, state string, log string, cost sched.Cost, cpu float64) {

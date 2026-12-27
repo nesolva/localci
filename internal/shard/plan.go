@@ -122,6 +122,8 @@ type Cost struct {
 	// NoDocker says a shard asks for no Docker memory at all (a suite without a stack, or `docker_memory: 0`):
 	// the VM then never limits the count.
 	NoDocker bool
+	// Split says how much of CPUs and Memory is the stack, when the two were measured apart.
+	Split Split
 }
 
 // DefaultCost is used until a shard's real cost has been measured.
@@ -164,29 +166,38 @@ const (
 	LimitTests  = "tests"
 )
 
-// Load is memory a run asks for: the host's and the Docker VM's, in bytes.
-type Load struct{ Memory, Docker uint64 }
+// Load is what a run asks for: CPU in thousandths, and the host's and the Docker VM's memory in bytes.
+type Load struct {
+	MilliCPUs      int
+	Memory, Docker uint64
+}
 
-// Demand is the memory that the shards of a run ask for at one isolation level. The automatic count and the
-// admission both take their figures from it, so a run sized to fit asks for what it was sized with.
+// Demand is what the shards of a run ask for at one isolation level. The automatic count and the admission both take
+// their figures from it, so a run sized to fit asks for what it was sized with.
 type Demand struct {
 	Once Load // paid once by the run, however many shards it has
 	Each Load // what every shard adds
 }
 
-// DemandOf is the demand of shards that cost per at level. With tenant they share one stack: its share of the memory
-// and its Docker memory are paid once. With shared-db each has a stack of its own and they ask the Docker VM once,
-// for they share the database. Otherwise ("" or isolated) every shard pays for all of it.
+// DemandOf is the demand of shards that cost per at level. With tenant they share one stack, paid once with its
+// Docker memory, and each shard adds its lane: the two are per.Split, or StackShare of the memory (and all of the
+// CPU on every shard) while they were never measured apart. With shared-db each has a stack of its own and they ask
+// the Docker VM once, for they share the database. Otherwise ("" or isolated) every shard pays for all of it.
 func DemandOf(level string, per Cost) Demand {
-	mem, docker := per.memory(), per.DockerMemory()
+	cpu, mem, docker := per.Milli(), per.memory(), per.DockerMemory()
 	switch level {
 	case LevelTenant:
-		stack := uint64(float64(mem) * StackShare)
-		return Demand{Once: Load{stack, docker}, Each: Load{Memory: mem - stack}}
+		stack, lane := Load{Memory: uint64(float64(mem) * StackShare)}, cpu
+		if s := per.Split; s.StackMemory > 0 && s.StackMemory <= mem {
+			stack, lane = Load{MilliCPUs: s.StackMilli, Memory: s.StackMemory}, max(s.LaneMilli, LaneFloorMilli)
+		}
+		each := Load{MilliCPUs: lane, Memory: mem - stack.Memory}
+		stack.Docker = docker
+		return Demand{Once: stack, Each: each}
 	case LevelSharedDB:
-		return Demand{Once: Load{Docker: docker}, Each: Load{Memory: mem}}
+		return Demand{Once: Load{Docker: docker}, Each: Load{MilliCPUs: cpu, Memory: mem}}
 	}
-	return Demand{Each: Load{mem, docker}}
+	return Demand{Each: Load{cpu, mem, docker}}
 }
 
 // Of is what n shards ask for; none ask for nothing.
@@ -194,7 +205,11 @@ func (d Demand) Of(n int) Load {
 	if n <= 0 {
 		return Load{}
 	}
-	return Load{d.Once.Memory + uint64(n)*d.Each.Memory, d.Once.Docker + uint64(n)*d.Each.Docker}
+	return Load{
+		MilliCPUs: d.Once.MilliCPUs + n*d.Each.MilliCPUs,
+		Memory:    d.Once.Memory + uint64(n)*d.Each.Memory,
+		Docker:    d.Once.Docker + uint64(n)*d.Each.Docker,
+	}
 }
 
 // Ask is what a run asks of the machine when it sizes its shards.
@@ -246,7 +261,7 @@ func PlanMachine(live capacity.Machine, ask Ask) Fit {
 		}
 	}
 	if live.CPUs > 0 {
-		bound(live.CPUs*1000/per.Milli(), LimitCPU)
+		bound(max(live.CPUs*1000-d.Once.MilliCPUs, 0)/d.Each.MilliCPUs, LimitCPU)
 	}
 	if live.FreeMemory > 0 && mem > 0 {
 		bound(int(live.FreeMemory/mem), LimitMemory)

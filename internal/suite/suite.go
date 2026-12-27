@@ -17,14 +17,18 @@ import (
 
 // Suite is one entry of `suites:` in the configuration.
 type Suite struct {
-	Name      string
-	Repos     []string
-	Trigger   Trigger
-	Prepare   []Prepare
-	Database  *Database
-	Stack     []Service
-	Test      Test
-	Shards    int // 0 = auto
+	Name     string
+	Repos    []string
+	Trigger  Trigger
+	Prepare  []Prepare
+	Database *Database
+	Stack    []Service
+	Test     Test
+	Shards   int // 0 = auto
+	// MaxShards is the most shards a run of the suite may have (0 = no limit of its own) and Mode is `fast` or `slow`
+	// when the suite says so; see limits.go.
+	MaxShards int
+	Mode      string
 	Isolation string
 	Timeout   time.Duration // longest a run may take while it holds capacity; 0 = none
 	Exclusive bool
@@ -152,6 +156,8 @@ type rawSuite struct {
 		Env  map[string]string `yaml:"env"`
 	} `yaml:"test"`
 	Shards    any    `yaml:"shards"`
+	MaxShards any    `yaml:"max_shards"`
+	Mode      string `yaml:"mode"`
 	Isolation string `yaml:"isolation"`
 	Timeout   any    `yaml:"timeout"` // untyped: absent (the default) differs from 0 (off)
 	Exclusive bool   `yaml:"exclusive"`
@@ -223,6 +229,21 @@ func Parse(name string, n *yaml.Node) (*Suite, error) {
 	default:
 		return fail("shards: use auto or a number")
 	}
+
+	switch v := r.MaxShards.(type) {
+	case nil:
+	case int:
+		if v < 0 {
+			return fail("max_shards: use a number of at least 0 (0 is no limit)")
+		}
+		s.MaxShards = v
+	default:
+		return fail("max_shards: use a number")
+	}
+	if !ValidMode(r.Mode) {
+		return fail("mode: %q is not known (use fast or slow)", r.Mode)
+	}
+	s.Mode = r.Mode
 
 	for i, p := range r.Prepare {
 		key := fmt.Sprintf("prepare[%d]", i)

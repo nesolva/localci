@@ -60,6 +60,11 @@ type Run struct {
 	Filter string `json:"filter,omitempty"`
 	// Rank orders the runs that wait: lower goes first. It is the run's creation time unless it was let ahead of others.
 	Rank float64 `json:"-"`
+	// StackCPU (cores) and StackMem (bytes) are what the run's shared stack was seen to use: with it, no shard's cost
+	// contains a stack it did not start. 0 is a run without a shared stack, or from before the two were measured
+	// apart. Only SetRunStack writes them.
+	StackCPU float64 `json:"stack_cpu,omitempty"`
+	StackMem int64   `json:"stack_mem,omitempty"`
 }
 
 // The outcome codes of a run. They are part of the API: add new ones, never rename one.

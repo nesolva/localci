@@ -55,6 +55,8 @@ type asked struct {
 	Fork        bool             `json:"fork,omitempty"`
 	Affected    *AffectedRequest `json:"affected,omitempty"`
 	First       bool             `json:"first,omitempty"`
+	Mode        string           `json:"mode,omitempty"`
+	MaxShards   int              `json:"max_shards,omitempty"`
 	// Passed is how often a parked run was passed already.
 	Passed int `json:"passed,omitempty"`
 }
@@ -64,7 +66,8 @@ func kept(req Request, passed int) (json.RawMessage, error) {
 	if req.Explore != nil {
 		return nil, nil
 	}
-	return json.Marshal(asked{req.Heads, req.Tests, req.Trigger, req.RequestedBy, req.Fork, req.Affected, req.First, passed})
+	return json.Marshal(asked{Heads: req.Heads, Tests: req.Tests, Trigger: req.Trigger, RequestedBy: req.RequestedBy, Fork: req.Fork,
+		Affected: req.Affected, First: req.First, Mode: req.Mode, MaxShards: req.MaxShards, Passed: passed})
 }
 
 // park leaves a run that waits to the next server.
@@ -86,7 +89,7 @@ func (r *Runner) asked(ctx context.Context, run store.Run) (Request, int, bool) 
 		return Request{}, 0, false
 	}
 	return Request{Suite: run.Suite, Heads: a.Heads, Tests: a.Tests, Trigger: a.Trigger, RequestedBy: a.RequestedBy,
-		Fork: a.Fork, Affected: a.Affected, First: a.First}, a.Passed, true
+		Fork: a.Fork, Affected: a.Affected, First: a.First, Mode: a.Mode, MaxShards: a.MaxShards}, a.Passed, true
 }
 
 // Asked is what a stored run was asked for; false when that was not kept.

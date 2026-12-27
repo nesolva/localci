@@ -40,7 +40,7 @@ func (p *Postgres) List(ctx context.Context) ([]string, error) {
 
 // shardShaped matches the end of a shard or shared database name (_<hash8>_<n> or _<hash8>_s). A suite called
 // ck-web has shards that start like a checkpoint, and an unmarked one of a running run is no half-built checkpoint.
-var shardShaped = regexp.MustCompile(`_[0-9a-f]{8}_([0-9]+|s)$`)
+var shardShaped = regexp.MustCompile(`_[0-9a-f]{8}_([0-9]+(w[0-9]+)?|s)$`)
 
 // tmpBuild matches the temporary name a template or checkpoint is built under: <final name>_b<nanos>.
 var tmpBuild = regexp.MustCompile(`^(localci_(?:tpl|ck)_.+)_b[0-9]{10,}$`)
@@ -130,18 +130,8 @@ func builtBefore(name string, t time.Time) bool {
 	return i >= 0 && err == nil && time.Unix(0, n).Before(t)
 }
 
-// isShardSuffix is what follows the run's prefix in a shard (its number) or shared (s) database name.
-func isShardSuffix(s string) bool {
-	if s == "s" {
-		return true
-	}
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
-}
+// shardSuffix is what follows the run's prefix in a shard database name: its number, and on a worker w<generation>.
+var shardSuffix = regexp.MustCompile(`^[0-9]+(w[0-9]+)?$`)
+
+// isShardSuffix says whether s is that, or s for the shared database.
+func isShardSuffix(s string) bool { return s == "s" || shardSuffix.MatchString(s) }

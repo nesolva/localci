@@ -3,6 +3,7 @@
 - Date: 2026-12-15
 - Status: accepted
 - Applies to: localci (core and `packages/playwright`)
+- Changed by: [0006](0006-workers-get-the-listing-of-their-tests.md), which sends a worker the lines of its own tests
 
 ## Context
 The core lists a suite's tests once to plan the shards, and every shard's Playwright listed them again to pick its own,

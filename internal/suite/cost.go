@@ -83,10 +83,10 @@ func dockerCost(per shard.Cost, declared costKey, hasStack bool) shard.Cost {
 }
 
 // layoutCost is the scheduler's cost for the shards of a run: shared of them run at level, and own more have a stack
-// and database of their own. The memory is what an automatic count plans with (see shard.DemandOf).
+// and database of their own. CPUs and memory are what an automatic count plans with (see shard.DemandOf).
 func layoutCost(per shard.Cost, level string, shared, own int) sched.Cost {
 	s, o := shard.DemandOf(level, per).Of(shared), shard.DemandOf(shard.LevelIsolated, per).Of(own)
-	c := sched.Cost{MilliCPUs: (shared + own) * per.Milli(), Memory: s.Memory + o.Memory, Docker: s.Docker + o.Docker}
+	c := sched.Cost{MilliCPUs: s.MilliCPUs + o.MilliCPUs, Memory: s.Memory + o.Memory, Docker: s.Docker + o.Docker}
 	c.CPUs = (c.MilliCPUs + 999) / 1000
 	return c
 }

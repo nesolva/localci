@@ -109,16 +109,13 @@ func (ex *execution) prepare() error {
 		if err != nil {
 			return fmt.Errorf("prepare %d: %w", i+1, err)
 		}
-		// Skipping needs a key to compare and kept outputs to rely on: without them a checkout would have
-		// wiped what the command made.
-		if len(p.CacheKey) > 0 && len(p.Keep) > 0 && keptExist(ws, p.Keep) {
-			if old, err := os.ReadFile(mark); err == nil && string(old) == key {
-				ex.emit(0, "prepare", "", "", map[string]any{"repo": p.Repo, "run": p.Run, "skipped": true})
-				continue
-			}
+		reason := prepareReason(ws, p, mark, key)
+		if reason == "" {
+			ex.emit(0, "prepare", "", "", map[string]any{"repo": p.Repo, "run": p.Run, "skipped": true})
+			continue
 		}
 		os.Remove(mark)
-		ex.emit(0, "prepare", "", "", map[string]any{"repo": p.Repo, "run": p.Run, "skipped": false})
+		ex.emit(0, "prepare", "", "", map[string]any{"repo": p.Repo, "run": p.Run, "skipped": false, "reason": reason})
 		log := filepath.Join(ex.logDir, fmt.Sprintf("prepare-%d.log", i+1))
 		res, err := exec.Run(ex.ctx, exec.Spec{Cmd: p.Run, Dir: ws, Env: ex.leaseEnv(), LogPath: log, KillGrace: 5 * time.Second})
 		if err != nil {
@@ -136,6 +133,28 @@ func (ex *execution) prepare() error {
 	}
 	return nil
 }
+
+// prepareReason says why a prepare step has to run, or "" when it can be skipped. Skipping needs a key to compare and
+// kept outputs to rely on: without them a checkout would have wiped what the command made.
+func prepareReason(ws string, p Prepare, mark, key string) string {
+	switch {
+	case len(p.CacheKey) == 0:
+		return "no cache_key"
+	case len(p.Keep) == 0:
+		return "no keep"
+	}
+	if old, err := os.ReadFile(mark); err != nil || string(old) != key {
+		return "key changed"
+	}
+	if !keptExist(ws, p.Keep) {
+		return "kept output missing"
+	}
+	return ""
+}
+
+// NeverSkipped reports a step that has a cache_key but nothing to keep: the checkout removes what it builds, so the
+// key can never let it be skipped.
+func (p Prepare) NeverSkipped() bool { return len(p.CacheKey) > 0 && len(p.Keep) == 0 }
 
 // prepareKey hashes the command and the files its cache_key patterns match.
 func prepareKey(dir string, p Prepare) (string, error) {

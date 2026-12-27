@@ -2,18 +2,13 @@ package suite
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
-	"path/filepath"
 	"strconv"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/nesolva/localci/internal/memo"
-	"github.com/nesolva/localci/internal/sched"
 	"github.com/nesolva/localci/internal/shard"
-	"github.com/nesolva/localci/internal/store"
 )
 
 // Memoized execution (T-18). Tests that begin with the same flows share that prefix: the planner (internal/memo)
@@ -21,9 +16,10 @@ import (
 // tests under it to the shards that ask later, which restore. Prefixes are learned from the flow events of runs
 // that may teach (learns), so a wrong prediction only means a test runs flows the plan did not expect.
 //
-// It plans only under the isolated level: shared-db shards are chosen by the tables their tests write and a
-// tenant shard owns one tenant, so tests may not move between shards. There the per-test checkpoints of the flow
-// service still apply, and database checkpoints are not restored (see the isolation contract).
+// It plans only under the isolated level: shared-db shards are chosen by the tables their tests write, and a
+// tenant shard owns one tenant, so what a flow checkpoints in one is no use in another. There the per-test
+// checkpoints of the flow service still apply, and database checkpoints are not restored (see the isolation
+// contract). Tenant runs take their batches from the plain planner (lanes.go).
 
 // memoOn is false only when the suite says `memo: false`.
 func memoOn(s *Suite) bool {
@@ -92,52 +88,6 @@ func (ex *execution) memoState() (*memo.Recorder, *memo.Planner) {
 	ex.mu.Lock()
 	defer ex.mu.Unlock()
 	return ex.rec, ex.plan
-}
-
-// runMemoShard is runShard with its work handed out by the planner, batch after batch, on one stack and database.
-func (ex *execution) runMemoShard(n int, plan *memo.Planner) error {
-	log := filepath.Join(ex.logDir, fmt.Sprintf("shard-%d.log", n))
-	ex.putShard(n, store.StateRunning, log, sched.Cost{}, 0)
-	e, err := ex.openEnv(ex.ctx, n, nil)
-	if err != nil {
-		plan.Release(n)
-		ex.putShard(n, store.StateFailed, log, sched.Cost{}, 0)
-		return fmt.Errorf("shard %d: %w", n, err)
-	}
-	defer e.close()
-	var runErr error
-	for k := 1; runErr == nil; k++ {
-		w, err := plan.Next(ex.ctx, n)
-		if err != nil || w.Done {
-			break
-		}
-		ex.mu.Lock()
-		for _, id := range w.Tests {
-			ex.envOf[id] = e
-		}
-		ex.mu.Unlock()
-		ids := testIDs(w.Tests)
-		tag := ""
-		if k > 1 {
-			tag = ".m" + strconv.Itoa(k)
-		}
-		inv, err := e.invoke(ex.ctx, ids, modeParallel, tag)
-		switch {
-		case err != nil:
-			runErr = err
-		case inv.crashed:
-			runErr = errors.New(crashReason(n, inv.res))
-		}
-	}
-	plan.Release(n)
-	e.close()
-	cost, cpu := e.cost()
-	state := store.StatePassed
-	if runErr != nil || ex.laneFailed(n) {
-		state = store.StateFailed
-	}
-	ex.putShard(n, state, log, cost, cpu)
-	return runErr
 }
 
 // memoNext answers POST /runs/<run>/hooks/memo/next?shard=<n>: the next batch for a shard that works from the

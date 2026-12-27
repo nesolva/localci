@@ -47,6 +47,9 @@ type Run struct {
 	Passed int `json:"passed"`
 	Failed int `json:"failed"`
 	Shards int `json:"shards,omitempty"`
+	// Lanes is set while a run whose number of test processes moves has not ended; it says more than Shards, which
+	// stays what was planned.
+	Lanes *Lanes `json:"lanes,omitempty"`
 	// Affected: the run chose only the tests its diff can affect; it posts localci/<suite> (affected).
 	Affected bool `json:"affected,omitempty"`
 	// ETAMS is the time until the run ends, from earlier runs' medians; 0 when unknown. For a queued run it includes
@@ -57,6 +60,14 @@ type Run struct {
 	UsualMS int64 `json:"usual_ms,omitempty"`
 	// Waiting is what a queued run waits for; absent once it runs.
 	Waiting *Waiting `json:"waiting,omitempty"`
+}
+
+// Lanes is how many test processes a run has open or opening, the most it may have, and what made it lower them
+// (empty when nothing did).
+type Lanes struct {
+	Lanes int    `json:"lanes"`
+	Max   int    `json:"max"`
+	Why   string `json:"why,omitempty"`
 }
 
 // Waiting says what keeps a queued run from starting. Why is one of suite (another run
@@ -92,10 +103,42 @@ type ShardInfo struct {
 	LogPath string `json:"log_path,omitempty"`
 }
 
-// RunDetail is a run with its shards.
+// PrepareInfo is what one prepare step of a run did. Reason says why a step that ran could not be skipped; it is
+// empty for a skipped step and for a run from before the reason was recorded.
+type PrepareInfo struct {
+	Repo    string `json:"repo"`
+	Run     string `json:"run"`
+	Skipped bool   `json:"skipped,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// StackInfo is what the run's shared stack was seen to use: CPUs in cores, memory in bytes.
+type StackInfo struct {
+	CPUs   float64 `json:"cpus"`
+	Memory int64   `json:"memory"`
+}
+
+// PlanInfo is what a run's plan said about its mode and limits: the mode (fast or slow), the most lanes it may have
+// where they move (0 where they do not) and what held its shard count down, if anything.
+type PlanInfo struct {
+	Mode      string `json:"mode,omitempty"`
+	Max       int    `json:"max,omitempty"`
+	LimitedBy string `json:"limited_by,omitempty"`
+}
+
+// said is whether the plan has anything to tell about the mode or a limit: a run planned with no mode and held down
+// by the machine alone has not.
+func (p PlanInfo) said() bool {
+	return p.Mode != "" || p.LimitedBy == "max_shards" || p.LimitedBy == "slow"
+}
+
+// RunDetail is a run with its shards, its prepare steps and, when its shards shared one, the stack's cost.
 type RunDetail struct {
 	Run
-	ShardList []ShardInfo `json:"shard_list,omitempty"`
+	ShardList []ShardInfo   `json:"shard_list,omitempty"`
+	Prepare   []PrepareInfo `json:"prepare,omitempty"`
+	Stack     *StackInfo    `json:"stack,omitempty"`
+	Plan      *PlanInfo     `json:"plan,omitempty"`
 	// Now is the tests running at this moment, by shard.
 	Now []RunningTest `json:"now,omitempty"`
 }
@@ -172,6 +215,9 @@ type SubmitRequest struct {
 	Affected bool   `json:"affected,omitempty"`
 	Base     string `json:"base,omitempty"`
 	Explain  bool   `json:"explain,omitempty"`
+	// Mode is `fast` or `slow` (empty: the suite's, else fast) and MaxShards a limit on the run's shards (0: none).
+	Mode      string `json:"mode,omitempty"`
+	MaxShards int    `json:"max_shards,omitempty"`
 	// First puts the run ahead of the ones of its suite that wait. A run of only what failed always goes ahead.
 	First bool `json:"first,omitempty"`
 	// Watch is a run of `localci watch`: it replaces the last one of the same checkout and filter, and notifies nobody.

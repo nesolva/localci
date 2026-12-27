@@ -22,10 +22,11 @@ import (
 
 func init() {
 	register("watch", "run the affected tests every time you save, until Ctrl-C", true,
-		agent("watch", "[--suite s] [--grep re] [--all] [files…]\n\nIt follows this checkout's tracked files. A save while a run is going replaces that run. The tests are the ones everything\nthe branch and the working tree changed can affect, the same as `localci run --affected`.", func(fs *flag.FlagSet) {
+		agent("watch", "[--suite s] [--mode fast|slow] [--max-shards n] [--grep re] [--all] [files…]\n\nIt follows this checkout's tracked files. A save while a run is going replaces that run. The tests are the ones everything\nthe branch and the working tree changed can affect, the same as `localci run --affected`.", func(fs *flag.FlagSet) {
 			fs.String("suite", "", "suite to run (default: the only one configured)")
 			fs.String("grep", "", "only tests whose file and title match this regular expression")
 			fs.Bool("all", false, "every test (of the filter), not only the affected ones")
+			limitFlags(fs)
 			fs.String("base", "", "the branch the diff starts from (default: the default branch)")
 			fs.String("by", "", "who the runs are for (default: $LOCALCI_BY, else this user and agent)")
 		}, func(e *env, files []string) int {
@@ -59,6 +60,10 @@ func cmdWatch(ctx context.Context, e *env, files []string) int {
 	get := func(n string) string { return e.fs.Lookup(n).Value.String() }
 	w := &watcher{e: e, tree: tree, req: server.SubmitRequest{Watch: true, Suite: get("suite"), Grep: get("grep"), Dir: cwd,
 		Files: repoRelative(cwd, files), By: cmp.Or(get("by"), requester(os.Getenv, username())), Affected: get("all") != "true", Base: get("base")}}
+	var ok bool
+	if w.req.Mode, w.req.MaxShards, ok = limits(e); !ok {
+		return exitUsage
+	}
 	if w.req.Base != "" && !w.req.Affected {
 		fmt.Fprintln(e.err, "localci: --base does not go with --all")
 		return exitUsage

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"net/url"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nesolva/localci/internal/config"
 	"github.com/nesolva/localci/internal/server"
 	"github.com/nesolva/localci/internal/store"
 )
@@ -64,6 +66,15 @@ func cmdShow(e *env, args []string) int {
 		for _, f := range shown {
 			e.emit("failure", f)
 		}
+		for _, p := range detail.Prepare {
+			e.emit("prepare", p)
+		}
+		if detail.Stack != nil {
+			e.emit("stack", detail.Stack)
+		}
+		if detail.Plan != nil {
+			e.emit("plan", detail.Plan)
+		}
 		for _, t := range detail.Now {
 			e.emit("now", t)
 		}
@@ -106,6 +117,15 @@ func cmdShow(e *env, args []string) int {
 	}
 	if n := len(fl.Failures) - len(shown); n > 0 {
 		fmt.Fprintf(e.out, "%d more: localci show %s --all\n", n, id)
+	}
+	for _, p := range detail.Prepare {
+		fmt.Fprintln(e.out, prepareLine(p))
+	}
+	if pl := detail.Plan; pl != nil {
+		fmt.Fprintln(e.out, planLine(*pl))
+	}
+	if st := detail.Stack; st != nil {
+		fmt.Fprintf(e.out, "shared stack · %.1f CPUs · %s\n", st.CPUs, config.FormatSize(uint64(st.Memory)))
 	}
 	shards := capped(e, detail.ShardList)
 	for _, sh := range shards {
@@ -225,6 +245,30 @@ func failureText(f server.Failure, full bool) []string {
 		lines = lines[:failureLines]
 	}
 	return lines
+}
+
+// prepareLine is one prepare step: skipped, or ran and why (a run from before the reason was recorded says only ran).
+// planLine says the mode of a run and what limited it: "mode slow · at most 3 lanes · limited by max_shards".
+func planLine(p server.PlanInfo) string {
+	parts := []string{"mode " + cmp.Or(p.Mode, "fast")}
+	if p.Max > 0 {
+		parts = append(parts, "at most "+plural(p.Max, "lane", "lanes"))
+	}
+	if p.LimitedBy != "" {
+		parts = append(parts, "limited by "+p.LimitedBy)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func prepareLine(p server.PrepareInfo) string {
+	did := "ran"
+	switch {
+	case p.Skipped:
+		did = "skipped"
+	case p.Reason != "":
+		did += ": " + printable(p.Reason)
+	}
+	return fmt.Sprintf("prepare · %s · %s · %s", printable(p.Repo), trim(p.Run, 80), did)
 }
 
 // shardName is how a shard is called: its label when it has one ("serial"), else its number.

@@ -192,6 +192,25 @@ func (g *Grant) Observe(rss uint64) {
 	g.s.publish(w)
 }
 
+// Grants are the grants of one piece of work that is seen as a whole. Observe tells them what all of it holds now:
+// each hears up to what it reserved, in order, and the last the rest, so that nothing they reserved and use is held
+// back twice. Do not change the slice once something may call Observe on it.
+type Grants []*Grant
+
+// Observe is Grant.Observe for the whole set.
+func (gs Grants) Observe(rss uint64) {
+	for i, g := range gs {
+		part := rss
+		if i < len(gs)-1 {
+			g.s.mu.Lock()
+			part = min(rss, g.w.memory)
+			g.s.mu.Unlock()
+		}
+		g.Observe(part)
+		rss -= part
+	}
+}
+
 // Correct books memory in place of what the grant reserved, once the work says what it needs. The work is already
 // running, so nothing is refused: what does not fit only makes later requests wait. As for work that runs alone, a
 // grant holds no more than the scheduler may hand out. After Release it does nothing.
@@ -302,6 +321,44 @@ func (s *Scheduler) AdmitGrant(ctx context.Context, r Request) (*Grant, error) {
 	}
 }
 
+// Try grants r only when it can start at once, by the rules of an admission: it is for work that may as well not
+// happen, so it never waits, never takes a place in a line and never takes one from a request that has it. Nothing is
+// granted while a request waits here or another scheduler of the machine waits for its turn, while work runs alone, or
+// when r is exclusive or would have to run alone. It reads nothing: while the gate binds, a reading that is too old to
+// admit on, or lacks Docker when it is needed, grants nothing and says stale. Readings go on only while work runs or
+// waits, and include Docker while some of it counts stacks (see Request.CountsDocker).
+func (s *Scheduler) Try(r Request) (g *Grant, stale bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.Exclusive || s.alone || len(s.queue) > 0 {
+		return nil, false
+	}
+	if s.gating() && !s.live.fresh(r.Docker > 0 || s.readsDocker()) {
+		return nil, true
+	}
+	var (
+		tx   *state.Tx
+		busy bool
+	)
+	if s.live != nil && s.live.shared != nil {
+		tx, busy = s.look()
+		defer func() { s.settle(tx) }()
+	}
+	w := &waiter{req: r, milli: r.milli(), memory: r.Memory, docker: r.Docker, ready: make(chan struct{})}
+	v := s.judge(w, busy)
+	if !v.ok() || v.alone {
+		return nil, false
+	}
+	if held := s.grant(tx, w, v); !held.ok() {
+		if w.booked != nil {
+			w.booked.Release()
+		}
+		return nil, false
+	}
+	s.watch()
+	return &Grant{s: s, w: w}, false
+}
+
 func (s *Scheduler) release(w *waiter) {
 	s.mu.Lock()
 	s.usedMilli -= w.milli
@@ -402,60 +459,15 @@ func (s *Scheduler) dispatch() {
 			return // the reading is old: whoever reads next dispatches again, and the loop does within a second
 		}
 		w := s.queue[0]
-		var (
-			held  hold
-			alone = w.req.Exclusive
-			note  string
-		)
-		switch {
-		case s.gating():
-			if held = s.turn(w, busy); !held.ok() {
-				break
-			}
-			v := s.decide(w)
-			held, alone, note = v.hold, v.alone, v.note
-			if held.ok() && alone {
-				s.cut(w, v.lim)
-			}
-		default:
-			if m != nil {
-				// Said again at every look: what the machine would say now, not what it said while the line was long.
-				// A reading that is not fresh says nothing about now; the request starts as it would without one.
-				w.warning = ""
-				if m.fresh(s.wantsDocker()) {
-					if would := s.decide(w); !would.ok() {
-						w.warning = fmt.Sprintf("the machine would have made this wait (%s): %s", would.why, would.detail)
-					}
-				}
-			}
-			held = s.staticHold(w)
-		}
-		if !held.ok() {
-			head = held
+		v := s.judge(w, busy)
+		if !v.ok() {
+			head = v.hold
 			break
 		}
-		// Written before it starts, so that the others count it: when that fails, only work that runs by itself may.
-		w.holdsAll = alone
-		if tx != nil {
-			s.book(tx, w)
-			if s.gating() && shared.broken != nil && len(s.grants)+s.elsewhere().holders > 0 {
-				head = s.brokenHold()
-				break
-			}
-		}
-		if w.ticket != nil {
-			w.ticket.Release()
-			w.ticket = nil
+		if head = s.grant(tx, w, v); !head.ok() {
+			break
 		}
 		s.queue = s.queue[1:]
-		s.usedMilli += w.milli
-		s.usedMemory += w.memory
-		s.usedDocker += w.docker
-		s.grants = append(s.grants, w)
-		s.alone = s.alone || alone
-		s.peakMilli = max(s.peakMilli, s.usedMilli)
-		w.alone, w.note, w.granted = alone, note, true
-		close(w.ready)
 	}
 	for i, w := range s.queue {
 		if i == 0 && !head.ok() {
@@ -464,6 +476,58 @@ func (s *Scheduler) dispatch() {
 			w.why, w.detail = WhyQueued, ""
 		}
 	}
+}
+
+// judge says whether w, which is next, may start now: by the machine while the gate binds, after its turn in the line
+// the machine's schedulers share (busy: see look), and by what New was given otherwise. What runs alone is cut to the
+// machine. The caller holds mu.
+func (s *Scheduler) judge(w *waiter, busy bool) verdict {
+	if s.gating() {
+		if held := s.turn(w, busy); !held.ok() {
+			return verdict{hold: held}
+		}
+		v := s.decide(w)
+		if v.ok() && v.alone {
+			s.cut(w, v.lim)
+		}
+		return v
+	}
+	if m := s.live; m != nil {
+		// Said again at every look: what the machine would say now, not what it said while the line was long.
+		// A reading that is not fresh says nothing about now; the request starts as it would without one.
+		w.warning = ""
+		if m.fresh(s.wantsDocker()) {
+			if would := s.decide(w); !would.ok() {
+				w.warning = fmt.Sprintf("the machine would have made this wait (%s): %s", would.why, would.detail)
+			}
+		}
+	}
+	return verdict{hold: s.staticHold(w), alone: w.req.Exclusive}
+}
+
+// grant books what v lets start. It writes w in the machine's account first, so that the others count it: when that
+// fails, only work that runs by itself may start, and the hold says so. The caller holds mu.
+func (s *Scheduler) grant(tx *state.Tx, w *waiter, v verdict) hold {
+	w.holdsAll = v.alone
+	if tx != nil {
+		s.book(tx, w)
+		if s.gating() && s.live.shared.broken != nil && len(s.grants)+s.elsewhere().holders > 0 {
+			return s.brokenHold()
+		}
+	}
+	if w.ticket != nil {
+		w.ticket.Release()
+		w.ticket = nil
+	}
+	s.usedMilli += w.milli
+	s.usedMemory += w.memory
+	s.usedDocker += w.docker
+	s.grants = append(s.grants, w)
+	s.alone = s.alone || v.alone
+	s.peakMilli = max(s.peakMilli, s.usedMilli)
+	w.alone, w.note, w.granted = v.alone, v.note, true
+	close(w.ready)
+	return hold{}
 }
 
 // staticHold is the rule without a machine: what was given to New is the whole capacity.

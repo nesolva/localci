@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -165,7 +166,7 @@ func (w *WorkerRunner) RunShard(ctx context.Context, rj RemoteJob, out WorkerOut
 		mem.hold(o)
 		defer mem.hold(nil) // nothing is told after this returns, and then the grant goes back
 	}
-	e, err := ex.openEnvIn(ctx, rj.Shard, ids, &mem)
+	e, err := ex.openEnvIn(ctx, rj.Shard, ids, &mem, rj.Gen)
 	if err != nil {
 		if ctx.Err() != nil {
 			return RemoteResult{}, ctx.Err()
@@ -173,6 +174,13 @@ func (w *WorkerRunner) RunShard(ctx context.Context, rj RemoteJob, out WorkerOut
 		return RemoteResult{Error: trim(err.Error(), 600)}, nil
 	}
 	defer e.close()
+	if len(rj.Listing) > 0 {
+		list := filepath.Join(ex.logDir, fmt.Sprintf("shard-%d.w%d.list", rj.Shard, rj.Gen))
+		if err := os.WriteFile(list, []byte(strings.Join(rj.Listing, "\n")+"\n"), 0o644); err != nil {
+			return RemoteResult{Error: err.Error()}, nil
+		}
+		e.listing = list
+	}
 	is, err := e.buildInvoke(ids, fmt.Sprintf(".w%d", rj.Gen))
 	if err != nil {
 		return RemoteResult{Error: err.Error()}, nil

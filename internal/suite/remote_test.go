@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -188,5 +189,91 @@ func TestArtifactArchiveIsConfinedToTheShardDirectory(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "t1", "shot.png")); string(b) != "png" {
 		t.Errorf("artifact not unpacked: %q", b)
+	}
+}
+
+// tarOf is a tar of one file, as a worker sends its artifacts.
+func tarOf(t *testing.T, name, body string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	if err := w.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	w.Write([]byte(body))
+	w.Close()
+	return b.Bytes()
+}
+
+// regularFiles lists every file under dir, relative to it.
+func regularFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(dir, p)
+			out = append(out, rel)
+		}
+		return nil
+	})
+	return out
+}
+
+// An upload whose body never ends (the worker's process stopped, its connection did not) must not hold the sink:
+// close returns at once, and what that upload had sent so far never reaches the output folder.
+func TestSinkCloseNeverWaitsForAnUpload(t *testing.T) {
+	root := t.TempDir()
+	sink := &shardSink{outDir: filepath.Join(root, "shard-1.remote1.out")}
+	pr, pw := io.Pipe()
+	uploaded := make(chan error, 1)
+	go func() { uploaded <- sink.Artifacts(pr) }()
+
+	// One whole file goes through, then the body stalls: the upload is in the middle of its archive.
+	tw := tar.NewWriter(pw)
+	body := "x"
+	if err := tw.WriteHeader(&tar.Header{Name: "t1/shot.png", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	tw.Write([]byte(body))
+	tw.Flush()
+
+	closed := make(chan struct{})
+	go func() { sink.close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("close waits for the upload's body")
+	}
+
+	pw.Close() // the worker's connection finally ends
+	if err := <-uploaded; err == nil {
+		t.Error("an upload that ended after the assignment did was accepted")
+	}
+	if got := regularFiles(t, root); len(got) != 0 {
+		t.Errorf("a closed sink took files: %v", got)
+	}
+	if ents, _ := os.ReadDir(root); len(ents) > 1 {
+		t.Errorf("the upload left something beside the output folder: %v", ents)
+	}
+}
+
+// A whole upload before the sink closes lands in the output folder, next to what an earlier one left, and leaves no
+// temporary folder.
+func TestSinkTakesACompleteUpload(t *testing.T) {
+	root := t.TempDir()
+	out := filepath.Join(root, "shard-1.remote1.out")
+	sink := &shardSink{outDir: out}
+	for _, f := range []string{"a.png", "t1/b.png"} {
+		if err := sink.Artifacts(bytes.NewReader(tarOf(t, f, f))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"a.png", "t1/b.png"} {
+		if b, _ := os.ReadFile(filepath.Join(out, f)); string(b) != f {
+			t.Errorf("%s = %q", f, b)
+		}
+	}
+	if ents, _ := os.ReadDir(root); len(ents) != 1 {
+		t.Errorf("a temporary folder was left beside the output folder: %v", ents)
 	}
 }

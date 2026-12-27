@@ -19,9 +19,10 @@
       <ul class="meters" aria-label="Progress per shard">
       {{range .Shards}}
         <li data-k="s{{.N}}"><span class="n">{{.Name}}</span>
-          <span class="meter" role="progressbar" aria-valuenow="{{.Done}}" aria-valuemax="{{.Total}}" aria-label="{{.Name}}"><i class="done" style="width:{{pct .Pct}}"></i>{{if .Failed}}<i class="bad" style="width:{{pct .FailPct}}"></i>{{end}}</span>
+          {{if .Pooled}}<span class="count ran">{{.Done}} done{{if .Failed}} · <span class="bad-text">{{.Failed}} failed</span>{{end}}</span>
+          {{else}}<span class="meter" role="progressbar" aria-valuenow="{{.Done}}" aria-valuemax="{{.Total}}" aria-label="{{.Name}}"><i class="done" style="width:{{pct .Pct}}"></i>{{if .Failed}}<i class="bad" style="width:{{pct .FailPct}}"></i>{{end}}</span>
           <span class="count">{{.Done}}/{{.Total}}</span>
-          <span class="now">{{range .Now}}{{template "now" (now $c.ID .)}}{{else}}<span class="muted">{{if and .Total (eq .Done .Total)}}done{{else}}waiting for its first test{{end}}</span>{{end}}</span></li>
+          {{end}}<span class="now">{{range .Now}}{{template "now" (now $c.ID .)}}{{else}}<span class="muted">{{if and .Total (eq .Done .Total)}}{{if and .Pooled $c.Queued}}between tests{{else}}done{{end}}{{else}}waiting for its first test{{end}}</span>{{end}}</span></li>
       {{end}}
       </ul>
       {{end}}
