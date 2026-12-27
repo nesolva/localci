@@ -848,10 +848,12 @@ func lanesMoveInARun(t *testing.T, keys string, stacks int) {
 }
 
 // The tests a cancelled run gave to nobody are kept as not run, and their rows name a lane that opened: the shards the
-// layout gave them to never did. Here two or more are planned and one stack starts.
+// layout gave them to never did. Here two or more are planned and one stack starts: the first to make a file, which
+// `set -C` leaves to one of them. mkdir would not do: the one of uutils, which Ubuntu 26.04 ships, looks before it
+// makes, so two at the same moment can both succeed.
 func TestLanesACancelledRunKeepsWhatNoLaneTook(t *testing.T) {
 	yaml := strings.Replace(fakeSuite(""), "    shards: 2\n", "", 1)
-	yaml = strings.Replace(yaml, `run: 'echo $$`, `run: 'mkdir "$FAKE_DIR/one" || exit 1; echo $$`, 1)
+	yaml = strings.Replace(yaml, `run: 'echo $$`, `run: 'set -C; : > "$FAKE_DIR/one" || exit 1; set +C; echo $$`, 1)
 	g := newLaneRunOf(t, yaml, 20, 4, sched.ModeOn)
 	id := mustSubmit(t, g.rig, Request{Suite: "e2e", Heads: mainHead()})
 	g.lanes(1)
