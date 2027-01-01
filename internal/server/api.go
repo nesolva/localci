@@ -253,7 +253,9 @@ func (s *Server) failures(w http.ResponseWriter, r *http.Request) {
 		if since > 0 && ends[t.ID] <= since {
 			continue
 		}
-		out.Failures = append(out.Failures, failureOf(t, arts))
+		f := failureOf(t, arts)
+		f.Location = run.InCheckout(f.Location)
+		out.Failures = append(out.Failures, f)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

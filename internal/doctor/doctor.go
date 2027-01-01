@@ -106,8 +106,8 @@ func Failed(rs []Result) bool {
 
 func checkRepos(in Input) Result {
 	if in.Repos == 0 {
-		return Result{"repos", Warn, "no repositories configured",
-			"add a `repos:` list to your config file (see `localci config`)"}
+		return Result{"repos", Warn, "none configured: pull requests are not watched, `localci run` still works",
+			"to watch pull requests, add a `repos:` list to your config file (docs/config.md)"}
 	}
 	return Result{"repos", OK, fmt.Sprintf("%d configured", in.Repos), ""}
 }

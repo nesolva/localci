@@ -60,6 +60,20 @@ func TestConfigFlagOverridesFileAndShowsSource(t *testing.T) {
 	}
 }
 
+func TestConfigKeepsALongValueFromPaddingTheOtherLines(t *testing.T) {
+	file := writeConfig(t, "repos: [{name: acme/shop}]\nsuites:\n  shop: {repos: [acme/shop], test: {repo: acme/shop, run: \""+strings.Repeat("make e2e; ", 60)+"\"}}\n"+
+		"explore: {schedule: \"0 2 * * *\", suite: shop, base_url: \"http://127.0.0.1:4310\", goals: [\""+strings.Repeat("buy it ", 60)+"\"]}\n")
+	var out, errb bytes.Buffer
+	if code := run([]string{"config", "--config", file}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(line, "watch.poll") && len(line) > 100 {
+			t.Errorf("padded to %d characters: %q", len(line), line)
+		}
+	}
+}
+
 func TestInvalidConfigExitsNonZeroWithLocation(t *testing.T) {
 	file := writeConfig(t, "watch:\n  poll: soon\n")
 	var out, errb bytes.Buffer
@@ -101,7 +115,7 @@ explore:
 		t.Fatalf("exit %d: %s", code, errb.String())
 	}
 	got := strings.Join(strings.Fields(out.String()), " ")
-	for _, want := range []string{`--allowedTools "Bash,Read,Write" --max-turns 60 (default)`, "explore.agent.minutes 10 (file)", "explore.agent.env AWS_REGION (file)"} {
+	for _, want := range []string{`--allowedTools "Bash,Read,Write" --max-turns 60 (default)`, "explore.agent.minutes 10 (file)", "explore.agent.env AWS_REGION (file)", "suites shop (--json shows them whole) (file)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, out.String())
 		}

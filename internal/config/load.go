@@ -117,7 +117,7 @@ func (l *loader) reserveTooLarge() *Error {
 // Validate checks what a running service needs but inspection does not.
 func (e *Effective) Validate() error {
 	if len(e.Repos) == 0 {
-		return Errors{{File: e.File, Field: "repos", Msg: "required: list at least one repository (owner/name)"}}
+		return Errors{{File: e.File, Field: "repos", Msg: "none listed: pull requests are not watched, `localci run` still works"}}
 	}
 	return nil
 }

@@ -32,7 +32,7 @@ A run that ran nothing you asked for never exits 0:
 - Files, directories or `--grep` that select no test end the run failed with `no tests matched <filter>`, exit 2. So
   does `--failed` when none of those tests is listed any more (renamed or removed). A directory selects every spec
   under it, the suite's test directory and the repository root included.
-- `--failed <id>` is refused with exit 2, and no run is created, when run `<id>` is a check or a run of another suite,
+- `--failed <id>` needs no `--suite`: the run says which. It is refused with exit 2, and no run is created, when run `<id>` is a check or a run of another suite,
   or has no failed tests.
 - A run stopped by its [suite's `timeout`](suites.md) ends failed with `timed out after <d>`, exit 4. `wait --timeout`
   giving up exits 4 too; the run goes on.
@@ -43,7 +43,8 @@ The last line of a run ends with why it ended that way when there is more to say
 
 A failure report has what an agent needs to act without opening a trace: the failing step, expected and actual, an
 accessibility-tree excerpt around the target, the last console errors and failed requests, and the absolute paths of
-the screenshot and trace.
+the screenshot and trace. The `file:line` it names is in the checkout the run was asked for, not in the copy the tests
+ran in; for a pull request it is the path inside the repository.
 
 ## Other commands an agent uses
 

@@ -82,6 +82,16 @@ func (s *Server) submitSuite(ctx context.Context, req SubmitRequest) (SubmitResu
 		return SubmitResult{}, conflict("no suites are configured: add them under `suites:` in the config file")
 	}
 	name := req.Suite
+	if name == "" && req.Failed != "" { // that run says which suite it is of
+		of, err := s.d.Store.Run(ctx, req.Failed)
+		if err != nil {
+			return SubmitResult{}, bad("no run %s to take failed tests from", req.Failed)
+		}
+		if of.Kind != store.KindSuite {
+			return SubmitResult{}, bad("run %s is a check, not a run of a suite", of.ID)
+		}
+		name = of.Suite
+	}
 	if name == "" {
 		names := s.d.Suites.Names()
 		switch len(names) {
