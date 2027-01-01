@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	osexec "os/exec"
 	"path/filepath"
 	"strconv"
@@ -24,8 +25,7 @@ import (
 )
 
 // The sample suite is the real thing: the Playwright package and the example shop app, driven through the
-// runner. It needs `npm install` at the repository root and `npm run build` in packages/playwright. Each run
-// takes about a minute and a half.
+// runner. It needs `npm install` at the repository root and `npm run build` in packages/playwright.
 
 var git = testkit.Git
 
@@ -38,11 +38,18 @@ type sampleEnv struct {
 }
 
 // newSample copies the example shop into a git repository and sets a runner up for it with 2 shards, the given
-// test environment and the suite's `triage` key.
+// test environment and the suite's `triage` key. Most failures here are a click that never finds its button, tried
+// again alone one after another, so the tests get 10 s each and not Playwright's 30.
 func newSample(t *testing.T, testEnv map[string]string, triageYAML string) *sampleEnv {
 	t.Helper()
 	root := testkit.ShopRoot(t)
-	g := &sampleEnv{t: t, src: testkit.CopyShop(t, root, nil), data: t.TempDir()}
+	const testDir = `testDir: "tests",`
+	pw, err := os.ReadFile(filepath.Join(root, "examples", "acme-shop", "playwright.config.ts"))
+	if err != nil || !strings.Contains(string(pw), testDir) {
+		t.Fatalf("the shop's playwright.config.ts has no %s (%v)", testDir, err)
+	}
+	overlay := map[string]string{"playwright.config.ts": strings.Replace(string(pw), testDir, testDir+" timeout: 10_000,", 1)}
+	g := &sampleEnv{t: t, src: testkit.CopyShop(t, root, overlay), data: t.TempDir()}
 	testEnv = maps.Clone(testEnv)
 	if testEnv == nil {
 		testEnv = map[string]string{}

@@ -44,6 +44,44 @@ jobs:
           node-version: "22"
       - run: make ci-playwright
 
+  sample:  # localci driving a real browser on the example shop, in two halves of about the same length
+    strategy:
+      fail-fast: false
+      matrix:
+        packages: ["./internal/suite ./internal/flow", "./internal/triage ./internal/memo ./internal/worker ./cmd/localci"]
+    runs-on: ubuntu-latest
+    env:  # as in the go job: tests commit in scratch repositories
+      GIT_AUTHOR_NAME: ci
+      GIT_AUTHOR_EMAIL: ci@example.invalid
+      GIT_COMMITTER_NAME: ci
+      GIT_COMMITTER_EMAIL: ci@example.invalid
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - run: npm ci && npx playwright install --with-deps chromium && npm run build -w packages/playwright
+      - run: make ci-sample SAMPLE="$PACKAGES"
+        env:
+          PACKAGES: ${{ matrix.packages }}
+
+  macos:  # most people run localci on a Mac. No race detector: the go job has it.
+    runs-on: macos-latest
+    env:  # as in the go job: tests commit in scratch repositories
+      GIT_AUTHOR_NAME: ci
+      GIT_AUTHOR_EMAIL: ci@example.invalid
+      GIT_COMMITTER_NAME: ci
+      GIT_COMMITTER_EMAIL: ci@example.invalid
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26"
+      - run: go test ./...
+
   pytest:
     runs-on: ubuntu-24.04  # not -latest: setup-python has no Python 3.9 for newer images
     strategy:

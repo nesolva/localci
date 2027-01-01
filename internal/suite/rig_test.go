@@ -34,6 +34,11 @@ func TestMain(m *testing.M) {
 	os.Setenv(state.EnvDir, dir)
 	os.Unsetenv("LOCALCI_LEASE")
 	os.Setenv("FAKE_BIN", os.Args[0])
+	// A binary built with -race sleeps a second before it exits, and here every command of the fake framework is one:
+	// that second was most of this package's time. It is read at the start, so this is for the commands only.
+	if os.Getenv("GORACE") == "" {
+		os.Setenv("GORACE", "atexit_sleep_ms=0")
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

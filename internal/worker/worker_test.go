@@ -21,26 +21,12 @@ import (
 	"github.com/nesolva/localci/internal/server"
 	"github.com/nesolva/localci/internal/store"
 	"github.com/nesolva/localci/internal/suite"
+	"github.com/nesolva/localci/internal/testkit"
 )
 
 // The two-machine rig: a primary (store, suite runner, worker listener) and a worker with its own data directory,
 // in one process, joined over the real TLS listener. The sample suite is the real Playwright package and the example
 // shop app, so it needs `npm install` and `npm run build -w packages/playwright` at the repository root.
-
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	wd, _ := os.Getwd()
-	root := filepath.Join(wd, "..", "..")
-	for _, need := range []string{"node_modules/.bin/localci-playwright", "packages/playwright/dist/cli.js", "examples/acme-shop/package.json"} {
-		if _, err := os.Stat(filepath.Join(root, need)); err != nil {
-			t.Skipf("sample suite needs %s (npm install; npm run build -w packages/playwright): %v", need, err)
-		}
-	}
-	if _, err := osexec.LookPath("node"); err != nil {
-		t.Skip("sample suite needs Node")
-	}
-	return root
-}
 
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
@@ -66,7 +52,7 @@ type rig struct {
 // newRig sets a primary up for the sample shop with two shards: one here and one for a worker of capacity one.
 func newRig(t *testing.T, slowMS string, lostAfter time.Duration) *rig {
 	t.Helper()
-	root := repoRoot(t)
+	root := testkit.ShopRoot(t)
 	src := t.TempDir()
 	if err := os.CopyFS(src, os.DirFS(filepath.Join(root, "examples", "acme-shop"))); err != nil {
 		t.Fatal(err)
@@ -269,7 +255,7 @@ func processesIn(t *testing.T, dir string) []int {
 
 // A worker that dies mid-shard loses it after the silence limit; its unfinished tests run again on the primary and
 // the run still passes, with no test left running or retried.
-func TestKilledWorkerShardIsRequeued(t *testing.T) {
+func TestSampleShardOfAKilledWorkerIsRequeued(t *testing.T) {
 	g := newRig(t, "1500", 2*time.Second)
 	stop, done := g.startWorker(g.join("w1"))
 	id := g.submit()
@@ -309,7 +295,7 @@ func TestKilledWorkerShardIsRequeued(t *testing.T) {
 
 // A certificate that is not the pinned one stops the handshake before anything, the join token included, is sent;
 // a revoked credential ends the worker with ErrRevoked.
-func TestPinnedCertificateAndRevokedCredential(t *testing.T) {
+func TestSamplePinnedCertificateAndRevokedCredential(t *testing.T) {
 	g := newRig(t, "300", 0)
 	tok, _ := g.st.NewJoinToken(g.ctx)
 	wrong := strings.Repeat("ab", 32)

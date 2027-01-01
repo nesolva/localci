@@ -4,7 +4,7 @@ VERSION ?= dev
 STATICCHECK ?= honnef.co/go/tools/cmd/staticcheck@2026.2.2
 GOVULNCHECK ?= golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
-.PHONY: build test generate check ci ci-go ci-playwright ci-pytest
+.PHONY: build test generate check ci ci-go ci-playwright ci-sample ci-pytest
 build:
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/localci ./cmd/localci
 
@@ -22,7 +22,7 @@ check:
 
 # What every pull request must pass. The workflow calls the parts as
 # separate jobs; run `make ci` to get all of them.
-ci: ci-go ci-playwright ci-pytest
+ci: ci-go ci-playwright ci-sample ci-pytest
 
 ci-go:
 	@test -z "$$(gofmt -l .)" || { echo "gofmt: these files need formatting:"; gofmt -l .; exit 1; }
@@ -37,6 +37,13 @@ ci-playwright:
 	npx playwright install --with-deps chromium
 	npm run build -w packages/playwright
 	npm test -w packages/playwright
+
+# localci itself driving a real browser: the tests named after the sample, the Playwright package on the example shop.
+# One package at a time, since some compare durations. ci-playwright installs what they need, and without it they fail
+# here instead of skipping.
+SAMPLE ?= ./internal/suite ./internal/triage ./internal/memo ./internal/flow ./internal/worker ./cmd/localci
+ci-sample:
+	LOCALCI_TEST_SAMPLE=require go test -p 1 -count=1 -run Sample $(SAMPLE)
 
 # The pytest plugin's own tests, in a throwaway virtualenv (needs Python 3.9 or newer). CI also runs them on the oldest
 # pytest the plugin supports: `make ci-pytest PYTEST_REQ=pytest==7.0.1`.

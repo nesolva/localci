@@ -15,21 +15,14 @@ import (
 	"github.com/nesolva/localci/internal/capacity"
 	"github.com/nesolva/localci/internal/config"
 	"github.com/nesolva/localci/internal/server"
+	"github.com/nesolva/localci/internal/testkit"
 )
 
 // The CLI and a real `serve` on the real sample (Playwright package, example shop app): the CLI reaches the server
 // only over its socket, the shards' hook calls reach it over TCP with their run's token, and run --wait, show and
 // run --failed work as an agent uses them. Needs `npm install` at the root and `npm run build -w packages/playwright`.
 func TestCLIAgainstARunningServeOnTheSample(t *testing.T) {
-	root, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, need := range []string{"node_modules/.bin/localci-playwright", "packages/playwright/dist/cli.js", "examples/acme-shop/package.json"} {
-		if _, err := os.Stat(filepath.Join(root, need)); err != nil {
-			t.Skipf("sample suite needs %s (npm install; npm run build -w packages/playwright)", need)
-		}
-	}
+	root := testkit.ShopRoot(t)
 	sh := func(dir string, args ...string) {
 		t.Helper()
 		cmd := osexec.Command(args[0], args[1:]...)

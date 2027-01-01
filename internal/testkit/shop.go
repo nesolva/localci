@@ -14,20 +14,29 @@ import (
 
 // ShopRoot returns the repository root for a test of the sample suite, the Playwright package driving the example
 // shop. It skips the test when `npm install` at the root or `npm run build -w packages/playwright` has not been run,
-// or Node is missing; extra names further files (relative to the root) the test needs.
+// or Node is missing; extra names further files (relative to the root) the test needs. CI sets
+// LOCALCI_TEST_SAMPLE=require where it has installed all of it, and there a skip is a failure.
 func ShopRoot(t *testing.T, extra ...string) string {
 	t.Helper()
 	wd, _ := os.Getwd()
 	root := filepath.Join(wd, "..", "..")
 	for _, need := range append([]string{"node_modules/.bin/localci-playwright", "packages/playwright/dist/cli.js", "examples/acme-shop/package.json"}, extra...) {
 		if _, err := os.Stat(filepath.Join(root, need)); err != nil {
-			t.Skipf("sample needs %s (npm install; npm run build -w packages/playwright): %v", need, err)
+			skipSample(t, fmt.Sprintf("%s (npm install; npm run build -w packages/playwright): %v", need, err))
 		}
 	}
 	if _, err := exec.LookPath("node"); err != nil {
-		t.Skip("sample needs Node")
+		skipSample(t, "Node")
 	}
 	return root
+}
+
+func skipSample(t *testing.T, need string) {
+	t.Helper()
+	if os.Getenv("LOCALCI_TEST_SAMPLE") == "require" {
+		t.Fatal("LOCALCI_TEST_SAMPLE=require: the sample needs " + need)
+	}
+	t.Skip("the sample needs " + need)
 }
 
 // CopyShop copies the example shop into a new git repository (its dependencies left out), writes the overlay files
