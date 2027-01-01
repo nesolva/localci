@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"mime"
 	"net/http"
 	"os"
@@ -125,7 +126,9 @@ type testView struct {
 	Steps    []stepRow
 	Shot     bool
 	TraceCmd string
-	Evidence string
+	Evidence string   // the stored evidence as it is, when Why could not be read from it
+	Why      []string // what the verdict rests on, a line each
+	FixCmd   string   // the command that applies the proposed patch
 	Class    string
 	Attempt  attemptNav
 }
@@ -149,7 +152,9 @@ func (s *server) test(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	v := testView{Page: Page{Title: t.Title, Run: run.ID, Live: !store.Terminal(run.State)}, R: run, T: t, F: parseFailure(t.Failure),
+	fail := parseFailure(t.Failure)
+	fail.Location = run.InCheckout(fail.Location)
+	v := testView{Page: Page{Title: t.Title, Run: run.ID, Live: !store.Terminal(run.State)}, R: run, T: t, F: fail,
 		Failed: isFailed(t.Status), Class: t.Class}
 	v.Seq = s.seq(ctx)
 	v.Shot = s.screenshotPath(r, t).real != ""
@@ -157,6 +162,21 @@ func (s *server) test(w http.ResponseWriter, r *http.Request) {
 		v.TraceCmd = "npx playwright show-trace " + shellQuote(v.F.Trace)
 	}
 	v.Evidence = scalar(t.Evidence)
+	var ev struct {
+		Lines []string
+		Note  string
+		Patch *struct{ File, From, To string }
+	}
+	if json.Unmarshal(t.Evidence, &ev) == nil {
+		v.Why = ev.Lines
+		if ev.Note != "" {
+			v.Why = append(v.Why, ev.Note)
+		}
+		if p := ev.Patch; p != nil {
+			v.Why = append(v.Why, fmt.Sprintf("proposed fix in %s: %q is now %q", p.File, p.From, p.To))
+			v.FixCmd = "localci triage " + shellQuote(run.ID) + " --apply"
+		}
+	}
 	steps, nav, err := s.testSteps(r, run, t.ID, attemptParam(r))
 	if err != nil {
 		s.fail(w, r, err)

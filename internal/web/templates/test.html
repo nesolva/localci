@@ -10,7 +10,7 @@
   </div>
 
   {{if .Failed}}
-  <section class="fail">
+  <section class="failure">
     {{if .F.Step}}<div class="muted small">Failed at</div><div class="fail-step">{{.F.Step}}</div>{{end}}
     {{if .F.HasMatcher}}
     <div class="diff">
@@ -24,7 +24,8 @@
   {{if or .Class .Evidence}}
   <section class="block"><h2 class="sub">Triage</h2>
     {{if .Class}}<p><span class="tag">{{.Class}}</span></p>{{end}}
-    {{if .Evidence}}<pre>{{.Evidence}}</pre>{{end}}
+    {{if .Why}}<ul class="evidence">{{range .Why}}<li>{{.}}</li>{{end}}</ul>{{else if .Evidence}}<pre>{{.Evidence}}</pre>{{end}}
+    {{if .FixCmd}}<div class="cmd"><code>{{.FixCmd}}</code><button type="button" data-copy="{{.FixCmd}}">Copy</button></div>{{end}}
   </section>
   {{end}}
 

@@ -12,7 +12,7 @@
       <span class="run-clock">{{if .Duration}}<time class="num dur"{{if .Active}} data-since="{{.Started}}"{{end}}>{{.Duration}}</time>{{end}}
       {{if .Active}}<span class="muted small">{{if .Clock.Starts}}starts in <time data-in="{{.Clock.Starts}}">{{.Clock.StartIn}}</time> · {{end}}{{template "left" .Clock}}</span>
       {{else if .Usual}}<span class="{{if .Slow}}warn-text{{else}}muted{{end}} small">usually {{.Usual}}</span>{{end}}</span>
-      {{if .Active}}{{template "stop" .R.ID}}{{else if .Again}}<button type="button" data-post="/runs/{{.R.ID}}/retry">Run again</button>{{end}}
+      {{if .Active}}{{template "stop" .R.ID}}{{else if .Again}}{{if .AgainFailed}}<button type="button" data-post="/runs/{{.R.ID}}/retry-failed">Run failed only</button>{{end}}<button type="button" data-post="/runs/{{.R.ID}}/retry">Run again</button>{{end}}
     </div>
   </div>
   {{if .Active}}{{template "progress" .Progress}}

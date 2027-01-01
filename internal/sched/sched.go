@@ -539,7 +539,7 @@ func (s *Scheduler) staticHold(w *waiter) hold {
 		return hold{}
 	}
 	if s.usedMilli+w.milli > s.cpus*1000 {
-		return hold{WhyQueued, "waiting for CPUs"}
+		return hold{WhyQueued, "too few free CPUs"}
 	}
 	if s.memory > 0 && s.usedMemory+w.memory > s.memory {
 		return hold{WhyMemory, "waiting for memory"}
@@ -616,7 +616,7 @@ func (s *Scheduler) runsAlone(w *waiter, lim limits) (bool, string) {
 func (s *Scheduler) fit(w *waiter, lim limits) hold {
 	other := s.elsewhere()
 	if s.usedMilli+other.milli+w.milli > s.cpus*1000 {
-		return hold{WhyQueued, "waiting for CPUs"}
+		return hold{WhyQueued, "too few free CPUs"}
 	}
 	if used := satAdd(s.usedMemory, other.memory); lim.memCeilKnown && satAdd(used, w.memory) > lim.memCeil {
 		return hold{WhyMemory, fmt.Sprintf("needs %s, localci holds %s of the %s it may use", gib(w.memory), gib(used), gib(lim.memCeil))}

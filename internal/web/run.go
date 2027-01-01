@@ -42,8 +42,10 @@ type runView struct {
 	Slow     bool
 	Slowest  []slowTest
 	Waits    string
-	Again    bool       // the run can be repeated from here
-	Before   *store.Run // what "Compare" compares it with
+	Again    bool // the run can be repeated from here
+	// AgainFailed: so can only the tests that failed in it. Not for a pull request, whose status is of the whole suite.
+	AgainFailed bool
+	Before      *store.Run // what "Compare" compares it with
 }
 
 type logLink struct {
@@ -192,6 +194,7 @@ func (s *server) runPage(w http.ResponseWriter, r *http.Request, tab string) {
 		f := parseFailure(t.Failure)
 		v.Failures = append(v.Failures, failRow{ID: t.ID, Title: t.Title, Step: f.Step, Message: firstLine(f.Message), Shard: t.Shard, Class: t.Class})
 	}
+	v.AgainFailed = v.Again && run.Kind == store.KindSuite && len(fails) > 0 && !run.OfPullRequest()
 	page := "run"
 	if tab == "dag" {
 		page = "dag"
@@ -218,6 +221,7 @@ func (s *server) timing(ctx context.Context, v *runView, run store.Run, shards [
 		v.Clock = clockOf(run, left[run.ID], now)
 		if s.waits != nil {
 			v.Waits = s.waits(active)[run.ID]
+			v.Clock.Slow = v.Clock.Slow && v.Waits == "" // it waits, it is not slow
 		}
 		v.Progress = progressOf(shards, work[run.ID], now)
 		for _, b := range v.Progress.Shards {
@@ -361,8 +365,11 @@ func (s *server) layout(lanes []lane, byID map[string]store.Test, serial map[str
 		}
 		if g := build(keep); len(g) > 0 {
 			label := fmt.Sprintf("Shard %d", l.Shard)
-			if l.Shard == 0 {
+			if l.Shard == 0 { // in a suite, where what failed runs again alone (the serial group has its own lane)
 				label = "Run"
+				if run.Kind == store.KindSuite {
+					label = "Rerun"
+				}
 			}
 			all = append(all, laneGroups{label: label, gs: g})
 		}

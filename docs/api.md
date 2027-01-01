@@ -5,7 +5,7 @@
 | Listener | What it serves |
 |---|---|
 | Unix socket `api.sock` in the data directory (mode 0600) | The whole API. Calls that change anything carry the token from the `token` file in the data directory as `Authorization: Bearer <token>`. |
-| `127.0.0.1:<server.port>` | The dashboard, read-only (`GET`) calls, the test hooks and the dashboard's [update button](security.md#updates). Any other call is answered `403` with the socket's path, whatever token it carries. |
+| `127.0.0.1:<server.port>` | The dashboard, read-only (`GET`) calls, the test hooks and the dashboard's [buttons](security.md#the-buttons-of-the-dashboard). Any other call is answered `403` with the socket's path, whatever token it carries. |
 
 The CLI talks only to the socket. When nothing answers there it says localci is not running and exits 3; it never
 falls back to the TCP port. `--socket <path>` or `$LOCALCI_SOCKET` point it at another socket.

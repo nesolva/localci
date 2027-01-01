@@ -80,6 +80,7 @@ func (s *server) fillOverview(ctx context.Context, v *overviewView) error {
 	}
 	for _, run := range active { // the order the queue is served in
 		c := clockOf(run, left[run.ID], now)
+		c.Slow = c.Slow && waits[run.ID] == "" // it waits, it is not slow
 		if run.State == store.StateQueued {
 			v.Queue = append(v.Queue, queueRow{runLabel: label(run), clock: c, Pos: len(v.Queue) + 1, Waits: waits[run.ID]})
 			continue

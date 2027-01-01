@@ -157,13 +157,16 @@ func TestSettingsShowsEffectiveConfigWithSourcesAndCapacity(t *testing.T) {
 	f := newFixture(t)
 	seedStory(t, f)
 	cfg := filepath.Join(f.dir, "config.yaml")
-	must(t, os.WriteFile(cfg, []byte("version: 1\nserver:\n  port: 8123\n"), 0o644))
+	must(t, os.WriteFile(cfg, []byte("version: 1\nserver:\n  port: 8123\nsuites:\n  shop:\n    repos: [acme/web]\n    test:\n      run: npx playwright test\n      env: {API_KEY: not-for-a-page}\n"), 0o644))
 	m := capacity.Machine{CPUs: 8, FreeMemory: 16 << 30}
 	load := func() (*config.Effective, error) {
 		return config.Load(config.Options{Path: cfg, Env: func(string) string { return "" }, Machine: m})
 	}
 	_, page, _ := get(t, serve(t, f, WithConfig(load), WithMachine(m)), "/settings")
-	mustContain(t, page, "server.port", "8123", `src-file`, "check slots in use", "2<small>/")
+	mustContain(t, page, "server.port", "8123", `src-file`, "check slots in use", "2<small>/", ">shop<", "npx playwright test")
+	if strings.Contains(page, "not-for-a-page") {
+		t.Error("the env of a suite is on the page")
+	}
 }
 
 func TestUnknownRunAndPageAre404(t *testing.T) {

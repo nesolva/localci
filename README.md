@@ -86,7 +86,8 @@ skill cover the rest.
   teaches the loop: run, wait, show, triage, fix, run only what failed.
 - **Who runs what, and how long still.** The dashboard and `localci status` show each run's author or agent, its branch and
   filter, the test every shard is on, and the time left from earlier runs. A run in the queue says when it starts and
-  what it waits for: another run, the CPU, the memory. From the dashboard you can also stop a run and repeat it.
+  what it waits for: another run, the CPU, the memory. From the dashboard you can also stop a run, and repeat it
+  whole or only what failed.
 - **Tests on every save.** `localci watch` stays open while you code and runs the affected tests each time you save. See
   [how to use it](docs/suites.md#watch).
 - **History.** Find a run by person, branch or state, compare two runs (`localci compare`: what broke, what was fixed, what got

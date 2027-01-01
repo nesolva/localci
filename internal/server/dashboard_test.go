@@ -60,6 +60,7 @@ func TestOnlyTheDashboardCanStopAndRepeatARun(t *testing.T) {
 		{"the API's own retry", "/api/runs/" + id + "/retry", r.tcp.URL, key, 403},
 		{"starting a run", "/api/runs", r.tcp.URL, key, 403},
 		{"retry from another site", "/runs/" + id + "/retry", "https://evil.example", key, 403},
+		{"retry of what failed from another site", "/runs/" + id + "/retry-failed", "https://evil.example", key, 403},
 	} {
 		if code, body := press(t, r.tcp.URL+c.path, c.origin, c.key); code != c.want {
 			t.Errorf("%s: %d %s, want %d", c.name, code, body, c.want)
@@ -85,6 +86,37 @@ func TestOnlyTheDashboardCanStopAndRepeatARun(t *testing.T) {
 	}
 	os.WriteFile(gate, nil, 0o644)
 	runner.Wait(t.Context(), again.ID)
+
+	// Only what failed: a run of a checkout with failed tests, and no other.
+	for _, run := range []store.Run{
+		{ID: "90", Heads: json.RawMessage(`[{"repo":"acme/web","branch":"main"}]`)},
+		{ID: "91", Heads: json.RawMessage(`[{"repo":"acme/web","pr":7}]`)},
+		{ID: "92"},
+	} {
+		run.Suite, run.Kind, run.State = "e2e", store.KindSuite, store.StateFailed
+		if err := r.st.PutRun(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+		if run.ID != "92" {
+			if err := r.st.PutTest(t.Context(), store.Test{Run: run.ID, Shard: 1, ID: "x", Title: "x", Status: "failed"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for id, want := range map[string]int{"91": 409, "92": 400} {
+		if code, body := press(t, r.tcp.URL+"/runs/"+id+"/retry-failed", r.tcp.URL, key); code != want {
+			t.Errorf("retry-failed of %s: %d %s, want %d", id, code, body, want)
+		}
+	}
+	code, body = press(t, r.tcp.URL+"/runs/90/retry-failed", r.tcp.URL, key)
+	res = SubmitResult{}
+	if json.Unmarshal([]byte(body), &res); code/100 != 2 || len(res.Runs) != 1 {
+		t.Fatalf("retry-failed: %d %s", code, body)
+	}
+	if got, _ := r.st.Run(t.Context(), res.Runs[0].ID); got.Filter != "--failed 90" || got.RequestedBy != "dashboard" {
+		t.Errorf("repeated %q by %q, want --failed 90 by the dashboard", got.Filter, got.RequestedBy)
+	}
+	runner.Wait(t.Context(), res.Runs[0].ID)
 }
 
 func TestRunsAreFoundByWhoBranchAndState(t *testing.T) {

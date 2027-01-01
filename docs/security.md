@@ -58,9 +58,10 @@ where localci is installed, the dashboard shows the command to run instead of a 
 
 ## The buttons of the dashboard
 
-The TCP port takes three writes: update, stop a run, and repeat a run. None says what to run: an update is always the
-latest signed release, and a repeat is of a run this machine already ran: the same repositories and tests, and for a pull
-request the same commit, with the limits of a fork when it came from one. Starting anything else needs the socket.
+The TCP port takes four writes: update, stop a run, repeat a run, and repeat only the tests that failed in it. None says
+what to run: an update is always the latest signed release, and a repeat is of a run this machine already ran: the same
+repositories and tests, and for a pull request the same commit, with the limits of a fork when it came from one. Only what
+failed is not offered for a pull request, whose status is of the whole suite. Starting anything else needs the socket.
 
 Each needs a key that is on the dashboard's own pages and new with every start, and a request from the dashboard's own
 origin, so another web page cannot press them. Another user of the same machine can open the dashboard, and so could press

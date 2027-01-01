@@ -23,9 +23,9 @@
 
 {{define "columns"}}<figure>
   <figcaption>{{.Title}}</figcaption>
-  <div class="plot">
+  {{if .Empty}}<p class="muted small">{{.Empty}}</p>{{else}}<div class="plot">
     <div class="scale" aria-hidden="true"><span>{{.Top}}</span><span>{{.Half}}</span><span>0</span></div>
     <div class="cols">{{range .Cols}}<span class="col" tabindex="0" role="img" data-tip="{{.Tip}}" aria-label="{{.Tip}}">{{if not .None}}<i style="height:{{pct .Height}}"></i>{{end}}</span>{{end}}</div>
     <div class="weeks" aria-hidden="true">{{range $i, $c := .Cols}}<span>{{if even $i}}{{$c.Label}}{{end}}</span>{{end}}</div>
-  </div>
+  </div>{{end}}
 </figure>{{end}}

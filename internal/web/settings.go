@@ -1,7 +1,9 @@
 package web
 
 import (
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/nesolva/localci/internal/capacity"
@@ -35,6 +37,19 @@ type settingLine struct {
 	Source string
 }
 
+// suiteLines is a line per suite with the command that runs its tests. The whole section is for the file: it is long, and
+// its env may hold what is not for a page.
+func suiteLines(suites map[string]any, source string) []settingLine {
+	var out []settingLine
+	for _, name := range slices.Sorted(maps.Keys(suites)) {
+		section, _ := suites[name].(map[string]any)
+		test, _ := section["test"].(map[string]any)
+		run, _ := test["run"].(string)
+		out = append(out, settingLine{Key: name, Value: run, Source: source})
+	}
+	return out
+}
+
 func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	v := settingsView{Page: Page{Title: "Settings", Nav: "settings", Live: true}, Machine: s.machine}
@@ -52,6 +67,10 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 				if g == nil || g.Name != name {
 					v.Groups = append(v.Groups, settingsGroup{Name: name})
 					g = &v.Groups[len(v.Groups)-1]
+				}
+				if l.Key == "suites" && len(eff.Config.Suites) > 0 {
+					g.Lines = suiteLines(eff.Config.Suites, string(l.Source))
+					continue
 				}
 				g.Lines = append(g.Lines, settingLine{Key: l.Key, Value: l.Value, Source: string(l.Source)})
 			}

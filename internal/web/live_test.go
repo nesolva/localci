@@ -208,7 +208,10 @@ func TestTrendsPage(t *testing.T) {
 			Started: at, Finished: at + ms, Heads: []byte(`[{"repo":"acme/web","sha":"` + sha + `"}]`)}))
 	}
 	_, page, _ = get(t, srv, "/trends")
-	mustContain(t, page, "Slower since", `href="/compare?from=4&amp;to=5"`, "acme/web aaaaaaa..bbbbbbb", "runs passed", "Show as a table")
+	mustContain(t, page, "Slower since", `href="/compare?from=4&amp;to=5"`, "acme/web aaaaaaa..bbbbbbb", "runs passed", "Show as a table", "No run had a flaky test.")
+	if strings.Contains(page, "No run passed in these weeks.") {
+		t.Error("a suite that passes is said not to")
+	}
 }
 
 // A page has the buttons only where they do something: a server that takes them, and a run they fit.
@@ -233,6 +236,40 @@ func TestTheButtonsOfARun(t *testing.T) {
 	for _, path := range []string{"/", "/runs/3"} {
 		_, page, _ := get(t, with, path)
 		mustContain(t, page, "waiting: load 9 is over 6")
+	}
+}
+
+// What failed can run again alone when the run was of a checkout; the status of a pull request is of the whole suite.
+func TestOnlyACheckoutsRunOffersJustWhatFailed(t *testing.T) {
+	f := newFixture(t)
+	for id, heads := range map[string]string{"1": `[{"repo":"acme/web","dir":"/src/web"}]`, "2": `[{"repo":"acme/web","pr":7}]`, "3": `[{"repo":"acme/web"}]`} {
+		must(t, f.st.PutRun(ctx, store.Run{ID: id, Suite: "web", Kind: store.KindSuite, State: store.StateFailed, Heads: []byte(heads), Created: 1, Finished: 2}))
+		if id != "3" {
+			must(t, f.st.PutTest(ctx, store.Test{Run: id, Shard: 1, ID: "a", Title: "a", Status: "failed"}))
+		}
+	}
+	srv := serve(t, f, WithActions("k3y"))
+	for id, want := range map[string]bool{"1": true, "2": false, "3": false} {
+		_, page, _ := get(t, srv, "/runs/"+id)
+		if got := strings.Contains(page, `data-post="/runs/`+id+`/retry-failed"`); got != want {
+			t.Errorf("run %s offers only what failed: %v, want %v", id, got, want)
+		}
+	}
+}
+
+// The verdict of triage reads as sentences, with the command that applies its patch, and the failing line is in the
+// checkout and not in the copy the test ran in.
+func TestAFailedTestSaysWhyInWords(t *testing.T) {
+	f := newFixture(t)
+	must(t, f.st.PutRun(ctx, store.Run{ID: "8", Suite: "web", Kind: store.KindSuite, State: store.StateFailed, Created: 1, Finished: 2,
+		Heads: []byte(`[{"repo":"acme/web","dir":"/src/web"}]`)}))
+	must(t, f.st.PutTest(ctx, store.Test{Run: "8", Shard: 1, ID: "a", Title: "a", Status: "failed", Class: "test-bug",
+		Failure:  []byte(`{"location":"/data/workspaces/web/acme__web/tests/pay.spec.ts:9"}`),
+		Evidence: []byte(`{"lines":["no button is named Pay"],"note":"ran 2 times","patch":{"file":"tests/pay.spec.ts","from":"Pay","to":"Place order"}}`)}))
+	_, page, _ := get(t, serve(t, f), "/runs/8/tests/a")
+	mustContain(t, page, "<li>no button is named Pay</li>", "<li>ran 2 times</li>", "localci triage 8 --apply", "/src/web/tests/pay.spec.ts:9")
+	if strings.Contains(page, `&#34;lines&#34;`) {
+		t.Error("the evidence is shown as JSON")
 	}
 }
 

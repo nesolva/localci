@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -182,6 +183,7 @@ type chart struct {
 	Title     string
 	Top, Half string // the scale's labels
 	Cols      []column
+	Empty     string // what to say in place of a plot with no column
 }
 
 type column struct {
@@ -247,6 +249,13 @@ func trendOf(t trends.Suite) suiteTrend {
 		out.Flaky.Cols = append(out.Flaky.Cols, column{Label: label, Height: 100 * w.FlakyShare(), None: w.Flaky == 0,
 			Tip: fmt.Sprintf("Week of %s — %s, %d of %s", label, share, w.Flaky, count(w.Runs, "run"))})
 		out.Rows = append(out.Rows, weekRow{label, strconv.Itoa(w.Runs), strconv.Itoa(w.Passed), usual, share})
+	}
+	some := func(c column) bool { return !c.None }
+	if !slices.ContainsFunc(out.Time.Cols, some) {
+		out.Time.Empty = "No run passed in these weeks."
+	}
+	if !slices.ContainsFunc(out.Flaky.Cols, some) {
+		out.Flaky.Empty = "No run had a flaky test."
 	}
 	if d := t.Slowdown; d != nil {
 		sv := slowdownView{Slowdown: *d, Was: fmtSpan(d.WasMS), Is: fmtSpan(d.IsMS), When: time.UnixMilli(d.When).Format("2 Jan, 15:04")}
